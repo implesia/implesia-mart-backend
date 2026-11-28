@@ -616,7 +616,6 @@ async def update_product(
     data = _model(payload, ProductUpdate)
     assert isinstance(data, ProductUpdate)
     product = await product_service.get_by_id(db, product_id)
-    old_slug = product.slug
     try:
         updated = await product_service.update_product(
             db,
@@ -639,7 +638,7 @@ async def update_product(
             raise
         # A slug edit that clashes: point the admin form at the slug field.
         return _errors_response(409, [_from_app_error(exc, slug_sent=True)])
-    await public_cache.invalidate_product(updated.id, updated.slug, old_slug=old_slug)
+    await public_cache.invalidate_all_products()
     return await product_service.admin_read_full(db, updated, await category_service.load_index(db))
 
 

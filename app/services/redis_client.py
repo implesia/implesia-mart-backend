@@ -455,6 +455,17 @@ class AsyncRedisClient:
                 self._warn_once(f"kv_delete_failed: {exc}")
         self._mem_kv.pop(key, None)
 
+    async def delete_prefix(self, prefix: str) -> None:
+        """Delete every key that starts with `prefix` (best effort, Redis and in-memory)."""
+        if self._connected and self._client is not None:
+            try:
+                async for key in self._client.scan_iter(match=f"{prefix}*", count=200):
+                    await self._client.delete(key)
+            except (RedisError, OSError) as exc:
+                self._warn_once(f"kv_delete_prefix_failed: {exc}")
+        for key in [k for k in self._mem_kv if k.startswith(prefix)]:
+            self._mem_kv.pop(key, None)
+
     async def get_json(self, key: str) -> Any | None:
         raw = await self.get_str(key)
         if raw is None:
