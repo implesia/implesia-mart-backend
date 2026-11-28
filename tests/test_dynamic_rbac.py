@@ -58,7 +58,7 @@ async def test_superadmin_can_update_and_reset_roles_matrix_and_locked_roles_pro
     matrix = res.json()
     module_keys = {item["key"] for item in matrix["module_definitions"]}
     assert "communication" in module_keys
-    assert len(matrix["module_definitions"]) == 13
+    assert len(matrix["module_definitions"]) == 14
     by_role = {r["role"]: r for r in matrix["roles"]}
     assert by_role["superadmin"]["editable"] is False
     assert by_role["customer"]["editable"] is False
