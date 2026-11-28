@@ -267,6 +267,13 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     white_label_shop_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     white_label_shop_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
     white_label_logo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    fulfillment_owner: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    partner_fulfillment_status: Mapped[str | None] = mapped_column(
+        String(24), nullable=True, index=True
+    )
+    sent_to_implesia_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     user: Mapped[User | None] = relationship(foreign_keys=[user_id])
     items: Mapped[list["OrderItem"]] = relationship(

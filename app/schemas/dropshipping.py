@@ -82,6 +82,7 @@ class DropshipperApplyRequest(BaseModel):
     payout_account_name: str = Field(default="", max_length=160)
     bank_name: str | None = Field(default=None, max_length=120)
     bank_branch: str | None = Field(default=None, max_length=120)
+    auto_forward_orders: bool | None = None
 
     @field_validator("shop_name", "shop_phone", "shop_address", "nid_number", "payout_account_name")
     @classmethod
@@ -109,6 +110,7 @@ class DropshipperProfileUpdate(BaseModel):
     payout_account_name: str | None = Field(default=None, max_length=160)
     bank_name: str | None = Field(default=None, max_length=120)
     bank_branch: str | None = Field(default=None, max_length=120)
+    auto_forward_orders: bool | None = None
 
     @field_validator("shop_logo_url")
     @classmethod
@@ -137,6 +139,7 @@ class DropshipperProfileRead(BaseModel):
     payout_account_name: str
     bank_name: str | None
     bank_branch: str | None
+    auto_forward_orders: bool = False
     pending_balance: int
     available_balance: int
     locked_withdrawal_balance: int
@@ -368,6 +371,9 @@ class DropshipOrderSummary(BaseModel):
     created_at: datetime
     delivered_at: datetime | None
     returned_at: datetime | None
+    fulfillment_owner: str | None = None
+    partner_fulfillment_status: str | None = None
+    sent_to_implesia_at: datetime | None = None
 
 
 class DropshipOrderDetail(DropshipOrderSummary):
@@ -461,6 +467,7 @@ class DropshipperPayoutCreateRequest(BaseModel):
     payout_account_name: str | None = Field(default=None, max_length=160)
     bank_name: str | None = Field(default=None, max_length=120)
     bank_branch: str | None = Field(default=None, max_length=120)
+    auto_forward_orders: bool | None = None
 
 
 class DropshipperPayoutRead(BaseModel):

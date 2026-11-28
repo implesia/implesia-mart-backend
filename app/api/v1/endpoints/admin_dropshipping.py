@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import DbSession, RequireSuperadmin, no_store, require_module_access
 from app.models.user import User
+from app.schemas.dropshipper_hybrid import AdminPartner360Overview
 from app.schemas.dropshipping import (
     AdminDropshipperListResponse,
     AdminDropshipperPartnerRead,
@@ -26,7 +27,11 @@ from app.schemas.dropshipping import (
     DropshippingSettingsRead,
     DropshippingSettingsUpdate,
 )
-from app.services import dropship_wallet_service, dropshipping_service
+from app.services import (
+    dropship_wallet_service,
+    dropshipper_hybrid_service,
+    dropshipping_service,
+)
 
 router = APIRouter(dependencies=[Depends(no_store)])
 
@@ -81,6 +86,15 @@ async def get_dropshipping_partner(
     _actor: RequireDropshippingRead,
 ) -> AdminDropshipperPartnerRead:
     return await dropshipping_service.admin_get_partner(db, profile_id)
+
+
+@router.get("/partners/{profile_id}/overview", response_model=AdminPartner360Overview)
+async def get_dropshipping_partner_overview(
+    profile_id: uuid.UUID,
+    db: DbSession,
+    _actor: RequireDropshippingRead,
+) -> AdminPartner360Overview:
+    return await dropshipper_hybrid_service.admin_partner_360_overview(db, profile_id)
 
 
 @router.post("/partners/{profile_id}/approve", response_model=AdminDropshipperPartnerRead)

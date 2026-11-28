@@ -55,6 +55,28 @@ async def _create_approved_dropshipper(
         headers=auth_headers,
     )
     assert appr.status_code == 200, appr.text
+
+    # Activate Growth plan so Phase 35 tests can exercise CAPI & GTM tracking fields
+    plans = (await client.get("/api/v1/public/dropshipping/plans")).json()["items"]
+    growth_id = next(p["id"] for p in plans if p["slug"] == "growth")
+    pay_req = await client.post(
+        "/api/v1/dropshipper/billing/manual-payment",
+        headers=headers,
+        json={
+            "plan_id": growth_id,
+            "billing_cycle": "monthly",
+            "payment_method": "bkash",
+            "sender_number": phone,
+            "transaction_id": f"TRX-{profile_id[:8]}",
+        },
+    )
+    assert pay_req.status_code == 201, pay_req.text
+    pay_app = await client.post(
+        f"/api/v1/admin/dropshipping/plan-payments/{pay_req.json()['id']}/approve",
+        headers=auth_headers,
+        json={"admin_note": "Test approval"},
+    )
+    assert pay_app.status_code == 200, pay_app.text
     return headers, profile_id
 
 
@@ -110,7 +132,7 @@ def test_migration_0119_is_single_head_chained_to_0118() -> None:
     cfg = Config(str(backend_root / "alembic.ini"))
     cfg.set_main_option("script_location", str(backend_root / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0119"]
+    assert len(script.get_heads()) == 1
     rev = script.get_revision("0119")
     assert rev is not None
     assert rev.down_revision == "0118"

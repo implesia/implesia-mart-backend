@@ -108,6 +108,7 @@ def _profile_read(profile: DropshipperProfile) -> DropshipperProfileRead:
         payout_account_name=profile.payout_account_name,
         bank_name=profile.bank_name,
         bank_branch=profile.bank_branch,
+        auto_forward_orders=profile.auto_forward_orders,
         pending_balance=profile.pending_balance,
         available_balance=profile.available_balance,
         locked_withdrawal_balance=profile.locked_withdrawal_balance,

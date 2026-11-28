@@ -7,6 +7,10 @@ from fastapi import APIRouter, BackgroundTasks, Header, Query, Request, status
 from app.api.deps import DbSession
 from app.core.config import settings
 from app.rate_limit import limiter
+from app.schemas.dropshipper_hybrid import (
+    PublicIncompleteCheckoutRequest,
+    PublicIncompleteCheckoutResponse,
+)
 from app.schemas.dropshipper_store import (
     PublicStorefrontRead,
     PublicStoreOrderCreateRequest,
@@ -16,7 +20,7 @@ from app.schemas.dropshipper_store import (
     PublicStoreProductListResponse,
     PublicStoreProductRead,
 )
-from app.services import dropshipper_store_service, meta_capi
+from app.services import dropshipper_hybrid_service, dropshipper_store_service, meta_capi
 
 router = APIRouter()
 
@@ -93,3 +97,19 @@ async def create_public_store_order(
         client_ip=client_ip,
         user_agent=user_agent,
     )
+
+
+@router.post(
+    "/{slug}/incomplete-checkout",
+    response_model=PublicIncompleteCheckoutResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+@limiter.limit("30/minute")
+async def capture_incomplete_checkout(
+    slug: str,
+    request: Request,
+    payload: PublicIncompleteCheckoutRequest,
+    db: DbSession,
+) -> PublicIncompleteCheckoutResponse:
+    del request
+    return await dropshipper_hybrid_service.upsert_public_incomplete_checkout(db, slug, payload)

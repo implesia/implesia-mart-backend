@@ -28,6 +28,8 @@ from app.api.v1.endpoints import (
     dashboard,
     delivery,
     dropshipper,
+    dropshipper_billing,
+    dropshipper_hybrid,
     dropshipper_orders,
     dropshipper_store,
     inquiries,
@@ -134,6 +136,26 @@ api_router.include_router(
     dropshipper.router,
     prefix="/dropshipper",
     tags=["dropshipper"],
+)
+api_router.include_router(
+    dropshipper_billing.public_router,
+    prefix="/public/dropshipping",
+    tags=["public:dropshipping"],
+)
+api_router.include_router(
+    dropshipper_billing.partner_router,
+    prefix="/dropshipper/billing",
+    tags=["dropshipper:billing"],
+)
+api_router.include_router(
+    dropshipper_billing.admin_router,
+    prefix="/admin/dropshipping",
+    tags=["admin:dropshipping:plans"],
+)
+api_router.include_router(
+    dropshipper_hybrid.router,
+    prefix="/dropshipper",
+    tags=["dropshipper:hybrid"],
 )
 api_router.include_router(
     dropshipper_orders.router,

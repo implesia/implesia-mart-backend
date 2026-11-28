@@ -5,11 +5,12 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.dropshipper_store import StoreTemplateId
+from app.schemas.dropshipper_subscription import PublicStorePlanFeatures
 from app.schemas.order import OrderTracking
 from app.schemas.product import clean_line, clean_media_ref
 
@@ -179,6 +180,9 @@ class DropshipperStoreRead(BaseModel):
     brand_config: StoreBrandConfig
     hero_config: StoreHeroConfig
     sections_config: list[StoreSectionConfig]
+    navbar_config: dict[str, Any] | None = None
+    footer_config: dict[str, Any] | None = None
+    pages_config: dict[str, Any] | None = None
     seo_title: str
     seo_description: str
     seo_og_image_url: str | None
@@ -190,6 +194,7 @@ class DropshipperStoreRead(BaseModel):
     gtm_id: str | None
     ga4_measurement_id: str | None
     tiktok_pixel_id: str | None
+    plan_features: PublicStorePlanFeatures = Field(default_factory=PublicStorePlanFeatures)
     created_at: datetime
     updated_at: datetime
 
@@ -204,6 +209,9 @@ class DropshipperStoreUpdate(BaseModel):
     brand_config: StoreBrandConfig | None = None
     hero_config: StoreHeroConfig | None = None
     sections_config: list[StoreSectionConfig] | None = Field(default=None, max_length=20)
+    navbar_config: dict[str, Any] | None = None
+    footer_config: dict[str, Any] | None = None
+    pages_config: dict[str, Any] | None = None
 
     @field_validator("slug")
     @classmethod
@@ -376,6 +384,9 @@ class PublicStorefrontRead(BaseModel):
     brand_config: StoreBrandConfig
     hero_config: StoreHeroConfig
     sections_config: list[StoreSectionConfig]
+    navbar_config: dict[str, Any] | None = None
+    footer_config: dict[str, Any] | None = None
+    pages_config: dict[str, Any] | None = None
     seo_title: str
     seo_description: str
     seo_og_image_url: str | None
@@ -385,6 +396,7 @@ class PublicStorefrontRead(BaseModel):
     gtm_id: str | None
     ga4_measurement_id: str | None
     tiktok_pixel_id: str | None
+    plan_features: PublicStorePlanFeatures = Field(default_factory=PublicStorePlanFeatures)
 
 
 class PublicStoreVariantRead(BaseModel):
@@ -411,6 +423,7 @@ class PublicStoreProductRead(BaseModel):
 
     id: uuid.UUID
     product_id: uuid.UUID
+    source_type: Literal["implesia", "external"] = "implesia"
     slug: str
     title: str
     subtitle: str
@@ -440,6 +453,7 @@ class PublicStoreProductListResponse(BaseModel):
 class PublicStoreOrderItemInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    source_type: Literal["implesia", "external"] = "implesia"
     product_id: uuid.UUID
     variant_id: uuid.UUID | None = None
     quantity: int = Field(ge=1, le=100)
@@ -491,6 +505,7 @@ class PublicStoreOrderCreateRequest(PublicStoreOrderQuoteRequest):
 
 class PublicStoreOrderCreateResponse(BaseModel):
     order_number: str
+    sub_order_numbers: list[str] = Field(default_factory=list)
     analytics_event_id: str
     status: str
     subtotal: int

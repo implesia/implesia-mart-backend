@@ -100,6 +100,9 @@ def _order_to_summary(order: Order) -> DropshipOrderSummary:
         created_at=order.created_at,
         delivered_at=order.delivered_at,
         returned_at=order.returned_at,
+        fulfillment_owner=order.fulfillment_owner,
+        partner_fulfillment_status=order.partner_fulfillment_status,
+        sent_to_implesia_at=order.sent_to_implesia_at,
     )
 
 

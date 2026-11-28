@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import BackgroundTasks
@@ -17,6 +18,7 @@ from app.core.exceptions import (
     UnprocessableError,
 )
 from app.models.category import Category
+from app.models.dropshipper_hybrid import DropshipperExternalProduct
 from app.models.dropshipper_store import (
     DropshipperStore,
     DropshipperStoreProduct,
@@ -162,6 +164,9 @@ def _store_to_read(store: DropshipperStore) -> DropshipperStoreRead:
         sections_config=[
             StoreSectionConfig.model_validate(s) for s in (store.sections_config or [])
         ],
+        navbar_config=store.navbar_config,
+        footer_config=store.footer_config,
+        pages_config=store.pages_config,
         seo_title=store.seo_title,
         seo_description=store.seo_description,
         seo_og_image_url=store.seo_og_image_url,
@@ -189,6 +194,9 @@ def _store_to_public(store: DropshipperStore) -> PublicStorefrontRead:
         sections_config=[
             StoreSectionConfig.model_validate(s) for s in (store.sections_config or [])
         ],
+        navbar_config=store.navbar_config,
+        footer_config=store.footer_config,
+        pages_config=store.pages_config,
         seo_title=store.seo_title,
         seo_description=store.seo_description,
         seo_og_image_url=store.seo_og_image_url,
@@ -286,6 +294,12 @@ async def update_my_store(
         store.hero_config = payload.hero_config.model_dump()
     if payload.sections_config is not None:
         store.sections_config = [s.model_dump() for s in payload.sections_config]
+    if payload.navbar_config is not None:
+        store.navbar_config = payload.navbar_config
+    if payload.footer_config is not None:
+        store.footer_config = payload.footer_config
+    if payload.pages_config is not None:
+        store.pages_config = payload.pages_config
 
     await db.commit()
     await db.refresh(store)
@@ -297,8 +311,22 @@ async def update_my_store_seo_tracking(
     user: User,
     payload: DropshipperStoreSeoTrackingUpdate,
 ) -> DropshipperStoreRead:
+    from app.services import dropship_subscription_service
+
     store = await _get_or_provision_store_row(db, user)
     data = payload.model_dump(exclude_unset=True)
+
+    wants_capi_or_gtm = bool(
+        (data.get("meta_capi_token") and str(data["meta_capi_token"]).strip())
+        or (data.get("gtm_id") and str(data["gtm_id"]).strip())
+    )
+    if wants_capi_or_gtm:
+        eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
+        if not eff.plan.allow_capi_and_gtm:
+            raise UnprocessableError(
+                "Meta Conversions API (CAPI) and Google Tag Manager (GTM) require the Growth "
+                "or Business plan. Basic Meta Pixel & GA4 remain free on Starter."
+            )
 
     for field_name in (
         "seo_title",
@@ -536,8 +564,14 @@ async def _get_published_store_by_slug(
 
 
 async def public_get_store(db: AsyncSession, slug: str) -> PublicStorefrontRead:
+    from app.services import dropship_subscription_service
+
     store, _profile, _owner = await _get_published_store_by_slug(db, slug)
-    return _store_to_public(store)
+    res = _store_to_public(store)
+    res.plan_features = await dropship_subscription_service.get_public_store_plan_features(
+        db, store.dropshipper_id
+    )
+    return res
 
 
 def _extract_media(product: Product) -> list[PublicStoreMediaItem]:
@@ -690,12 +724,66 @@ async def public_list_products(
         _to_public_product(sp, prod, cat, variants_by_pid.get(prod.id, []))
         for sp, prod, cat in rows
     ]
+
+    # Also include active partner external products (`source_type="external"`)
+    ext_conds: list[Any] = [
+        DropshipperExternalProduct.store_id == store.id,
+        DropshipperExternalProduct.is_active.is_(True),
+    ]
+    if featured is not None:
+        ext_conds.append(DropshipperExternalProduct.is_featured.is_(featured))
+    if q and q.strip():
+        ext_conds.append(func.lower(DropshipperExternalProduct.title).like(f"%{q.strip().lower()}%"))
+
+    ext_rows = list(
+        (
+            await db.scalars(
+                select(DropshipperExternalProduct)
+                .where(*ext_conds)
+                .order_by(
+                    DropshipperExternalProduct.is_featured.desc(),
+                    DropshipperExternalProduct.created_at.desc(),
+                )
+            )
+        ).all()
+    )
+    for ext in ext_rows:
+        imgs = list(ext.image_urls or [])
+        items.append(
+            PublicStoreProductRead(
+                id=ext.id,
+                product_id=ext.id,
+                source_type="external",
+                slug=ext.slug,
+                title=ext.title,
+                subtitle="",
+                description=ext.description,
+                category_slug="store-exclusive",
+                category_name="Store Exclusive",
+                selling_price=ext.price,
+                compare_at_price=ext.compare_at_price,
+                stock_quantity=ext.stock,
+                in_stock=ext.stock > 0,
+                weight_grams=ext.weight_grams,
+                has_variants=False,
+                is_featured=ext.is_featured,
+                image_src=imgs[0] if imgs else "",
+                media=[
+                    PublicStoreMediaItem(kind="image", url=u, alt=ext.title)
+                    for u in imgs
+                    if u
+                ],
+                variants=[],
+            )
+        )
+
+    combined_total = total + len(ext_rows)
     return PublicStoreProductListResponse(
         items=items,
-        total=total,
+        total=combined_total,
         page=page,
         page_size=page_size,
-        pages=page_count(total, page_size),
+        pages=page_count(combined_total, page_size),
     )
 
 
@@ -719,20 +807,53 @@ async def public_get_product(
             )
         )
     ).one_or_none()
-    if row is None:
-        raise NotFoundError("Product not found")
-    sp, prod, cat = row
-    variants = list(
-        (await db.scalars(select(ProductVariant).where(ProductVariant.product_id == prod.id))).all()
+    if row is not None:
+        sp, prod, cat = row
+        variants = list(
+            (
+                await db.scalars(select(ProductVariant).where(ProductVariant.product_id == prod.id))
+            ).all()
+        )
+        return _to_public_product(sp, prod, cat, variants)
+
+    ext = await db.scalar(
+        select(DropshipperExternalProduct).where(
+            DropshipperExternalProduct.store_id == store.id,
+            DropshipperExternalProduct.slug == product_slug,
+            DropshipperExternalProduct.is_active.is_(True),
+        )
     )
-    return _to_public_product(sp, prod, cat, variants)
+    if ext is None:
+        raise NotFoundError("Product not found")
+    imgs = list(ext.image_urls or [])
+    return PublicStoreProductRead(
+        id=ext.id,
+        product_id=ext.id,
+        source_type="external",
+        slug=ext.slug,
+        title=ext.title,
+        subtitle="",
+        description=ext.description,
+        category_slug="store-exclusive",
+        category_name="Store Exclusive",
+        selling_price=ext.price,
+        compare_at_price=ext.compare_at_price,
+        stock_quantity=ext.stock,
+        in_stock=ext.stock > 0,
+        weight_grams=ext.weight_grams,
+        has_variants=False,
+        is_featured=ext.is_featured,
+        image_src=imgs[0] if imgs else "",
+        media=[PublicStoreMediaItem(kind="image", url=u, alt=ext.title) for u in imgs if u],
+        variants=[],
+    )
 
 
-async def _resolve_public_items(
+async def _partition_public_items(
     db: AsyncSession,
     store: DropshipperStore,
     req: PublicStoreOrderQuoteRequest,
-) -> list[DropshipOrderItemInput]:
+) -> tuple[list[DropshipOrderItemInput], list[tuple[DropshipperExternalProduct, int]]]:
     pids = list({it.product_id for it in req.items})
     store_products = (
         await db.scalars(
@@ -743,22 +864,42 @@ async def _resolve_public_items(
             )
         )
     ).all()
-    by_pid = {sp.product_id: sp for sp in store_products}
+    by_implesia = {sp.product_id: sp for sp in store_products}
 
-    resolved: list[DropshipOrderItemInput] = []
-    for item in req.items:
-        sp = by_pid.get(item.product_id)
-        if sp is None:
-            raise UnprocessableError("One or more items are not available in this store")
-        resolved.append(
-            DropshipOrderItemInput(
-                product_id=item.product_id,
-                variant_id=item.variant_id,
-                quantity=item.quantity,
-                selling_price=sp.selling_price,
+    ext_products = (
+        await db.scalars(
+            select(DropshipperExternalProduct).where(
+                DropshipperExternalProduct.store_id == store.id,
+                DropshipperExternalProduct.id.in_(pids),
+                DropshipperExternalProduct.is_active.is_(True),
             )
         )
-    return resolved
+    ).all()
+    by_external = {ep.id: ep for ep in ext_products}
+
+    implesia_items: list[DropshipOrderItemInput] = []
+    external_items: list[tuple[DropshipperExternalProduct, int]] = []
+    for item in req.items:
+        if item.source_type == "external" or (
+            item.product_id not in by_implesia and item.product_id in by_external
+        ):
+            ext = by_external.get(item.product_id)
+            if ext is None:
+                raise UnprocessableError("One or more external items are not available")
+            external_items.append((ext, item.quantity))
+        else:
+            sp = by_implesia.get(item.product_id)
+            if sp is None:
+                raise UnprocessableError("One or more items are not available in this store")
+            implesia_items.append(
+                DropshipOrderItemInput(
+                    product_id=item.product_id,
+                    variant_id=item.variant_id,
+                    quantity=item.quantity,
+                    selling_price=sp.selling_price,
+                )
+            )
+    return implesia_items, external_items
 
 
 async def public_quote_order(
@@ -766,37 +907,79 @@ async def public_quote_order(
     slug: str,
     payload: PublicStoreOrderQuoteRequest,
 ) -> PublicStoreOrderQuoteResponse:
+    from app.services import delivery_service
+
     store, _profile, owner = await _get_published_store_by_slug(db, slug)
-    resolved_items = await _resolve_public_items(db, store, payload)
-    quote = await dropship_order_service.quote_order(
-        db,
-        owner,
-        DropshipOrderQuoteRequest(
-            items=resolved_items,
-            district=payload.district,
-            area=payload.area,
-            delivery_zone=payload.delivery_zone,
-        ),
+    implesia_items, external_items = await _partition_public_items(db, store, payload)
+
+    lines: list[PublicStoreOrderQuoteLine] = []
+    subtotal = 0
+    shipping = 0
+    total_weight = 0
+    zone: str = payload.delivery_zone or (
+        "inside" if payload.district.strip().lower() == "dhaka" else "outside"
     )
-    return PublicStoreOrderQuoteResponse(
-        lines=[
-            PublicStoreOrderQuoteLine(
-                product_id=line.product_id,
-                variant_id=line.variant_id,
-                title=line.title,
-                slug=line.slug,
-                image_src=line.image_src,
-                quantity=line.quantity,
-                unit_price=line.selling_price,
-                line_total=line.selling_total,
+
+    if implesia_items:
+        quote = await dropship_order_service.quote_order(
+            db,
+            owner,
+            DropshipOrderQuoteRequest(
+                items=implesia_items,
+                district=payload.district,
+                area=payload.area,
+                delivery_zone=payload.delivery_zone,
+            ),
+        )
+        zone = quote.delivery_zone
+        subtotal += quote.customer_subtotal
+        shipping += quote.shipping
+        total_weight += quote.total_weight_grams
+        for line in quote.lines:
+            lines.append(
+                PublicStoreOrderQuoteLine(
+                    product_id=line.product_id,
+                    variant_id=line.variant_id,
+                    title=line.title,
+                    slug=line.slug,
+                    image_src=line.image_src,
+                    quantity=line.quantity,
+                    unit_price=line.selling_price,
+                    line_total=line.selling_total,
+                )
             )
-            for line in quote.lines
-        ],
-        delivery_zone=quote.delivery_zone,
-        total_weight_grams=quote.total_weight_grams,
-        subtotal=quote.customer_subtotal,
-        shipping=quote.shipping,
-        total=quote.customer_total,
+
+    if external_items:
+        ext_weight = 0
+        for ext, qty in external_items:
+            line_total = ext.price * qty
+            subtotal += line_total
+            ext_weight += (ext.weight_grams or 500) * qty
+            first_img = (ext.image_urls or [""])[0] if ext.image_urls else ""
+            lines.append(
+                PublicStoreOrderQuoteLine(
+                    product_id=ext.id,
+                    variant_id=None,
+                    title=ext.title,
+                    slug=ext.slug,
+                    image_src=first_img,
+                    quantity=qty,
+                    unit_price=ext.price,
+                    line_total=line_total,
+                )
+            )
+        total_weight += ext_weight
+        rates = await delivery_service.fees(db)
+        breakdown = delivery_service.calculate_weight_shipping(zone, ext_weight, rates)
+        shipping += breakdown.total_fee
+
+    return PublicStoreOrderQuoteResponse(
+        lines=lines,
+        delivery_zone=zone,
+        total_weight_grams=total_weight,
+        subtotal=subtotal,
+        shipping=shipping,
+        total=subtotal + shipping,
     )
 
 
@@ -810,34 +993,116 @@ async def public_create_order(
     client_ip: str | None = None,
     user_agent: str | None = None,
 ) -> PublicStoreOrderCreateResponse:
-    store, _profile, owner = await _get_published_store_by_slug(db, slug)
+    from app.services import dropshipper_hybrid_service
+
+    store, profile, owner = await _get_published_store_by_slug(db, slug)
+    store_id = store.id
+    profile_id = profile.id
+    owner_id = owner.id
+    auto_forward = bool(profile.auto_forward_orders)
     pixel_id = store.meta_pixel_id
     capi_token = store.meta_capi_token
     test_event_code = store.meta_test_event_code
-    resolved_items = await _resolve_public_items(db, store, payload)
+    implesia_items, external_items = await _partition_public_items(db, store, payload)
+    ext_specs = [(ext_row.id, qty) for ext_row, qty in external_items]
 
-    created = await dropship_order_service.create_order(
-        db,
-        owner,
-        DropshipOrderCreateRequest(
-            items=resolved_items,
-            district=payload.district,
-            area=payload.area,
-            delivery_zone=payload.delivery_zone,
+    sub_numbers: list[str] = []
+    primary_order_id: uuid.UUID | None = None
+    primary_status = "new"
+    primary_created_at = datetime.now(UTC)
+    combined_subtotal = 0
+    combined_shipping = 0
+    combined_total = 0
+
+    if implesia_items:
+        created = await dropship_order_service.create_order(
+            db,
+            owner,
+            DropshipOrderCreateRequest(
+                items=implesia_items,
+                district=payload.district,
+                area=payload.area,
+                delivery_zone=payload.delivery_zone,
+                customer_name=payload.customer_name,
+                phone=payload.phone,
+                address=payload.address,
+                note=payload.note,
+            ),
+            idempotency_key=idempotency_key,
+            background=background,
+        )
+        imp_order = await db.get(Order, created.id)
+        if imp_order is not None:
+            imp_order.fulfillment_owner = "implesia"
+            if auto_forward:
+                imp_order.partner_fulfillment_status = "sent_to_implesia"
+                imp_order.sent_to_implesia_at = datetime.now(UTC)
+            else:
+                imp_order.partner_fulfillment_status = "pending_partner"
+            await db.commit()
+
+        sub_numbers.append(created.number)
+        primary_order_id = created.id
+        primary_status = created.status
+        primary_created_at = created.created_at
+        combined_subtotal += created.customer_subtotal
+        combined_shipping += created.shipping
+        combined_total += created.customer_total
+
+    if ext_specs:
+        # Refresh profile, owner & external items after possible expire_all() above
+        fresh_profile = await db.get(DropshipperProfile, profile_id)
+        fresh_owner = await db.get(User, owner_id)
+        assert fresh_profile is not None and fresh_owner is not None
+        ext_pairs: list[tuple[DropshipperExternalProduct, int, int | None]] = []
+        for ext_id, qty in ext_specs:
+            reloaded = await db.get(DropshipperExternalProduct, ext_id)
+            if reloaded is None:
+                raise UnprocessableError("External product no longer available")
+            ext_pairs.append((reloaded, qty, None))
+        ext_order = await dropshipper_hybrid_service.create_partner_external_order(
+            db,
+            owner=fresh_owner,
+            profile=fresh_profile,
+            items=ext_pairs,
             customer_name=payload.customer_name,
             phone=payload.phone,
+            district=payload.district,
+            area=payload.area,
             address=payload.address,
             note=payload.note,
-        ),
-        idempotency_key=idempotency_key,
-        background=background,
+            delivery_zone=payload.delivery_zone,
+        )
+        sub_numbers.append(ext_order.number)
+        if primary_order_id is None:
+            primary_order_id = ext_order.id
+            primary_status = ext_order.status
+            primary_created_at = ext_order.created_at
+        combined_subtotal += ext_order.subtotal
+        combined_shipping += ext_order.shipping
+        combined_total += ext_order.total
+
+    primary_number = sub_numbers[0]
+    await dropshipper_hybrid_service.mark_incomplete_converted(
+        db,
+        store_id=store_id,
+        phone=payload.phone,
+        order_number=primary_number,
     )
 
-    event_id = purchase_event_id(created.number)
-    if background is not None and pixel_id and capi_token and capi_token.strip():
+    event_id = purchase_event_id(primary_number)
+    if (
+        background is not None
+        and primary_order_id is not None
+        and pixel_id
+        and capi_token
+        and capi_token.strip()
+    ):
         loaded_order = (
             await db.execute(
-                select(Order).options(selectinload(Order.items)).where(Order.id == created.id)
+                select(Order)
+                .options(selectinload(Order.items))
+                .where(Order.id == primary_order_id)
             )
         ).scalar_one_or_none()
         if loaded_order is not None:
@@ -853,11 +1118,12 @@ async def public_create_order(
             )
 
     return PublicStoreOrderCreateResponse(
-        order_number=created.number,
+        order_number=primary_number,
+        sub_order_numbers=sub_numbers,
         analytics_event_id=event_id,
-        status=created.status,
-        subtotal=created.customer_subtotal,
-        shipping=created.shipping,
-        total=created.customer_total,
-        created_at=created.created_at,
+        status=primary_status,
+        subtotal=combined_subtotal,
+        shipping=combined_shipping,
+        total=combined_total,
+        created_at=primary_created_at,
     )

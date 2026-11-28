@@ -44,10 +44,25 @@ from app.models.coupon import Coupon, CouponCategory, CouponProduct, CouponRedem
 from app.models.courier import CourierLocation, CourierShipment, CourierWebhookEvent
 from app.models.courier_check import CourierCheckResult
 from app.models.delivery import DeliverySettings
+from app.models.dropshipper_hybrid import (
+    AdSpendPlatform,
+    DropshipperAdSpend,
+    DropshipperExternalProduct,
+    DropshipperIncompleteOrder,
+    IncompleteOrderStatus,
+)
 from app.models.dropshipper_store import (
     DropshipperStore,
     DropshipperStoreProduct,
     StoreTemplateId,
+)
+from app.models.dropshipper_subscription import (
+    BillingCycle,
+    DropshipperPlan,
+    DropshipperPlanPaymentRequest,
+    DropshipperSubscription,
+    PlanPaymentStatus,
+    SubscriptionStatus,
 )
 from app.models.dropshipping import (
     DropshipperPayoutRequest,
@@ -229,6 +244,17 @@ __all__ = [
     "HomeFaqItem",
     "DropshipperStore",
     "DropshipperStoreProduct",
+    "DropshipperExternalProduct",
+    "DropshipperIncompleteOrder",
+    "DropshipperAdSpend",
+    "DropshipperPlan",
+    "DropshipperSubscription",
+    "DropshipperPlanPaymentRequest",
+    "BillingCycle",
+    "SubscriptionStatus",
+    "PlanPaymentStatus",
+    "IncompleteOrderStatus",
+    "AdSpendPlatform",
     "HomeFeatured",
     "HomeFeaturedItem",
     "HomeMedia",

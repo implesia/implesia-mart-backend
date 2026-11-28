@@ -891,8 +891,27 @@ def _status_clause(query: AdminOrderQuery) -> Any | None:
     return None
 
 
-async def list_orders(db: AsyncSession, query: AdminOrderQuery) -> AdminOrderList:
+async def list_orders(
+    db: AsyncSession,
+    query: AdminOrderQuery,
+    *,
+    ready_to_pack_only: bool = False,
+) -> AdminOrderList:
     conditions: list[Any] = []
+    if ready_to_pack_only:
+        conditions.append(
+            or_(
+                Order.dropshipper_id.is_(None),
+                Order.partner_fulfillment_status.is_(None),
+                Order.partner_fulfillment_status == "sent_to_implesia",
+            )
+        )
+        conditions.append(
+            or_(
+                Order.fulfillment_owner.is_(None),
+                Order.fulfillment_owner == "implesia",
+            )
+        )
     status_clause = _status_clause(query)
     if status_clause is not None:
         conditions.append(status_clause)

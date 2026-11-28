@@ -75,6 +75,9 @@ class DropshipperStore(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     sections_config: Mapped[list[dict[str, Any]]] = mapped_column(
         _json_col(), nullable=False, default=list
     )
+    navbar_config: Mapped[dict[str, Any] | None] = mapped_column(_json_col(), nullable=True)
+    footer_config: Mapped[dict[str, Any] | None] = mapped_column(_json_col(), nullable=True)
+    pages_config: Mapped[dict[str, Any] | None] = mapped_column(_json_col(), nullable=True)
 
     seo_title: Mapped[str] = mapped_column(
         String(120), nullable=False, default="", server_default=""

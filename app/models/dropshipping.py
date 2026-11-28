@@ -58,6 +58,7 @@ class WalletEntryType(StrEnum):
     WITHDRAWAL_REFUND = "withdrawal_refund"
     CREDIT_TOPUP = "credit_topup"
     ADMIN_ADJUSTMENT = "admin_adjustment"
+    SUBSCRIPTION_PAYMENT = "subscription_payment"
 
 
 class WalletBucket(StrEnum):
@@ -222,6 +223,9 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     bank_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     bank_branch: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    auto_forward_orders: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
 
     pending_balance: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
@@ -265,7 +269,7 @@ class DropshipperWalletTransaction(UUIDPrimaryKeyMixin, Base):
         CheckConstraint(
             "entry_type IN ('credit_pending', 'unlock_available', 'debit_rto', "
             "'debit_withdrawal_lock', 'withdrawal_paid', 'withdrawal_refund', "
-            "'credit_topup', 'admin_adjustment')",
+            "'credit_topup', 'admin_adjustment', 'subscription_payment')",
             name="entry_type_known",
         ),
         CheckConstraint(
