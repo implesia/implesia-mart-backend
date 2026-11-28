@@ -6,6 +6,7 @@ from httpx import AsyncClient
 
 from app.core.config import settings
 from app.services.payment_service import advance_options, advance_split
+from app.services.public_cache import PUBLIC_CACHE_CONTROL
 from tests.test_orders import SHIPPING
 from tests.test_products import _create
 from tests.test_site_footer import JPEG
@@ -68,7 +69,7 @@ async def test_qr_upload_replace_delete_is_live_and_admin_only(
     empty = await client.get(PUBLIC)
     assert empty.status_code == 200
     assert empty.json() == {"bangla_qr_src": None, "bangla_qr_enabled": False}
-    assert "no-store" in empty.headers.get("cache-control", "")
+    assert empty.headers.get("cache-control") == PUBLIC_CACHE_CONTROL
 
     files = {"image": ("qr.jpg", JPEG, "image/jpeg")}
     assert (await client.post(f"{ADMIN}/qr", files=files)).status_code == 401
