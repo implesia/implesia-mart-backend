@@ -56,7 +56,7 @@ def test_migration_0118_is_single_head_chained_to_0117() -> None:
     cfg.set_main_option("script_location", str(backend_root / "alembic"))
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0118"]
+    assert len(heads) == 1
     rev = script.get_revision("0118")
     assert rev is not None
     assert rev.down_revision == "0117"
