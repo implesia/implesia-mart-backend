@@ -741,15 +741,23 @@ async def print_data(db: AsyncSession, ids: list[uuid.UUID]) -> PrintData:
                     order.due_amount if order.due_amount is not None else max(order.total - paid, 0)
                 ),
                 items=[_print_line(item) for item in order.items],
+                dropshipper_id=order.dropshipper_id,
+                white_label_shop_name=order.white_label_shop_name,
+                white_label_shop_phone=order.white_label_shop_phone,
+                white_label_logo_url=order.white_label_logo_url,
             )
         )
     return PrintData(orders=orders, missing=missing)
 
 
 async def ready_to_pack(db: AsyncSession, query: AdminOrderQuery) -> AdminOrderList:
-    """Confirmed orders. Confirming an order is what puts it in this queue."""
+    """Confirmed orders ready for Implesia warehouse packing.
+
+    Retail and legacy orders (dropshipper_id IS NULL or partner_fulfillment_status IS NULL)
+    are always included. Dropshipper orders only enter this queue once sent to Implesia.
+    """
     scoped = query.model_copy(update={"status": OrderStatus.CONFIRMED, "scope": "all"})
-    return await order_service.list_orders(db, scoped)
+    return await order_service.list_orders(db, scoped, ready_to_pack_only=True)
 
 
 async def _period(db: AsyncSession, start: datetime, end: datetime, dialect: str) -> PeriodTotals:

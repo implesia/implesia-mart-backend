@@ -1,12 +1,12 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, status
 
 from app.api.deps import DbSession, no_store, require_module_for_method
 from app.core.config import settings
 from app.rate_limit import limiter
 from app.schemas.site_footer import FooterAdmin, FooterPublic, FooterWrite, ImageUploaded
-from app.services import site_footer_service
+from app.services import public_cache, site_footer_service
 
 public_router = APIRouter()
 admin_router = APIRouter(
@@ -15,10 +15,12 @@ admin_router = APIRouter(
 
 
 @public_router.get("", response_model=FooterPublic)
-async def read_footer(db: DbSession) -> FooterPublic:
-    """The storefront footer. Served live from the database (no server cache), so an edit is
-    visible on the next request. Falls back to the built-in defaults when nothing is saved."""
-    return await site_footer_service.public_view(db)
+async def read_footer(db: DbSession) -> Response:
+    """The storefront footer. Cached in Redis for 60s and invalidated on admin writes."""
+    return await public_cache.cached_json_response(
+        public_cache.SITE_FOOTER_KEY,
+        lambda: site_footer_service.public_view(db),
+    )
 
 
 @admin_router.get("", response_model=FooterAdmin)
@@ -28,13 +30,17 @@ async def read_footer_admin(db: DbSession) -> FooterAdmin:
 
 @admin_router.put("", response_model=FooterAdmin)
 async def update_footer(db: DbSession, payload: FooterWrite) -> FooterAdmin:
-    return await site_footer_service.update(db, payload)
+    result = await site_footer_service.update(db, payload)
+    await public_cache.invalidate_site_footer()
+    return result
 
 
 @admin_router.delete("", response_model=FooterAdmin)
 async def reset_footer(db: DbSession) -> FooterAdmin:
     """Restore the built-in defaults (removes the saved footer)."""
-    return await site_footer_service.reset(db)
+    result = await site_footer_service.reset(db)
+    await public_cache.invalidate_site_footer()
+    return result
 
 
 @admin_router.post("/logo", response_model=ImageUploaded, status_code=status.HTTP_201_CREATED)

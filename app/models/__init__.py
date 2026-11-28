@@ -44,6 +44,41 @@ from app.models.coupon import Coupon, CouponCategory, CouponProduct, CouponRedem
 from app.models.courier import CourierLocation, CourierShipment, CourierWebhookEvent
 from app.models.courier_check import CourierCheckResult
 from app.models.delivery import DeliverySettings
+from app.models.dropshipper_hybrid import (
+    AdSpendPlatform,
+    DropshipperAdSpend,
+    DropshipperExternalProduct,
+    DropshipperIncompleteOrder,
+    IncompleteOrderStatus,
+)
+from app.models.dropshipper_store import (
+    DropshipperStore,
+    DropshipperStoreProduct,
+    StoreTemplateId,
+)
+from app.models.dropshipper_subscription import (
+    BillingCycle,
+    DropshipperPlan,
+    DropshipperPlanPaymentRequest,
+    DropshipperSubscription,
+    PlanPaymentStatus,
+    SubscriptionStatus,
+)
+from app.models.dropshipping import (
+    DropshipperPayoutRequest,
+    DropshipperProfile,
+    DropshipperStatus,
+    DropshipperTier,
+    DropshipperTopupRequest,
+    DropshipperWalletTransaction,
+    DropshippingSettings,
+    PayoutMethod,
+    PayoutRequestStatus,
+    RtoChargeMode,
+    TopupRequestStatus,
+    WalletBucket,
+    WalletEntryType,
+)
 from app.models.faqs.callout import FaqCallout
 from app.models.faqs.categories import FaqCategories, FaqCategoryItem
 from app.models.faqs.help import FaqHelp
@@ -180,6 +215,19 @@ __all__ = [
     "ContactSupportHour",
     "ContactSupportLink",
     "DeliverySettings",
+    "DropshippingSettings",
+    "DropshipperProfile",
+    "DropshipperStatus",
+    "DropshipperTier",
+    "DropshipperWalletTransaction",
+    "DropshipperPayoutRequest",
+    "DropshipperTopupRequest",
+    "PayoutMethod",
+    "PayoutRequestStatus",
+    "RtoChargeMode",
+    "TopupRequestStatus",
+    "WalletBucket",
+    "WalletEntryType",
     "FaqCallout",
     "FaqCategories",
     "FaqCategoryItem",
@@ -194,6 +242,19 @@ __all__ = [
     "HomeCategoryTile",
     "HomeFaq",
     "HomeFaqItem",
+    "DropshipperStore",
+    "DropshipperStoreProduct",
+    "DropshipperExternalProduct",
+    "DropshipperIncompleteOrder",
+    "DropshipperAdSpend",
+    "DropshipperPlan",
+    "DropshipperSubscription",
+    "DropshipperPlanPaymentRequest",
+    "BillingCycle",
+    "SubscriptionStatus",
+    "PlanPaymentStatus",
+    "IncompleteOrderStatus",
+    "AdSpendPlatform",
     "HomeFeatured",
     "HomeFeaturedItem",
     "HomeMedia",
@@ -230,6 +291,7 @@ __all__ = [
     "ProductBadgeLink",
     "ProductSlugRedirect",
     "ProductVariant",
+    "StoreTemplateId",
     "PushSubscription",
     "RefreshToken",
     "ShippingBlock",

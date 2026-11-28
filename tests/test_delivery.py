@@ -56,7 +56,9 @@ async def test_public_rates_default_and_admin_updates_them(
         "default_product_weight_grams": 500,
         "suburban_places": ["Savar", "Ashulia", "Gazipur", "Keraniganj", "Narayanganj"],
     }
-    assert public.headers["cache-control"] == "public, max-age=60"
+    assert public.headers["cache-control"] == (
+        "public, max-age=30, s-maxage=60, stale-while-revalidate=300"
+    )
 
     anonymous = await client.patch(
         "/api/v1/admin/delivery",

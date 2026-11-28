@@ -1,0 +1,1113 @@
+"""Phase 38 hybrid dropshipping service: external products, incomplete orders & ad spend."""
+
+from __future__ import annotations
+
+import contextlib
+import re
+import uuid
+from datetime import UTC, date, datetime, timedelta
+
+from fastapi import BackgroundTasks, UploadFile
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.exceptions import ConflictError, NotFoundError, UnprocessableError
+from app.models.dropshipper_hybrid import (
+    DropshipperAdSpend,
+    DropshipperExternalProduct,
+    DropshipperIncompleteOrder,
+    IncompleteOrderStatus,
+)
+from app.models.dropshipper_store import DropshipperStore
+from app.models.dropshipping import (
+    DropshipperProfile,
+    DropshipperStatus,
+    DropshipperTier,
+    DropshipperWalletTransaction,
+    WalletEntryType,
+)
+from app.models.order import (
+    ActivityAction,
+    Order,
+    OrderItem,
+    OrderOrigin,
+    OrderSource,
+    OrderStatus,
+)
+from app.models.product import Product, ProductVariant
+from app.models.user import User
+from app.schemas.customer import normalize_bd_phone
+from app.schemas.dropshipper_hybrid import (
+    AdminPartner360Overview,
+    AdminPartnerTopProduct,
+    AdSpendCreateRequest,
+    AdSpendListResponse,
+    AdSpendRead,
+    DropshipOfflineOrderCreateRequest,
+    DropshipperAnalyticsOverview,
+    DropshipperIncompleteOrderListResponse,
+    DropshipperIncompleteOrderRead,
+    DropshipperIncompleteOrderUpdate,
+    DropshipSelfOrderStatusUpdate,
+    ExternalProductCreate,
+    ExternalProductListResponse,
+    ExternalProductRead,
+    ExternalProductUpdate,
+    PublicIncompleteCheckoutRequest,
+    PublicIncompleteCheckoutResponse,
+)
+from app.schemas.dropshipping import (
+    DropshipOrderCreateRequest,
+    DropshipOrderDetail,
+    DropshipOrderItemInput,
+)
+from app.services import (
+    delivery_service,
+    dropship_order_service,
+    dropshipper_store_service,
+    dropshipping_service,
+    image_storage,
+    order_service,
+)
+from app.services.realtime_hub import STAFF_ORDERS_CHANNEL, realtime_hub
+
+_SLUG_CLEAN = re.compile(r"[^a-z0-9]+")
+
+
+def _slugify(value: str) -> str:
+    slug = _SLUG_CLEAN.sub("-", value.strip().lower()).strip("-")
+    return slug[:200] or f"item-{uuid.uuid4().hex[:8]}"
+
+
+def _to_external_read(row: DropshipperExternalProduct) -> ExternalProductRead:
+    return ExternalProductRead(
+        id=row.id,
+        dropshipper_id=row.dropshipper_id,
+        store_id=row.store_id,
+        title=row.title,
+        slug=row.slug,
+        description=row.description,
+        price=row.price,
+        compare_at_price=row.compare_at_price,
+        cost_price=row.cost_price,
+        stock=row.stock,
+        weight_grams=row.weight_grams,
+        sku=row.sku,
+        image_urls=list(row.image_urls or []),
+        variants_json=list(row.variants_json or []),
+        is_featured=row.is_featured,
+        is_active=row.is_active,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+async def _ensure_partner_store(db: AsyncSession, user: User) -> DropshipperStore:
+    store = await db.scalar(
+        select(DropshipperStore).where(DropshipperStore.dropshipper_id == user.id)
+    )
+    if store is not None:
+        return store
+    await dropshipper_store_service.get_my_store(db, user)
+    store = await db.scalar(
+        select(DropshipperStore).where(DropshipperStore.dropshipper_id == user.id)
+    )
+    if store is None:
+        raise NotFoundError("Storefront not found")
+    return store
+
+
+# ---------------------------------------------------------------------------
+# External Products CRUD (Strictly tenant-isolated by user.id)
+# ---------------------------------------------------------------------------
+
+
+async def list_external_products(
+    db: AsyncSession,
+    user: User,
+    *,
+    q: str | None = None,
+    active_only: bool = False,
+) -> ExternalProductListResponse:
+    stmt = select(DropshipperExternalProduct).where(
+        DropshipperExternalProduct.dropshipper_id == user.id
+    )
+    if active_only:
+        stmt = stmt.where(DropshipperExternalProduct.is_active.is_(True))
+    if q and q.strip():
+        term = f"%{q.strip().lower()}%"
+        stmt = stmt.where(func.lower(DropshipperExternalProduct.title).like(term))
+    rows = list(
+        (
+            await db.scalars(
+                stmt.order_by(
+                    DropshipperExternalProduct.is_featured.desc(),
+                    DropshipperExternalProduct.created_at.desc(),
+                )
+            )
+        ).all()
+    )
+    return ExternalProductListResponse(
+        items=[_to_external_read(r) for r in rows],
+        total=len(rows),
+    )
+
+
+async def create_external_product(
+    db: AsyncSession,
+    user: User,
+    payload: ExternalProductCreate,
+) -> ExternalProductRead:
+    from app.services import dropship_subscription_service
+
+    eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
+    max_ext = eff.plan.max_external_products
+    if max_ext is not None and eff.usage.external_products_count >= max_ext:
+        raise UnprocessableError(
+            f"Your {eff.plan.name} plan allows up to {max_ext} external products. "
+            "Upgrade your plan to add more."
+        )
+
+    store = await _ensure_partner_store(db, user)
+    base_slug = _slugify(payload.slug or payload.title)
+    slug = base_slug
+    suffix = 1
+    while (
+        await db.scalar(
+            select(DropshipperExternalProduct.id).where(
+                DropshipperExternalProduct.store_id == store.id,
+                DropshipperExternalProduct.slug == slug,
+            )
+        )
+        is not None
+    ):
+        suffix += 1
+        slug = f"{base_slug[:200]}-{suffix}"
+
+    row = DropshipperExternalProduct(
+        dropshipper_id=user.id,
+        store_id=store.id,
+        title=payload.title,
+        slug=slug,
+        description=payload.description,
+        price=payload.price,
+        compare_at_price=payload.compare_at_price,
+        cost_price=payload.cost_price,
+        stock=payload.stock,
+        weight_grams=payload.weight_grams,
+        sku=payload.sku,
+        image_urls=payload.image_urls,
+        variants_json=payload.variants_json,
+        is_featured=payload.is_featured,
+        is_active=payload.is_active,
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return _to_external_read(row)
+
+
+async def update_external_product(
+    db: AsyncSession,
+    user: User,
+    product_id: uuid.UUID,
+    payload: ExternalProductUpdate,
+) -> ExternalProductRead:
+    row = await db.scalar(
+        select(DropshipperExternalProduct).where(
+            DropshipperExternalProduct.id == product_id,
+            DropshipperExternalProduct.dropshipper_id == user.id,
+        )
+    )
+    if row is None:
+        raise NotFoundError("External product not found")
+
+    if payload.slug is not None and payload.slug.strip():
+        new_slug = _slugify(payload.slug)
+        clash = await db.scalar(
+            select(DropshipperExternalProduct.id).where(
+                DropshipperExternalProduct.store_id == row.store_id,
+                DropshipperExternalProduct.slug == new_slug,
+                DropshipperExternalProduct.id != row.id,
+            )
+        )
+        if clash is not None:
+            raise ConflictError("Another product in your store already uses this slug")
+        row.slug = new_slug
+
+    for field in (
+        "title",
+        "description",
+        "price",
+        "compare_at_price",
+        "cost_price",
+        "stock",
+        "weight_grams",
+        "sku",
+        "image_urls",
+        "variants_json",
+        "is_featured",
+        "is_active",
+    ):
+        val = getattr(payload, field)
+        if val is not None:
+            setattr(row, field, val)
+
+    await db.commit()
+    await db.refresh(row)
+    return _to_external_read(row)
+
+
+async def delete_external_product(
+    db: AsyncSession,
+    user: User,
+    product_id: uuid.UUID,
+) -> None:
+    row = await db.scalar(
+        select(DropshipperExternalProduct).where(
+            DropshipperExternalProduct.id == product_id,
+            DropshipperExternalProduct.dropshipper_id == user.id,
+        )
+    )
+    if row is None:
+        raise NotFoundError("External product not found")
+    await db.delete(row)
+    await db.commit()
+
+
+async def _require_approved_profile(db: AsyncSession, user: User) -> DropshipperProfile:
+    profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
+    )
+    if profile is None or profile.status != DropshipperStatus.APPROVED.value:
+        raise UnprocessableError("Approved dropshipper profile required")
+    return profile
+
+
+async def upload_external_product_image(file: UploadFile) -> str:
+    data = await image_storage.read_image(file)
+    return image_storage.store_image(data, folder="dropshippers")
+
+
+# ---------------------------------------------------------------------------
+# Self-Fulfilled Partner Order Helper (External Products)
+# ---------------------------------------------------------------------------
+
+
+async def create_partner_external_order(
+    db: AsyncSession,
+    *,
+    owner: User,
+    profile: DropshipperProfile,
+    items: list[tuple[DropshipperExternalProduct, int, int | None]],
+    customer_name: str,
+    phone: str,
+    district: str,
+    area: str,
+    address: str,
+    note: str = "",
+    delivery_zone: str | None = None,
+    shipping_override: int | None = None,
+    origin: str = OrderOrigin.ONLINE.value,
+) -> Order:
+    """Create a partner-fulfilled order for external products without touching Implesia stock."""
+    if not items:
+        raise UnprocessableError("At least one external product is required")
+
+    subtotal = 0
+    total_cost = 0
+    total_weight = 0
+    order_items: list[OrderItem] = []
+
+    for ext, qty, price_override in items:
+        if ext.stock < qty:
+            raise UnprocessableError(
+                f"Insufficient stock for {ext.title} (available: {ext.stock})"
+            )
+        unit_price = price_override if price_override is not None else ext.price
+        line_total = unit_price * qty
+        subtotal += line_total
+        total_cost += (ext.cost_price or 0) * qty
+        total_weight += (ext.weight_grams or 500) * qty
+        ext.stock -= qty
+
+        first_image = (ext.image_urls or [""])[0] if ext.image_urls else ""
+        order_items.append(
+            OrderItem(
+                product_id=None,
+                variant_id=None,
+                sku=ext.sku or "",
+                title=ext.title,
+                slug=ext.slug[:160],
+                image_src=first_image,
+                unit_price=unit_price,
+                quantity=qty,
+                line_total=line_total,
+                unit_cost=ext.cost_price,
+                unit_weight_grams=ext.weight_grams or 500,
+                selection=[{"name": "source", "label": "external"}],
+            )
+        )
+
+    zone = delivery_zone or ("inside" if district.strip().lower() == "dhaka" else "outside")
+    if shipping_override is not None:
+        shipping = shipping_override
+    else:
+        rates = await delivery_service.fees(db)
+        breakdown = delivery_service.calculate_weight_shipping(zone, total_weight, rates)
+        shipping = breakdown.total_fee
+
+    order_number = await order_service._number(db)
+    profit_estimate = max(subtotal - total_cost, 0)
+    order = Order(
+        number=order_number,
+        user_id=None,
+        origin=origin,
+        source=OrderSource.DIRECT.value,
+        status=OrderStatus.NEW.value,
+        customer_name=customer_name,
+        phone=normalize_bd_phone(phone) or phone.strip(),
+        email="",
+        district=district,
+        area=area,
+        address=address,
+        notes=note,
+        delivery_zone=zone,
+        total_weight_grams=total_weight,
+        subtotal=subtotal,
+        shipping=shipping,
+        total=subtotal + shipping,
+        payment_method="cod",
+        advance_amount=0,
+        due_amount=subtotal + shipping,
+        inventory_held=False,
+        dropshipper_id=owner.id,
+        dropship_wholesale_total=0,
+        dropship_platform_fee=0,
+        dropship_profit_amount=profit_estimate,
+        white_label_shop_name=profile.shop_name,
+        white_label_shop_phone=profile.shop_phone,
+        white_label_logo_url=profile.shop_logo_url,
+        fulfillment_owner="partner",
+        partner_fulfillment_status="self_fulfilled",
+    )
+    order.items = order_items
+    db.add(order)
+    await db.flush()
+    order_service.log_activity(
+        db,
+        order.id,
+        owner.id,
+        ActivityAction.CREATED.value,
+        f"Partner self-fulfilled order created ({profile.shop_name})",
+        {"fulfillment_owner": "partner"},
+    )
+    await db.commit()
+    loaded = (
+        await db.execute(
+            select(Order).options(selectinload(Order.items)).where(Order.id == order.id)
+        )
+    ).scalar_one()
+    return loaded
+
+
+# ---------------------------------------------------------------------------
+# 1-Click "Confirm & Send to Implesia" + Offline Orders + Self Status
+# ---------------------------------------------------------------------------
+
+
+async def send_order_to_implesia(
+    db: AsyncSession,
+    user: User,
+    order_number: str,
+) -> DropshipOrderDetail:
+    order = (
+        await db.execute(
+            select(Order)
+            .options(selectinload(Order.items))
+            .where(
+                Order.number == order_number.strip().upper(),
+                Order.dropshipper_id == user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if order is None:
+        raise NotFoundError("Order not found")
+
+    if (order.fulfillment_owner or "implesia") != "implesia":
+        raise UnprocessableError("Self-fulfilled external orders cannot be sent to Implesia")
+
+    if order.partner_fulfillment_status == "sent_to_implesia":
+        return dropship_order_service._order_to_detail(order)
+
+    if order.status in (OrderStatus.CANCELLED.value, OrderStatus.RETURNED.value):
+        raise UnprocessableError("Cancelled or returned orders cannot be sent to Implesia")
+
+    profile = await _require_approved_profile(db, user)
+    settings_row = await dropshipping_service.get_settings_row(db)
+
+    # Validate negative wallet limit
+    if profile.available_balance < settings_row.negative_wallet_limit:
+        raise UnprocessableError(
+            f"Wallet balance (৳{profile.available_balance}) is below the allowed limit "
+            f"(৳{settings_row.negative_wallet_limit}). Please top up your wallet first."
+        )
+
+    # Validate new-seller tier active cap (count already sent active orders)
+    if profile.tier == DropshipperTier.NEW.value:
+        active_sent = int(
+            await db.scalar(
+                select(func.count(Order.id)).where(
+                    Order.dropshipper_id == user.id,
+                    Order.id != order.id,
+                    Order.partner_fulfillment_status == "sent_to_implesia",
+                    Order.status.in_(
+                        (
+                            OrderStatus.NEW.value,
+                            OrderStatus.CONFIRMED.value,
+                            OrderStatus.PACKED.value,
+                            OrderStatus.SHIPPED.value,
+                        )
+                    ),
+                )
+            )
+            or 0
+        )
+        if active_sent >= settings_row.new_seller_max_active_orders:
+            raise UnprocessableError(
+                f"New-seller active order limit ({settings_row.new_seller_max_active_orders}) "
+                "reached. Wait for existing orders to deliver before forwarding more."
+            )
+
+    # Verify stock is still valid if inventory wasn't held yet
+    if not order.inventory_held:
+        for item in order.items:
+            if item.variant_id:
+                variant = await db.get(ProductVariant, item.variant_id)
+                if variant is None or (
+                    variant.quantity is not None and variant.quantity < item.quantity
+                ):
+                    raise UnprocessableError(f"Insufficient stock for {item.title}")
+            elif item.product_id:
+                prod = await db.get(Product, item.product_id)
+                if prod is None or (prod.quantity is not None and prod.quantity < item.quantity):
+                    raise UnprocessableError(f"Insufficient stock for {item.title}")
+
+    order.partner_fulfillment_status = "sent_to_implesia"
+    order.sent_to_implesia_at = datetime.now(UTC)
+    if order.status == OrderStatus.NEW.value:
+        order.status = OrderStatus.CONFIRMED.value
+    order_service.log_activity(
+        db,
+        order.id,
+        user.id,
+        ActivityAction.STATUS_CHANGED.value,
+        f"Partner confirmed and sent order to Implesia ({profile.shop_name})",
+        {"partner_fulfillment_status": "sent_to_implesia"},
+    )
+    order_id = order.id
+    order_num = order.number
+    order_customer = order.customer_name
+    order_total = order.total
+    shop_name = profile.shop_name
+    await db.commit()
+    reloaded = (
+        await db.execute(
+            select(Order).options(selectinload(Order.items)).where(Order.id == order_id)
+        )
+    ).scalar_one()
+
+    with contextlib.suppress(Exception):
+        await realtime_hub.publish(
+            STAFF_ORDERS_CHANNEL,
+            "order.new",
+            {
+                "id": str(order_id),
+                "number": order_num,
+                "customer_name": order_customer,
+                "total": order_total,
+                "dropshipper": shop_name,
+            },
+        )
+
+    return dropship_order_service._order_to_detail(reloaded)
+
+
+async def create_offline_order(
+    db: AsyncSession,
+    user: User,
+    payload: DropshipOfflineOrderCreateRequest,
+    *,
+    idempotency_key: str,
+    background: BackgroundTasks | None = None,
+) -> DropshipOrderDetail:
+    from app.services import dropship_subscription_service
+
+    eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
+    max_off = eff.plan.max_monthly_offline_orders
+    if max_off is not None and eff.usage.monthly_offline_orders_count >= max_off:
+        raise UnprocessableError(
+            f"Your {eff.plan.name} plan allows up to {max_off} offline orders per month. "
+            "Upgrade your plan for unlimited offline orders."
+        )
+
+    profile = await _require_approved_profile(db, user)
+    implesia_items = [it for it in payload.items if it.source_type == "implesia"]
+    external_items = [it for it in payload.items if it.source_type == "external"]
+
+    if implesia_items and external_items:
+        raise UnprocessableError(
+            "Offline orders cannot mix Implesia and External products in one request; "
+            "create them separately."
+        )
+
+    if external_items:
+        ext_ids = list({it.product_id for it in external_items})
+        rows = (
+            await db.scalars(
+                select(DropshipperExternalProduct).where(
+                    DropshipperExternalProduct.dropshipper_id == user.id,
+                    DropshipperExternalProduct.id.in_(ext_ids),
+                )
+            )
+        ).all()
+        by_id = {r.id: r for r in rows}
+        pairs: list[tuple[DropshipperExternalProduct, int, int | None]] = []
+        for it in external_items:
+            ext = by_id.get(it.product_id)
+            if ext is None:
+                raise NotFoundError("External product not found")
+            pairs.append((ext, it.quantity, it.selling_price))
+        order = await create_partner_external_order(
+            db,
+            owner=user,
+            profile=profile,
+            items=pairs,
+            customer_name=payload.customer_name,
+            phone=payload.phone,
+            district=payload.district,
+            area=payload.area,
+            address=payload.address,
+            note=payload.note,
+            delivery_zone=payload.delivery_zone,
+            shipping_override=payload.shipping_override,
+            origin=OrderOrigin.OFFLINE.value,
+        )
+        return dropship_order_service._order_to_detail(order)
+
+    # Implesia offline order
+    ds_items: list[DropshipOrderItemInput] = []
+    for it in implesia_items:
+        if it.selling_price is None:
+            prod = await db.get(Product, it.product_id)
+            if prod is None or prod.dropship_price is None:
+                raise UnprocessableError("Product is not available for dropshipping")
+            selling_price = prod.price
+        else:
+            selling_price = it.selling_price
+        ds_items.append(
+            DropshipOrderItemInput(
+                product_id=it.product_id,
+                variant_id=it.variant_id,
+                quantity=it.quantity,
+                selling_price=selling_price,
+            )
+        )
+
+    created = await dropship_order_service.create_order(
+        db,
+        user,
+        DropshipOrderCreateRequest(
+            items=ds_items,
+            customer_name=payload.customer_name,
+            phone=payload.phone,
+            district=payload.district,
+            area=payload.area,
+            address=payload.address,
+            delivery_zone=payload.delivery_zone,
+            note=payload.note,
+        ),
+        idempotency_key=idempotency_key,
+        background=background,
+    )
+
+    order = (
+        await db.execute(
+            select(Order).options(selectinload(Order.items)).where(Order.id == created.id)
+        )
+    ).scalar_one()
+    order.origin = OrderOrigin.OFFLINE.value
+    order.fulfillment_owner = "implesia"
+    if payload.send_to_implesia_now:
+        order.partner_fulfillment_status = "sent_to_implesia"
+        order.sent_to_implesia_at = datetime.now(UTC)
+    else:
+        order.partner_fulfillment_status = "pending_partner"
+        order.sent_to_implesia_at = None
+    order_id = order.id
+    await db.commit()
+    reloaded = (
+        await db.execute(
+            select(Order).options(selectinload(Order.items)).where(Order.id == order_id)
+        )
+    ).scalar_one()
+    return dropship_order_service._order_to_detail(reloaded)
+
+
+async def update_self_fulfilled_order_status(
+    db: AsyncSession,
+    user: User,
+    order_number: str,
+    payload: DropshipSelfOrderStatusUpdate,
+) -> DropshipOrderDetail:
+    order = (
+        await db.execute(
+            select(Order)
+            .options(selectinload(Order.items))
+            .where(
+                Order.number == order_number.strip().upper(),
+                Order.dropshipper_id == user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if order is None:
+        raise NotFoundError("Order not found")
+
+    if order.fulfillment_owner != "partner":
+        raise UnprocessableError(
+            "Status can only be updated directly for partner self-fulfilled orders"
+        )
+
+    old_status = order.status
+    order.status = payload.status
+    now = datetime.now(UTC)
+    if payload.status == OrderStatus.DELIVERED.value and order.delivered_at is None:
+        order.delivered_at = now
+    elif payload.status == OrderStatus.RETURNED.value and order.returned_at is None:
+        order.returned_at = now
+
+    order_service.log_activity(
+        db,
+        order.id,
+        user.id,
+        ActivityAction.STATUS_CHANGED.value,
+        f"Partner updated self-fulfilled order status: {old_status} -> {payload.status}",
+        {"note": payload.note},
+    )
+    order_id = order.id
+    await db.commit()
+    reloaded = (
+        await db.execute(
+            select(Order).options(selectinload(Order.items)).where(Order.id == order_id)
+        )
+    ).scalar_one()
+    return dropship_order_service._order_to_detail(reloaded)
+
+
+# ---------------------------------------------------------------------------
+# Incomplete Checkout Capture & Recovery
+# ---------------------------------------------------------------------------
+
+
+async def upsert_public_incomplete_checkout(
+    db: AsyncSession,
+    slug: str,
+    payload: PublicIncompleteCheckoutRequest,
+) -> PublicIncompleteCheckoutResponse:
+    store = await db.scalar(
+        select(DropshipperStore).where(
+            DropshipperStore.slug == slug.strip().lower(),
+            DropshipperStore.is_published.is_(True),
+        )
+    )
+    if store is None:
+        raise NotFoundError("Storefront not found")
+
+    phone = normalize_bd_phone(payload.phone) or payload.phone.strip()
+    cutoff = datetime.now(UTC) - timedelta(hours=24)
+
+    existing = await db.scalar(
+        select(DropshipperIncompleteOrder)
+        .where(
+            DropshipperIncompleteOrder.store_id == store.id,
+            DropshipperIncompleteOrder.phone == phone,
+            DropshipperIncompleteOrder.status == IncompleteOrderStatus.OPEN.value,
+            DropshipperIncompleteOrder.created_at >= cutoff,
+        )
+        .order_by(DropshipperIncompleteOrder.created_at.desc())
+    )
+    if existing is not None:
+        if payload.customer_name:
+            existing.customer_name = payload.customer_name
+        if payload.district:
+            existing.district = payload.district
+        if payload.area:
+            existing.area = payload.area
+        if payload.address:
+            existing.address = payload.address
+        if payload.items:
+            existing.items_json = payload.items
+        if payload.estimated_total > 0:
+            existing.estimated_total = payload.estimated_total
+        if payload.source_path:
+            existing.source_path = payload.source_path
+        await db.commit()
+        return PublicIncompleteCheckoutResponse(id=existing.id, status=existing.status)
+
+    row = DropshipperIncompleteOrder(
+        store_id=store.id,
+        dropshipper_id=store.dropshipper_id,
+        customer_name=payload.customer_name,
+        phone=phone,
+        district=payload.district,
+        area=payload.area,
+        address=payload.address,
+        items_json=payload.items,
+        estimated_total=payload.estimated_total,
+        source_path=payload.source_path,
+        status=IncompleteOrderStatus.OPEN.value,
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return PublicIncompleteCheckoutResponse(id=row.id, status=row.status)
+
+
+async def mark_incomplete_converted(
+    db: AsyncSession,
+    *,
+    store_id: uuid.UUID,
+    phone: str,
+    order_number: str,
+) -> None:
+    norm = normalize_bd_phone(phone) or phone.strip()
+    rows = (
+        await db.scalars(
+            select(DropshipperIncompleteOrder).where(
+                DropshipperIncompleteOrder.store_id == store_id,
+                DropshipperIncompleteOrder.phone == norm,
+                DropshipperIncompleteOrder.status.in_(
+                    (IncompleteOrderStatus.OPEN.value, IncompleteOrderStatus.CONTACTED.value)
+                ),
+            )
+        )
+    ).all()
+    if not rows:
+        return
+    for r in rows:
+        r.status = IncompleteOrderStatus.CONVERTED.value
+        r.converted_order_number = order_number
+    await db.commit()
+
+
+async def list_incomplete_orders(
+    db: AsyncSession,
+    user: User,
+    *,
+    status_filter: str | None = None,
+) -> DropshipperIncompleteOrderListResponse:
+    from app.services import dropship_subscription_service
+
+    eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
+    if not eff.plan.allow_incomplete_recovery:
+        raise UnprocessableError(
+            f"Incomplete Checkout Recovery requires the Growth or Business plan "
+            f"(current plan: {eff.plan.name})."
+        )
+
+    stmt = select(DropshipperIncompleteOrder).where(
+        DropshipperIncompleteOrder.dropshipper_id == user.id
+    )
+    if status_filter:
+        stmt = stmt.where(DropshipperIncompleteOrder.status == status_filter)
+    rows = list(
+        (await db.scalars(stmt.order_by(DropshipperIncompleteOrder.updated_at.desc()))).all()
+    )
+    return DropshipperIncompleteOrderListResponse(
+        items=[
+            DropshipperIncompleteOrderRead(
+                id=r.id,
+                store_id=r.store_id,
+                customer_name=r.customer_name,
+                phone=r.phone,
+                district=r.district,
+                area=r.area,
+                address=r.address,
+                items_json=list(r.items_json or []),
+                estimated_total=r.estimated_total,
+                source_path=r.source_path,
+                status=r.status,
+                converted_order_number=r.converted_order_number,
+                created_at=r.created_at,
+                updated_at=r.updated_at,
+            )
+            for r in rows
+        ],
+        total=len(rows),
+    )
+
+
+async def update_incomplete_order(
+    db: AsyncSession,
+    user: User,
+    record_id: uuid.UUID,
+    payload: DropshipperIncompleteOrderUpdate,
+) -> DropshipperIncompleteOrderRead:
+    row = await db.scalar(
+        select(DropshipperIncompleteOrder).where(
+            DropshipperIncompleteOrder.id == record_id,
+            DropshipperIncompleteOrder.dropshipper_id == user.id,
+        )
+    )
+    if row is None:
+        raise NotFoundError("Incomplete order not found")
+    row.status = payload.status
+    await db.commit()
+    await db.refresh(row)
+    return DropshipperIncompleteOrderRead(
+        id=row.id,
+        store_id=row.store_id,
+        customer_name=row.customer_name,
+        phone=row.phone,
+        district=row.district,
+        area=row.area,
+        address=row.address,
+        items_json=list(row.items_json or []),
+        estimated_total=row.estimated_total,
+        source_path=row.source_path,
+        status=row.status,
+        converted_order_number=row.converted_order_number,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Ad Spend & True Net Profit Analytics
+# ---------------------------------------------------------------------------
+
+
+async def list_ad_spends(
+    db: AsyncSession,
+    user: User,
+    *,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> AdSpendListResponse:
+    stmt = select(DropshipperAdSpend).where(DropshipperAdSpend.dropshipper_id == user.id)
+    if date_from is not None:
+        stmt = stmt.where(DropshipperAdSpend.spend_date >= date_from)
+    if date_to is not None:
+        stmt = stmt.where(DropshipperAdSpend.spend_date <= date_to)
+    rows = list((await db.scalars(stmt.order_by(DropshipperAdSpend.spend_date.desc()))).all())
+    return AdSpendListResponse(
+        items=[
+            AdSpendRead(
+                id=r.id,
+                spend_date=r.spend_date,
+                platform=r.platform,
+                amount_bdt=r.amount_bdt,
+                note=r.note,
+                created_at=r.created_at,
+            )
+            for r in rows
+        ],
+        total_amount_bdt=sum(r.amount_bdt for r in rows),
+    )
+
+
+async def create_ad_spend(
+    db: AsyncSession,
+    user: User,
+    payload: AdSpendCreateRequest,
+) -> AdSpendRead:
+    row = DropshipperAdSpend(
+        dropshipper_id=user.id,
+        spend_date=payload.spend_date,
+        platform=payload.platform,
+        amount_bdt=payload.amount_bdt,
+        note=payload.note,
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return AdSpendRead(
+        id=row.id,
+        spend_date=row.spend_date,
+        platform=row.platform,
+        amount_bdt=row.amount_bdt,
+        note=row.note,
+        created_at=row.created_at,
+    )
+
+
+async def delete_ad_spend(
+    db: AsyncSession,
+    user: User,
+    spend_id: uuid.UUID,
+) -> None:
+    row = await db.scalar(
+        select(DropshipperAdSpend).where(
+            DropshipperAdSpend.id == spend_id,
+            DropshipperAdSpend.dropshipper_id == user.id,
+        )
+    )
+    if row is None:
+        raise NotFoundError("Ad spend record not found")
+    await db.delete(row)
+    await db.commit()
+
+
+async def get_partner_analytics_overview(
+    db: AsyncSession,
+    user: User,
+) -> DropshipperAnalyticsOverview:
+    orders = list((await db.scalars(select(Order).where(Order.dropshipper_id == user.id))).all())
+    implesia_orders = [o for o in orders if (o.fulfillment_owner or "implesia") == "implesia"]
+    external_orders = [o for o in orders if o.fulfillment_owner == "partner"]
+
+    delivered = [o for o in orders if o.status == OrderStatus.DELIVERED.value]
+    returned = [o for o in orders if o.status == OrderStatus.RETURNED.value]
+    pending_partner = [o for o in orders if o.partner_fulfillment_status == "pending_partner"]
+
+    gross_profit = sum(int(o.dropship_profit_amount or 0) for o in delivered)
+
+    rto_rows = (
+        await db.scalars(
+            select(DropshipperWalletTransaction.amount).where(
+                DropshipperWalletTransaction.dropshipper_id == user.id,
+                DropshipperWalletTransaction.entry_type == WalletEntryType.DEBIT_RTO.value,
+            )
+        )
+    ).all()
+    rto_deductions = sum(abs(int(a)) for a in rto_rows)
+
+    ad_spend_total = int(
+        await db.scalar(
+            select(func.coalesce(func.sum(DropshipperAdSpend.amount_bdt), 0)).where(
+                DropshipperAdSpend.dropshipper_id == user.id
+            )
+        )
+        or 0
+    )
+
+    incomplete_open = int(
+        await db.scalar(
+            select(func.count(DropshipperIncompleteOrder.id)).where(
+                DropshipperIncompleteOrder.dropshipper_id == user.id,
+                DropshipperIncompleteOrder.status == IncompleteOrderStatus.OPEN.value,
+            )
+        )
+        or 0
+    )
+    incomplete_converted = int(
+        await db.scalar(
+            select(func.count(DropshipperIncompleteOrder.id)).where(
+                DropshipperIncompleteOrder.dropshipper_id == user.id,
+                DropshipperIncompleteOrder.status == IncompleteOrderStatus.CONVERTED.value,
+            )
+        )
+        or 0
+    )
+
+    return DropshipperAnalyticsOverview(
+        gross_profit_bdt=gross_profit,
+        rto_deductions_bdt=rto_deductions,
+        ad_spend_bdt=ad_spend_total,
+        net_profit_bdt=gross_profit - rto_deductions - ad_spend_total,
+        total_orders=len(orders),
+        implesia_orders_count=len(implesia_orders),
+        external_orders_count=len(external_orders),
+        delivered_count=len(delivered),
+        returned_count=len(returned),
+        pending_partner_count=len(pending_partner),
+        incomplete_open_count=incomplete_open,
+        incomplete_converted_count=incomplete_converted,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Admin 360° Partner Overview
+# ---------------------------------------------------------------------------
+
+
+async def admin_partner_360_overview(
+    db: AsyncSession,
+    profile_id: uuid.UUID,
+) -> AdminPartner360Overview:
+    profile = await db.get(DropshipperProfile, profile_id)
+    if profile is None:
+        raise NotFoundError("Dropshipper partner not found")
+
+    store = await db.scalar(
+        select(DropshipperStore).where(DropshipperStore.profile_id == profile.id)
+    )
+    orders = list(
+        (
+            await db.scalars(
+                select(Order)
+                .options(selectinload(Order.items))
+                .where(Order.dropshipper_id == profile.user_id)
+            )
+        ).all()
+    )
+
+    implesia_orders = [o for o in orders if (o.fulfillment_owner or "implesia") == "implesia"]
+    external_orders = [o for o in orders if o.fulfillment_owner == "partner"]
+
+    non_cancelled = [
+        o
+        for o in implesia_orders
+        if o.status not in (OrderStatus.CANCELLED.value, OrderStatus.RETURNED.value)
+    ]
+    wholesale_revenue = sum(int(o.dropship_wholesale_total or 0) for o in non_cancelled)
+    partner_profit = sum(
+        int(o.dropship_profit_amount or 0)
+        for o in orders
+        if o.status == OrderStatus.DELIVERED.value
+    )
+
+    delivered_count = sum(1 for o in orders if o.status == OrderStatus.DELIVERED.value)
+    returned_count = sum(1 for o in orders if o.status == OrderStatus.RETURNED.value)
+    denom = delivered_count + returned_count
+    rto_rate = round((returned_count / denom) * 100.0, 2) if denom > 0 else 0.0
+
+    # Aggregate top products
+    by_title: dict[str, tuple[int, int]] = {}
+    for o in orders:
+        if o.status == OrderStatus.CANCELLED.value:
+            continue
+        for item in o.items:
+            q_prev, r_prev = by_title.get(item.title, (0, 0))
+            by_title[item.title] = (q_prev + item.quantity, r_prev + item.line_total)
+    top_products = [
+        AdminPartnerTopProduct(title=t, quantity=q, revenue_bdt=rev)
+        for t, (q, rev) in sorted(by_title.items(), key=lambda kv: kv[1][0], reverse=True)[:5]
+    ]
+
+    return AdminPartner360Overview(
+        profile_id=profile.id,
+        user_id=profile.user_id,
+        shop_name=profile.shop_name,
+        shop_slug=profile.shop_slug,
+        status=profile.status,
+        tier=profile.tier,
+        auto_forward_orders=profile.auto_forward_orders,
+        store_slug=store.slug if store else None,
+        store_url=f"/s/{store.slug}" if store else None,
+        store_published=bool(store.is_published) if store else False,
+        implesia_orders_count=len(implesia_orders),
+        external_orders_count=len(external_orders),
+        wholesale_revenue_generated_bdt=wholesale_revenue,
+        partner_profit_total_bdt=partner_profit,
+        delivered_count=delivered_count,
+        returned_count=returned_count,
+        rto_rate_percent=rto_rate,
+        pending_balance=profile.pending_balance,
+        available_balance=profile.available_balance,
+        locked_withdrawal_balance=profile.locked_withdrawal_balance,
+        total_earned=profile.total_earned,
+        total_withdrawn=profile.total_withdrawn,
+        top_products=top_products,
+    )
