@@ -18,6 +18,7 @@ from app.api.v1.endpoints import (
     admin_products,
     admin_reports,
     admin_reviews,
+    analytics,
     auth,
     cart,
     categories,
@@ -111,6 +112,7 @@ api_router = APIRouter()
 _AUDITED = [Depends(audit_admin_write)]
 
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
+api_router.include_router(analytics.router, prefix="/analytics", tags=["analytics"])
 api_router.include_router(push.public_router, prefix="/push", tags=["push"])
 api_router.include_router(push.admin_router, prefix="/auth", tags=["push:admin"])
 api_router.include_router(push.customer_router, prefix="/customer", tags=["push:customer"])

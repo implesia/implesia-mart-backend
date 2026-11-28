@@ -1,8 +1,8 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 
 from app.api.deps import DbSession, no_store, require_module_for_method
 from app.schemas.site_contact import SiteContactAdmin, SiteContactPublic, SiteContactWrite
-from app.services import site_contact_service
+from app.services import public_cache, site_contact_service
 
 public_router = APIRouter()
 admin_router = APIRouter(
@@ -11,10 +11,12 @@ admin_router = APIRouter(
 
 
 @public_router.get("", response_model=SiteContactPublic)
-async def read_contact(db: DbSession) -> SiteContactPublic:
-    """The store's phone, WhatsApp and email. Served live from the database (no server
-    cache), so an edit is visible on the next request."""
-    return await site_contact_service.public_view(db)
+async def read_contact(db: DbSession) -> Response:
+    """The store's phone, WhatsApp and email. Cached in Redis for 60s, invalidated on update."""
+    return await public_cache.cached_json_response(
+        public_cache.SITE_CONTACT_KEY,
+        lambda: site_contact_service.public_view(db),
+    )
 
 
 @admin_router.get("", response_model=SiteContactAdmin)
@@ -24,4 +26,6 @@ async def read_contact_admin(db: DbSession) -> SiteContactAdmin:
 
 @admin_router.put("", response_model=SiteContactAdmin)
 async def update_contact(db: DbSession, payload: SiteContactWrite) -> SiteContactAdmin:
-    return await site_contact_service.update(db, payload)
+    result = await site_contact_service.update(db, payload)
+    await public_cache.invalidate_site_contact()
+    return result

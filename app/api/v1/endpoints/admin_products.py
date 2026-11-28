@@ -27,7 +27,7 @@ from app.schemas.product import (
     ProductUpdate,
 )
 from app.schemas.report import ProductAnalyticsReport
-from app.services import category_service, product_service, report_service
+from app.services import category_service, product_service, public_cache, report_service
 
 _ProductsWrite = Annotated[User, Depends(require_module_access("products", "write"))]
 
@@ -544,6 +544,7 @@ async def create_product(
             thumbnails=thumbnails,
             thumbnail_targets=_thumb_targets(thumbnail_targets),
         )
+        await public_cache.invalidate_product(product.id, product.slug)
         return await product_service.admin_read_full(
             db, product, await category_service.load_index(db)
         )
@@ -615,6 +616,7 @@ async def update_product(
     data = _model(payload, ProductUpdate)
     assert isinstance(data, ProductUpdate)
     product = await product_service.get_by_id(db, product_id)
+    old_slug = product.slug
     try:
         updated = await product_service.update_product(
             db,
@@ -637,6 +639,7 @@ async def update_product(
             raise
         # A slug edit that clashes: point the admin form at the slug field.
         return _errors_response(409, [_from_app_error(exc, slug_sent=True)])
+    await public_cache.invalidate_product(updated.id, updated.slug, old_slug=old_slug)
     return await product_service.admin_read_full(db, updated, await category_service.load_index(db))
 
 
@@ -664,10 +667,23 @@ def _bulk_ids(raw: list[object]) -> list[uuid.UUID]:
 @router.delete("/bulk", response_model=ProductBulkDeleteResult)
 async def bulk_delete_products(db: DbSession, body: ProductBulkDelete) -> ProductBulkDeleteResult:
     """Delete several products. Same rules as the single delete; partial success is reported."""
-    return await product_service.bulk_delete(db, _bulk_ids(body.ids))
+    ids = _bulk_ids(body.ids)
+    slugs: list[tuple[uuid.UUID, str]] = []
+    for pid in ids:
+        try:
+            row = await product_service.get_by_id(db, pid)
+            slugs.append((row.id, row.slug))
+        except Exception:
+            continue
+    result = await product_service.bulk_delete(db, ids)
+    for pid, slug in slugs:
+        await public_cache.invalidate_product(pid, slug)
+    return result
 
 
 @router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_product(db: DbSession, product_id: uuid.UUID) -> None:
     product = await product_service.get_by_id(db, product_id)
+    slug = product.slug
     await product_service.delete_product(db, product)
+    await public_cache.invalidate_product(product_id, slug)
