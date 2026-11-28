@@ -103,7 +103,7 @@ class DropshipperSubscription(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     plan_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("dropshipper_plans.id", ondelete="RESTRICT"), nullable=False
+        ForeignKey("dropshipper_plans.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     billing_cycle: Mapped[str] = mapped_column(
         String(16),
@@ -150,7 +150,7 @@ class DropshipperPlanPaymentRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     plan_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("dropshipper_plans.id", ondelete="RESTRICT"), nullable=False
+        ForeignKey("dropshipper_plans.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     billing_cycle: Mapped[str] = mapped_column(
         String(16),
@@ -174,7 +174,7 @@ class DropshipperPlanPaymentRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         String(500), nullable=False, default="", server_default=""
     )
     processed_by: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

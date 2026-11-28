@@ -252,7 +252,7 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     rejection_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     approved_by: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
 
     user: Mapped[User] = relationship(foreign_keys=[user_id])
@@ -289,7 +289,7 @@ class DropshipperWalletTransaction(UUIDPrimaryKeyMixin, Base):
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     order_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("orders.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("orders.id", ondelete="SET NULL"), nullable=True, index=True
     )
     payout_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
     topup_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
@@ -301,7 +301,7 @@ class DropshipperWalletTransaction(UUIDPrimaryKeyMixin, Base):
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
     note: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
     created_by: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -345,7 +345,7 @@ class DropshipperPayoutRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         String(500), nullable=False, default="", server_default=""
     )
     processed_by: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -378,6 +378,6 @@ class DropshipperTopupRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         String(500), nullable=False, default="", server_default=""
     )
     processed_by: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
