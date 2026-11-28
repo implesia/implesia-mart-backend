@@ -9,7 +9,7 @@
 import json
 import secrets
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -464,7 +464,8 @@ async def test_offline_order_delivered_sync_customer_link_payments_and_reports(
     assert row["profit"] == 950.0
 
     # Delivery report (covering today when returned_at happened) still tracks return count & value.
-    today_iso = datetime.now(UTC).date().isoformat()
+    # +1 day: the report window is in the store timezone (UTC+6), which can be a day ahead of UTC.
+    today_iso = (datetime.now(UTC).date() + timedelta(days=1)).isoformat()
     today_delivery = await client.get(
         "/api/v1/admin/reports/delivery",
         headers=auth_headers,
