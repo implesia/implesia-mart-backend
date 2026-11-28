@@ -79,6 +79,11 @@ async def invalidate_product(
         await redis_client.delete_key(product_slug_key(old_slug))
 
 
+async def invalidate_all_products() -> None:
+    """Drop every cached public product page (slug history, pricing limits, shared settings)."""
+    await redis_client.delete_prefix("pub:product:")
+
+
 async def invalidate_delivery_rates() -> None:
     await redis_client.delete_key(DELIVERY_RATES_KEY)
 
