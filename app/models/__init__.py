@@ -41,8 +41,44 @@ from app.models.contact.form import ContactForm
 from app.models.contact.hero import ContactHero
 from app.models.contact.support import ContactSupport, ContactSupportHour, ContactSupportLink
 from app.models.coupon import Coupon, CouponCategory, CouponProduct, CouponRedemption
+from app.models.courier import CourierLocation, CourierShipment, CourierWebhookEvent
 from app.models.courier_check import CourierCheckResult
 from app.models.delivery import DeliverySettings
+from app.models.dropshipper_hybrid import (
+    AdSpendPlatform,
+    DropshipperAdSpend,
+    DropshipperExternalProduct,
+    DropshipperIncompleteOrder,
+    IncompleteOrderStatus,
+)
+from app.models.dropshipper_store import (
+    DropshipperStore,
+    DropshipperStoreProduct,
+    StoreTemplateId,
+)
+from app.models.dropshipper_subscription import (
+    BillingCycle,
+    DropshipperPlan,
+    DropshipperPlanPaymentRequest,
+    DropshipperSubscription,
+    PlanPaymentStatus,
+    SubscriptionStatus,
+)
+from app.models.dropshipping import (
+    DropshipperPayoutRequest,
+    DropshipperProfile,
+    DropshipperStatus,
+    DropshipperTier,
+    DropshipperTopupRequest,
+    DropshipperWalletTransaction,
+    DropshippingSettings,
+    PayoutMethod,
+    PayoutRequestStatus,
+    RtoChargeMode,
+    TopupRequestStatus,
+    WalletBucket,
+    WalletEntryType,
+)
 from app.models.faqs.callout import FaqCallout
 from app.models.faqs.categories import FaqCategories, FaqCategoryItem
 from app.models.faqs.help import FaqHelp
@@ -55,6 +91,7 @@ from app.models.home.faq import HomeFaq, HomeFaqItem
 from app.models.home.featured import HomeFeatured, HomeFeaturedItem
 from app.models.home.media import HomeMedia
 from app.models.home.newsletter import HomeNewsletter, HomeNewsletterPerk
+from app.models.home.popup import HomePopup
 from app.models.home.promo import HomePromo
 from app.models.home.review import HomeReview, HomeReviewItem
 from app.models.home.showcase import HomeShowcase, HomeShowcaseItem, HomeShowcaseRow
@@ -167,6 +204,9 @@ __all__ = [
     "CouponCategory",
     "CouponProduct",
     "CouponRedemption",
+    "CourierLocation",
+    "CourierShipment",
+    "CourierWebhookEvent",
     "ContactFaq",
     "ContactFaqItem",
     "ContactForm",
@@ -175,6 +215,19 @@ __all__ = [
     "ContactSupportHour",
     "ContactSupportLink",
     "DeliverySettings",
+    "DropshippingSettings",
+    "DropshipperProfile",
+    "DropshipperStatus",
+    "DropshipperTier",
+    "DropshipperWalletTransaction",
+    "DropshipperPayoutRequest",
+    "DropshipperTopupRequest",
+    "PayoutMethod",
+    "PayoutRequestStatus",
+    "RtoChargeMode",
+    "TopupRequestStatus",
+    "WalletBucket",
+    "WalletEntryType",
     "FaqCallout",
     "FaqCategories",
     "FaqCategoryItem",
@@ -189,11 +242,25 @@ __all__ = [
     "HomeCategoryTile",
     "HomeFaq",
     "HomeFaqItem",
+    "DropshipperStore",
+    "DropshipperStoreProduct",
+    "DropshipperExternalProduct",
+    "DropshipperIncompleteOrder",
+    "DropshipperAdSpend",
+    "DropshipperPlan",
+    "DropshipperSubscription",
+    "DropshipperPlanPaymentRequest",
+    "BillingCycle",
+    "SubscriptionStatus",
+    "PlanPaymentStatus",
+    "IncompleteOrderStatus",
+    "AdSpendPlatform",
     "HomeFeatured",
     "HomeFeaturedItem",
     "HomeMedia",
     "HomeNewsletter",
     "HomeNewsletterPerk",
+    "HomePopup",
     "HomePromo",
     "HomeReview",
     "HomeReviewItem",
@@ -224,6 +291,7 @@ __all__ = [
     "ProductBadgeLink",
     "ProductSlugRedirect",
     "ProductVariant",
+    "StoreTemplateId",
     "PushSubscription",
     "RefreshToken",
     "ShippingBlock",

@@ -269,5 +269,5 @@ async def test_role_downgrade_revokes_sessions_and_user_management_endpoints(
     assert matrix.status_code == 200, matrix.text
     m_body = matrix.json()
     role_keys = [r["role"] for r in m_body["roles"]]
-    assert role_keys == ["superadmin", "editor", "viewer", "customer"]
+    assert role_keys == ["superadmin", "editor", "viewer", "dropshipper", "customer"]
     assert len(m_body["modules"]) >= 6

@@ -88,6 +88,9 @@ class ActivityAction(StrEnum):
     NOTE_CHANGED = "note_changed"
     CUSTOMER_MESSAGE = "customer_message"
     PAYMENT_UPDATED = "payment_updated"
+    COURIER_BOOKED = "courier_booked"
+    COURIER_WEBHOOK = "courier_webhook"
+    RETURN_REQUESTED = "return_requested"
 
 
 # Reports group by channel. It is not `orders.source` (cart vs direct)
@@ -143,6 +146,18 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         CheckConstraint("manual_discount >= 0", name="manual_discount_non_negative"),
         CheckConstraint("paid_amount >= 0", name="paid_non_negative"),
+        CheckConstraint(
+            "total_weight_grams IS NULL OR total_weight_grams >= 0",
+            name="total_weight_non_negative",
+        ),
+        CheckConstraint(
+            "dropship_wholesale_total IS NULL OR dropship_wholesale_total >= 0",
+            name="dropship_wholesale_non_negative",
+        ),
+        CheckConstraint(
+            "dropship_platform_fee IS NULL OR dropship_platform_fee >= 0",
+            name="dropship_platform_fee_non_negative",
+        ),
         Index("ix_orders_phone", "phone"),
         Index("ix_orders_created_at", "created_at"),
         Index("ix_orders_status", "status"),
@@ -151,6 +166,7 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Index("ix_orders_origin", "origin"),
         Index("ix_orders_call_status", "call_status"),
         Index("ix_orders_ordered_at", "ordered_at"),
+        Index("ix_orders_dropshipper_id", "dropshipper_id"),
         # Public lookup compares lower(tracking_number). A plain index would not serve that.
         Index("ix_orders_tracking_number_lower", text("lower(tracking_number)")),
     )
@@ -198,6 +214,7 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     subtotal: Mapped[int] = mapped_column(Integer, nullable=False)
     shipping: Mapped[int] = mapped_column(Integer, nullable=False)
     total: Mapped[int] = mapped_column(Integer, nullable=False)
+    total_weight_grams: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Snapshot of the coupon accepted at checkout. NULL when the order used none,
     # including every order placed before coupons existed. The total already
     # has this discount taken off. A later edit of the coupon does not change it.
@@ -240,8 +257,25 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     inventory_held: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
     )
+    # Additive dropshipping columns (NULL for all retail orders).
+    dropshipper_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    dropship_wholesale_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dropship_profit_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dropship_platform_fee: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    white_label_shop_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    white_label_shop_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    white_label_logo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    fulfillment_owner: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    partner_fulfillment_status: Mapped[str | None] = mapped_column(
+        String(24), nullable=True, index=True
+    )
+    sent_to_implesia_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
-    user: Mapped[User | None] = relationship()
+    user: Mapped[User | None] = relationship(foreign_keys=[user_id])
     items: Mapped[list["OrderItem"]] = relationship(
         back_populates="order",
         cascade="all, delete-orphan",
@@ -257,6 +291,10 @@ class OrderItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(
             "unit_cost IS NULL OR unit_cost >= 0",
             name="unit_cost_non_negative",
+        ),
+        CheckConstraint(
+            "unit_weight_grams IS NULL OR unit_weight_grams >= 0",
+            name="unit_weight_non_negative",
         ),
     )
 
@@ -287,6 +325,7 @@ class OrderItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Product cost_price at order time. NULL when the product had no cost, and on
     # lines placed before this column existed. Later cost edits do not change it.
     unit_cost: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    unit_weight_grams: Mapped[int | None] = mapped_column(Integer, nullable=True)
     selection: Mapped[list[Any]] = mapped_column(
         JSON().with_variant(JSONB(), "postgresql"),
         nullable=False,
@@ -320,7 +359,8 @@ class OrderActivity(UUIDPrimaryKeyMixin, Base):
         CheckConstraint(
             "action IN ('created', 'status_changed', 'call_status_changed', "
             "'items_edited', 'courier_edited', 'printed', 'note_changed', "
-            "'customer_message', 'payment_updated')",
+            "'customer_message', 'payment_updated', 'courier_booked', "
+            "'courier_webhook', 'return_requested')",
             name="action_known",
         ),
         Index("ix_order_activities_order_id_created_at", "order_id", "created_at"),

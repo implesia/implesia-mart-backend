@@ -27,7 +27,7 @@ from app.schemas.product import (
     ProductUpdate,
 )
 from app.schemas.report import ProductAnalyticsReport
-from app.services import category_service, product_service, report_service
+from app.services import category_service, product_service, public_cache, report_service
 
 _ProductsWrite = Annotated[User, Depends(require_module_access("products", "write"))]
 
@@ -75,6 +75,22 @@ def _alts(raw: str) -> list[str]:
         raise UnprocessableError("image_alts must be a JSON list of strings")
     if len(parsed) > 12:
         raise UnprocessableError("A product can have at most 12 images")
+    return parsed
+
+
+def _positions(raw: str) -> list[int]:
+    if not raw.strip():
+        return []
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise UnprocessableError("image_positions must be a JSON list") from exc
+    if (
+        not isinstance(parsed, list)
+        or len(parsed) > 12
+        or any(isinstance(item, bool) or not isinstance(item, int) or item < 0 for item in parsed)
+    ):
+        raise UnprocessableError("image_positions must be a JSON list of non-negative integers")
     return parsed
 
 
@@ -207,6 +223,11 @@ _KNOWN: Mapping[str, FieldError] = {
         "প্রতিটা ধাপে আলাদা পরিমাণ দিন",
     ),
     "Choose a category": _err("category", "ক্যাটাগরি বাছাই করতে হবে", "তালিকা থেকে একটা ক্যাটাগরি বাছাই করুন"),
+    "Product weight in grams must be greater than 0": _err(
+        "weight_grams",
+        "প্রোডাক্টের ওজন দিতে হবে",
+        "০-এর বেশি ওজন (গ্রামে) লিখুন, যেমন ৫০০",
+    ),
     "Category not found": _err(
         "category",
         "বাছাই করা ক্যাটাগরিটা আর নেই",
@@ -442,6 +463,8 @@ def _cross_field(payload: str) -> list[FieldError]:
         errors.append(_KNOWN["Price is required"])
     if not raw.get("category_id") and not raw.get("category"):
         errors.append(_KNOWN["Choose a category"])
+    if not raw.get("weight_grams"):
+        errors.append(_KNOWN["Product weight in grams must be greater than 0"])
     return errors
 
 
@@ -485,8 +508,10 @@ async def create_product(
     request: Request,
     db: DbSession,
     payload: Annotated[str, Form()] = "",
+    main_image: Annotated[UploadFile | None, File()] = None,
     images: Annotated[list[UploadFile] | None, File()] = None,
     image_alts: Annotated[str, Form()] = "[]",
+    image_positions: Annotated[str, Form()] = "[]",
     quality_image: Annotated[UploadFile | None, File()] = None,
     quality_image_alt: Annotated[str, Form()] = "",
     videos: Annotated[list[UploadFile] | None, File()] = None,
@@ -512,11 +537,14 @@ async def create_product(
             alts,
             quality_image,
             quality_image_alt,
+            main_image=main_image,
+            image_positions=_positions(image_positions),
             videos=videos,
             video_alts=_alts(video_alts),
             thumbnails=thumbnails,
             thumbnail_targets=_thumb_targets(thumbnail_targets),
         )
+        await public_cache.invalidate_product(product.id, product.slug)
         return await product_service.admin_read_full(
             db, product, await category_service.load_index(db)
         )
@@ -528,6 +556,26 @@ async def create_product(
         await db.rollback()
         _logger.error("product_create_failed", error_type=type(exc).__name__, where=_where(exc))
         return _errors_response(500, [_SERVER_ERROR])
+
+
+@router.post(
+    "/{product_id}/duplicate",
+    response_model=AdminProductRead,
+    status_code=status.HTTP_201_CREATED,
+)
+@limiter.limit(settings.rate_limit_product_writes)
+async def duplicate_product(
+    request: Request,
+    db: DbSession,
+    actor: _ProductsWrite,
+    product_id: uuid.UUID,
+) -> AdminProductRead:
+    del request
+    source = await product_service.get_by_id(db, product_id)
+    duplicated = await product_service.duplicate_product(db, source, actor=actor)
+    return await product_service.admin_read_full(
+        db, duplicated, await category_service.load_index(db)
+    )
 
 
 @router.get("/{product_id}/analytics", response_model=ProductAnalyticsReport)
@@ -553,8 +601,10 @@ async def update_product(
     actor: _ProductsWrite,
     product_id: uuid.UUID,
     payload: Annotated[str, Form()] = "{}",
+    main_image: Annotated[UploadFile | None, File()] = None,
     images: Annotated[list[UploadFile] | None, File()] = None,
     image_alts: Annotated[str, Form()] = "[]",
+    image_positions: Annotated[str, Form()] = "[]",
     quality_image: Annotated[UploadFile | None, File()] = None,
     quality_image_alt: Annotated[str, Form()] = "",
     videos: Annotated[list[UploadFile] | None, File()] = None,
@@ -576,6 +626,8 @@ async def update_product(
             quality_image,
             quality_image_alt,
             actor=actor,
+            main_image=main_image,
+            image_positions=_positions(image_positions),
             videos=videos,
             video_alts=_alts(video_alts),
             thumbnails=thumbnails,
@@ -586,6 +638,7 @@ async def update_product(
             raise
         # A slug edit that clashes: point the admin form at the slug field.
         return _errors_response(409, [_from_app_error(exc, slug_sent=True)])
+    await public_cache.invalidate_all_products()
     return await product_service.admin_read_full(db, updated, await category_service.load_index(db))
 
 
@@ -613,10 +666,23 @@ def _bulk_ids(raw: list[object]) -> list[uuid.UUID]:
 @router.delete("/bulk", response_model=ProductBulkDeleteResult)
 async def bulk_delete_products(db: DbSession, body: ProductBulkDelete) -> ProductBulkDeleteResult:
     """Delete several products. Same rules as the single delete; partial success is reported."""
-    return await product_service.bulk_delete(db, _bulk_ids(body.ids))
+    ids = _bulk_ids(body.ids)
+    slugs: list[tuple[uuid.UUID, str]] = []
+    for pid in ids:
+        try:
+            row = await product_service.get_by_id(db, pid)
+            slugs.append((row.id, row.slug))
+        except Exception:
+            continue
+    result = await product_service.bulk_delete(db, ids)
+    for pid, slug in slugs:
+        await public_cache.invalidate_product(pid, slug)
+    return result
 
 
 @router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_product(db: DbSession, product_id: uuid.UUID) -> None:
     product = await product_service.get_by_id(db, product_id)
+    slug = product.slug
     await product_service.delete_product(db, product)
+    await public_cache.invalidate_product(product_id, slug)

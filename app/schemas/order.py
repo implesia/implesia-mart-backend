@@ -201,6 +201,7 @@ class QuoteLineRead(BaseModel):
     base_discount_percent: Percent = Decimal("0.00")
     quantity_discount_percent: Percent = Decimal("0.00")
     total_discount_percent: Percent = Decimal("0.00")
+    unit_weight_grams: int = 0
 
 
 class QuoteRead(BaseModel):
@@ -208,6 +209,10 @@ class QuoteRead(BaseModel):
     item_count: int
     subtotal: int
     shipping: int
+    base_shipping: int = 0
+    extra_weight_shipping: int = 0
+    extra_weight_steps: int = 0
+    total_weight_grams: int = 0
     total: int
     delivery_zone: DeliveryZone
     delivery_available: bool
@@ -229,6 +234,7 @@ class OrderItemRead(BaseModel):
     unit_price: int
     quantity: int
     line_total: int
+    unit_weight_grams: int | None = None
     selection: list[SelectedOption] = Field(default_factory=list)
     # Price snapshot from when the order was placed. None on orders placed before it existed.
     regular_price: int | None = None
@@ -324,11 +330,14 @@ class PublicOrderRead(BaseModel):
     subtotal: int
     shipping: int
     total: int
+    total_weight_grams: int | None = None
     # Null on orders placed with no coupon, including every order from before coupons.
     coupon_code: str | None = None
     coupon_discount: int | None = None
     courier_name: str
     tracking_number: str
+    tracking_url: str | None = None
+    live_events: list[dict[str, Any]] = Field(default_factory=list)
     payment_method: AnyPaymentMethod
     advance_percent: int | None = None
     advance_amount: int = 0
@@ -366,6 +375,7 @@ class OrderRead(BaseModel):
     subtotal: int
     shipping: int
     total: int
+    total_weight_grams: int | None = None
     coupon_code: str | None = None
     coupon_discount: int | None = None
     # Staff discount, whole taka. 0 on checkout orders. Already taken off `total`.
@@ -388,6 +398,13 @@ class OrderRead(BaseModel):
     # Same string as ``number``. Present so the storefront contract can read ``order_number``.
     order_number: str
     analytics_event_id: str
+    dropshipper_id: uuid.UUID | None = None
+    dropship_wholesale_total: int | None = None
+    dropship_profit_amount: int | None = None
+    dropship_platform_fee: int | None = None
+    white_label_shop_name: str | None = None
+    white_label_shop_phone: str | None = None
+    white_label_logo_url: str | None = None
 
 
 class OrderUpdate(BaseModel):
@@ -743,6 +760,8 @@ class PrintOrder(BaseModel):
     notes: str
     courier_name: str
     tracking_number: str
+    tracking_url: str | None = None
+    live_events: list[dict[str, Any]] = Field(default_factory=list)
     payment_method: AnyPaymentMethod
     payment_status: Literal["unpaid", "partial", "paid"]
     subtotal: int
@@ -753,6 +772,10 @@ class PrintOrder(BaseModel):
     paid_amount: int
     due_amount: int
     items: list[PrintLine]
+    dropshipper_id: uuid.UUID | None = None
+    white_label_shop_name: str | None = None
+    white_label_shop_phone: str | None = None
+    white_label_logo_url: str | None = None
 
 
 class PrintData(BaseModel):

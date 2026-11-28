@@ -1,3 +1,4 @@
+import copy
 import json
 import re
 import uuid
@@ -65,6 +66,7 @@ from app.services import (
 )
 from app.services.category_service import CategoryIndex
 from app.services.image_storage import (
+    copy_owned_media,
     delete_owned_media,
     owned_refs,
     read_image,
@@ -305,6 +307,24 @@ def _media_refs(product: Product) -> set[str]:
     )
 
 
+def _merge_gallery(
+    base: list[GalleryImage],
+    added_images: list[GalleryImage],
+    added_videos: list[GalleryImage],
+    image_positions: list[int] | None = None,
+) -> list[GalleryImage]:
+    """Place uploaded gallery images at their original slots when positions are provided."""
+    merged = list(base)
+    if image_positions and len(image_positions) == len(added_images):
+        positioned = sorted(zip(image_positions, added_images, strict=True), key=lambda p: p[0])
+        for pos, item in positioned:
+            merged.insert(max(0, min(pos, len(merged))), item)
+    else:
+        merged.extend(added_images)
+    merged.extend(added_videos)
+    return merged
+
+
 async def create_product(
     db: AsyncSession,
     payload: ProductCreate,
@@ -312,28 +332,40 @@ async def create_product(
     image_alts: list[str] | None = None,
     quality_image: UploadFile | None = None,
     quality_image_alt: str = "",
+    *,
+    main_image: UploadFile | None = None,
+    image_positions: list[int] | None = None,
     videos: list[UploadFile] | None = None,
     video_alts: list[str] | None = None,
     thumbnails: list[UploadFile] | None = None,
     thumbnail_targets: list[str] | None = None,
 ) -> Product:
     fallback_alt = payload.content.image_alt or payload.title
-    added: list[GalleryImage] = []
+    added_images: list[GalleryImage] = []
+    added_videos: list[GalleryImage] = []
     thumbs: list[Thumbnail] = []
+    main_image_url = ""
     quality_url = ""
     try:
-        added = await _saved_images(images or [], image_alts or [], fallback_alt)
-        added += await _saved_videos(videos or [], video_alts or [], fallback_alt)
+        if main_image is not None and main_image.filename:
+            saved_main = await _saved_images([main_image], [fallback_alt], fallback_alt)
+            main_image_url = saved_main[0].src
+        added_images = await _saved_images(images or [], image_alts or [], fallback_alt)
+        added_videos = await _saved_videos(videos or [], video_alts or [], fallback_alt)
+        added = [*added_images, *added_videos]
         thumbs = await _saved_thumbnails(thumbnails or [], thumbnail_targets or [])
         if quality_image is not None and quality_image.filename:
             saved = await _saved_images([quality_image], [quality_image_alt], fallback_alt)
             quality_url = saved[0].src
             if not quality_image_alt:
                 quality_image_alt = saved[0].alt
-        gallery = _with_thumbnails([*payload.content.gallery, *added], added, thumbs)
+        merged = _merge_gallery(
+            payload.content.gallery, added_images, added_videos, image_positions
+        )
+        gallery = _with_thumbnails(merged, added, thumbs)
         if len(gallery) > 12:
             raise UnprocessableError("A product can have at most 12 images")
-        image_src = payload.image_src or _first_photo(gallery)
+        image_src = main_image_url or payload.image_src or _first_photo(gallery)
         if not image_src and payload.published:
             raise UnprocessableError("Add a product image")
         payload = payload.model_copy(
@@ -351,7 +383,15 @@ async def create_product(
         return await _insert_product(db, payload)
     except Exception:
         thumb_urls = (url for _, url in thumbs)
-        delete_owned_media(owned_refs(*(item.src for item in added), quality_url, *thumb_urls))
+        delete_owned_media(
+            owned_refs(
+                main_image_url,
+                *(item.src for item in added_images),
+                *(item.src for item in added_videos),
+                quality_url,
+                *thumb_urls,
+            )
+        )
         raise
 
 
@@ -422,6 +462,11 @@ async def _insert_product(db: AsyncSession, payload: ProductCreate) -> Product:
         tier_mode=payload.tier_mode,
         tiers=pricing_service.tiers_to_json(payload.tiers),
         quantity=payload.quantity,
+        weight_grams=payload.weight_grams,
+        allow_dropshipping=payload.allow_dropshipping,
+        dropship_price=payload.dropship_price,
+        min_sell_price=payload.min_sell_price,
+        max_sell_price=payload.max_sell_price,
         status=payload.status.value,
         badge=legacy,
         image_src=payload.image_src,
@@ -472,6 +517,8 @@ async def update_product(
     quality_image_alt: str = "",
     *,
     actor: User,
+    main_image: UploadFile | None = None,
+    image_positions: list[int] | None = None,
     videos: list[UploadFile] | None = None,
     video_alts: list[str] | None = None,
     thumbnails: list[UploadFile] | None = None,
@@ -483,22 +530,45 @@ async def update_product(
         if payload.content is not None and payload.content.image_alt
         else product.image_alt or product.title
     )
-    added: list[GalleryImage] = []
+    added_images: list[GalleryImage] = []
+    added_videos: list[GalleryImage] = []
     thumbs: list[Thumbnail] = []
+    main_image_url = ""
     quality_url = ""
     try:
-        added = await _saved_images(images or [], image_alts or [], fallback_alt)
-        added += await _saved_videos(videos or [], video_alts or [], fallback_alt)
+        if main_image is not None and main_image.filename:
+            saved_main = await _saved_images([main_image], [fallback_alt], fallback_alt)
+            main_image_url = saved_main[0].src
+        added_images = await _saved_images(images or [], image_alts or [], fallback_alt)
+        added_videos = await _saved_videos(videos or [], video_alts or [], fallback_alt)
         thumbs = await _saved_thumbnails(thumbnails or [], thumbnail_targets or [])
         if quality_image is not None and quality_image.filename:
             saved = await _saved_images([quality_image], [quality_image_alt], fallback_alt)
             quality_url = saved[0].src
         await _apply_update(
-            db, product, payload, added, quality_url, quality_image_alt, actor, thumbs
+            db,
+            product,
+            payload,
+            added_images,
+            added_videos,
+            quality_url,
+            quality_image_alt,
+            actor,
+            thumbs,
+            main_image_url=main_image_url,
+            image_positions=image_positions,
         )
     except Exception:
         thumb_urls = (url for _, url in thumbs)
-        delete_owned_media(owned_refs(*(item.src for item in added), quality_url, *thumb_urls))
+        delete_owned_media(
+            owned_refs(
+                main_image_url,
+                *(item.src for item in added_images),
+                *(item.src for item in added_videos),
+                quality_url,
+                *thumb_urls,
+            )
+        )
         raise
     delete_owned_media(before - _media_refs(product))
     return product
@@ -508,11 +578,15 @@ async def _apply_update(
     db: AsyncSession,
     product: Product,
     payload: ProductUpdate,
-    added: list[GalleryImage],
+    added_images: list[GalleryImage],
+    added_videos: list[GalleryImage],
     quality_url: str,
     quality_image_alt: str,
     actor: User,
     thumbs: list[Thumbnail] | None = None,
+    *,
+    main_image_url: str = "",
+    image_positions: list[int] | None = None,
 ) -> None:
     before = {
         "price": product.price,
@@ -570,12 +644,17 @@ async def _apply_update(
             value = value.value
         setattr(product, field, value)
 
+    if main_image_url:
+        product.image_src = main_image_url
+
+    added = [*added_images, *added_videos]
     has_content = "content" in payload.model_fields_set and payload.content is not None
     if added or quality_url or quality_image_alt or has_content or thumbs:
         content = content_of(product)
         if has_content and payload.content is not None:
             content = payload.content
-        gallery = _with_thumbnails([*content.gallery, *added], added, thumbs or [])
+        merged = _merge_gallery(content.gallery, added_images, added_videos, image_positions)
+        gallery = _with_thumbnails(merged, added, thumbs or [])
         if len(gallery) > 12:
             raise UnprocessableError("A product can have at most 12 images")
         updates: dict[str, Any] = {"gallery": gallery}
@@ -690,6 +769,171 @@ async def delete_product(db: AsyncSession, product: Product) -> None:
     await db.delete(product)
     await db.commit()
     delete_owned_media(refs)
+
+
+_COPY_TITLE_SUFFIX = re.compile(r"\s+\(Copy(?:\s+(\d+))?\)$")
+_COPY_SKU_SUFFIX = re.compile(r"-COPY(?:-(\d+))?$", re.IGNORECASE)
+
+
+def _duplicate_title(title: str) -> str:
+    """Append ` (Copy)` or increment ` (Copy N)` while staying within 200 chars."""
+    cleaned = title.strip() or "Product"
+    match = _COPY_TITLE_SUFFIX.search(cleaned)
+    if match:
+        base = cleaned[: match.start()].rstrip()
+        next_num = int(match.group(1)) + 1 if match.group(1) else 2
+        suffix = f" (Copy {next_num})"
+    else:
+        base = cleaned
+        suffix = " (Copy)"
+    return f"{base[: 200 - len(suffix)].rstrip()}{suffix}"
+
+
+async def _allocate_copy_sku(db: AsyncSession, source_sku: str, taken_lower: set[str]) -> str:
+    """Generate a unique variant SKU from `source_sku`, keeping empty SKUs empty."""
+    cleaned = source_sku.strip()
+    if not cleaned:
+        return ""
+    base = _COPY_SKU_SUFFIX.sub("", cleaned) or cleaned
+    for index in range(1, 100):
+        suffix = "-COPY" if index == 1 else f"-COPY-{index}"
+        candidate = f"{base[: 64 - len(suffix)]}{suffix}"
+        folded = candidate.casefold()
+        if folded in taken_lower:
+            continue
+        exists = await db.scalar(
+            select(ProductVariant.id).where(func.lower(ProductVariant.sku) == folded).limit(1)
+        )
+        if exists is None:
+            taken_lower.add(folded)
+            return candidate
+    fallback = f"{base[:50]}-{uuid.uuid4().hex[:8].upper()}"
+    taken_lower.add(fallback.casefold())
+    return fallback
+
+
+async def duplicate_product(db: AsyncSession, source: Product, *, actor: User) -> Product:
+    """Clone a product as an unpublished Draft with independent media, badges, and variants."""
+    new_title = _duplicate_title(source.title)
+    new_slug = await allocate_slug(db, new_title)
+
+    # Clone owned media so editing or deleting the duplicate never removes the source's files.
+    cloned_media: dict[str, str] = {}
+
+    def _clone_ref(ref: str) -> str:
+        if not ref or not ref.startswith("/media/products/"):
+            return ref
+        if ref in cloned_media:
+            return cloned_media[ref]
+        copied = copy_owned_media(ref, folder="products")
+        if copied is None:
+            return ref
+        cloned_media[ref] = copied
+        return copied
+
+    try:
+        new_image_src = _clone_ref(source.image_src)
+        new_content: dict[str, Any] = (
+            copy.deepcopy(source.content) if isinstance(source.content, dict) else {}
+        )
+        if isinstance(new_content.get("quality_image_src"), str):
+            new_content["quality_image_src"] = _clone_ref(new_content["quality_image_src"])
+        raw_gallery = new_content.get("gallery")
+        if isinstance(raw_gallery, list):
+            for item in raw_gallery:
+                if not isinstance(item, dict):
+                    continue
+                if isinstance(item.get("src"), str):
+                    item["src"] = _clone_ref(item["src"])
+                if isinstance(item.get("thumbnail"), str):
+                    item["thumbnail"] = _clone_ref(item["thumbnail"])
+
+        # Keep active supplier only; silently detach a soft-deleted supplier.
+        supplier_id = source.supplier_id
+        if supplier_id is not None:
+            supplier = await db.get(Supplier, supplier_id)
+            if supplier is None or supplier.is_deleted:
+                supplier_id = None
+
+        source_variants = await variant_service.list_variants(db, source.id)
+        source_badges = (await badge_service.for_products(db, [source.id])).get(source.id, [])
+
+        # Clear any stale redirect claiming the freshly allocated slug.
+        await db.execute(delete(ProductSlugRedirect).where(ProductSlugRedirect.slug == new_slug))
+
+        duplicate = Product(
+            slug=new_slug,
+            title=new_title,
+            subtitle=source.subtitle,
+            category_id=source.category_id,
+            supplier_id=supplier_id,
+            price=source.price,
+            compare_at_price=source.compare_at_price,
+            cost_price=source.cost_price,
+            base_discount=source.base_discount,
+            tier_mode=source.tier_mode,
+            tiers=copy.deepcopy(source.tiers) if isinstance(source.tiers, list) else [],
+            quantity=source.quantity,
+            status=source.status,
+            badge=source.badge,
+            image_src=new_image_src,
+            image_alt=source.image_alt,
+            unit_label=source.unit_label,
+            seo_title=source.seo_title,
+            seo_description=source.seo_description,
+            seo_keywords=source.seo_keywords,
+            has_variants=bool(source_variants),
+            min_order_quantity=source.min_order_quantity,
+            max_order_quantity=source.max_order_quantity,
+            featured=False,
+            published=False,
+            sort_order=source.sort_order,
+            content=new_content,
+        )
+        db.add(duplicate)
+        await db.flush()
+
+        taken_skus: set[str] = set()
+        for variant in source_variants:
+            sku = await _allocate_copy_sku(db, variant.sku, taken_skus)
+            db.add(
+                ProductVariant(
+                    product_id=duplicate.id,
+                    options=copy.deepcopy(variant.options),
+                    option_key=variant.option_key,
+                    sku=sku,
+                    price=variant.price,
+                    compare_at_price=variant.compare_at_price,
+                    cost_price=variant.cost_price,
+                    quantity=variant.quantity,
+                    is_active=variant.is_active,
+                    sort_order=variant.sort_order,
+                )
+            )
+
+        if source_badges:
+            await badge_service.replace_links(db, duplicate.id, source_badges)
+
+        await audit_service.record(
+            db,
+            actor_id=actor.id,
+            action=AuditAction.PRODUCT_DUPLICATED,
+            target_type="product",
+            target_id=duplicate.id,
+            metadata={
+                "source_product_id": str(source.id),
+                "source_slug": source.slug,
+                "new_slug": new_slug,
+            },
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        delete_owned_media(set(cloned_media.values()))
+        raise
+
+    await db.refresh(duplicate)
+    return duplicate
 
 
 async def bulk_delete(db: AsyncSession, ids: list[uuid.UUID]) -> ProductBulkDeleteResult:
@@ -813,6 +1057,10 @@ def _admin_filters(
         conditions.append(Product.price >= query.min_price)
     if query.max_price is not None:
         conditions.append(Product.price <= query.max_price)
+    if query.missing_weight is True:
+        conditions.append(Product.weight_grams.is_(None))
+    elif query.missing_weight is False:
+        conditions.append(Product.weight_grams.is_not(None))
     if search and query.q:
         conditions.append(_search(query.q))
     return conditions
@@ -940,6 +1188,11 @@ def admin_card(
         compare_at_price=product.compare_at_price,
         cost_price=product.cost_price,
         quantity=product.quantity,
+        weight_grams=product.weight_grams,
+        allow_dropshipping=product.allow_dropshipping,
+        dropship_price=product.dropship_price,
+        min_sell_price=product.min_sell_price,
+        max_sell_price=product.max_sell_price,
         status=StockStatus(product.status),
         badge=ProductBadge(product.badge) if product.badge else None,
         badges=[badge_service.ref(badge) for badge in badges],
@@ -1021,6 +1274,7 @@ def public_card(
         status=StockStatus(product.status),
         featured=product.featured,
         has_variants=product.has_variants,
+        weight_grams=product.weight_grams,
         updated_at=product.updated_at,
     )
 

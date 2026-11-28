@@ -7,8 +7,10 @@ from app.api.v1.endpoints import (
     admin_cart,
     admin_communication,
     admin_coupons,
+    admin_courier,
     admin_customers,
     admin_delivery,
+    admin_dropshipping,
     admin_inventory,
     admin_notifications,
     admin_orders,
@@ -16,6 +18,7 @@ from app.api.v1.endpoints import (
     admin_products,
     admin_reports,
     admin_reviews,
+    analytics,
     auth,
     cart,
     categories,
@@ -24,9 +27,15 @@ from app.api.v1.endpoints import (
     customer_orders,
     dashboard,
     delivery,
+    dropshipper,
+    dropshipper_billing,
+    dropshipper_hybrid,
+    dropshipper_orders,
+    dropshipper_store,
     inquiries,
     orders,
     products,
+    public_stores,
     push,
     reviews,
     search,
@@ -36,6 +45,7 @@ from app.api.v1.endpoints import (
     site_payment,
     site_settings,
     users,
+    webhooks,
     ws,
 )
 from app.api.v1.endpoints.about import cta as about_cta
@@ -69,6 +79,7 @@ from app.api.v1.endpoints.home import faq as home_faq
 from app.api.v1.endpoints.home import featured as home_featured
 from app.api.v1.endpoints.home import media as home_media
 from app.api.v1.endpoints.home import newsletter as home_newsletter
+from app.api.v1.endpoints.home import popup as home_popup
 from app.api.v1.endpoints.home import promo as home_promo
 from app.api.v1.endpoints.home import review as home_review
 from app.api.v1.endpoints.home import showcase as home_showcase
@@ -103,6 +114,7 @@ api_router = APIRouter()
 _AUDITED = [Depends(audit_admin_write)]
 
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
+api_router.include_router(analytics.router, prefix="/analytics", tags=["analytics"])
 api_router.include_router(push.public_router, prefix="/push", tags=["push"])
 api_router.include_router(push.admin_router, prefix="/auth", tags=["push:admin"])
 api_router.include_router(push.customer_router, prefix="/customer", tags=["push:customer"])
@@ -118,6 +130,52 @@ api_router.include_router(
     admin_communication.router,
     prefix="/admin/communication",
     tags=["admin:communication"],
+    dependencies=_AUDITED,
+)
+api_router.include_router(
+    dropshipper.router,
+    prefix="/dropshipper",
+    tags=["dropshipper"],
+)
+api_router.include_router(
+    dropshipper_billing.public_router,
+    prefix="/public/dropshipping",
+    tags=["public:dropshipping"],
+)
+api_router.include_router(
+    dropshipper_billing.partner_router,
+    prefix="/dropshipper/billing",
+    tags=["dropshipper:billing"],
+)
+api_router.include_router(
+    dropshipper_billing.admin_router,
+    prefix="/admin/dropshipping",
+    tags=["admin:dropshipping:plans"],
+)
+api_router.include_router(
+    dropshipper_hybrid.router,
+    prefix="/dropshipper",
+    tags=["dropshipper:hybrid"],
+)
+api_router.include_router(
+    dropshipper_orders.router,
+    prefix="/dropshipper",
+    tags=["dropshipper:orders"],
+)
+api_router.include_router(
+    dropshipper_store.router,
+    prefix="/dropshipper",
+    tags=["dropshipper:store"],
+)
+api_router.include_router(
+    public_stores.router,
+    prefix="/public/stores",
+    tags=["public:stores"],
+)
+api_router.include_router(
+    admin_dropshipping.router,
+    prefix="/admin/dropshipping",
+    tags=["admin:dropshipping"],
     dependencies=_AUDITED,
 )
 api_router.include_router(reviews.router, tags=["reviews"])
@@ -174,6 +232,10 @@ api_router.include_router(
 api_router.include_router(
     admin_coupons.router, prefix="/admin/coupons", tags=["admin:coupons"], dependencies=_AUDITED
 )
+api_router.include_router(
+    admin_courier.router, prefix="/admin/courier", tags=["admin:courier"], dependencies=_AUDITED
+)
+api_router.include_router(webhooks.router, prefix="/webhooks", tags=["webhooks"])
 api_router.include_router(
     admin_inventory.router,
     prefix="/admin/inventory",
@@ -248,6 +310,13 @@ api_router.include_router(
     home_promo.admin_router,
     prefix="/admin/home/promo",
     tags=["admin:home:promo"],
+    dependencies=_AUDITED,
+)
+api_router.include_router(home_popup.public_router, prefix="/home/popup", tags=["home:popup"])
+api_router.include_router(
+    home_popup.admin_router,
+    prefix="/admin/home/popup",
+    tags=["admin:home:popup"],
     dependencies=_AUDITED,
 )
 api_router.include_router(home_media.public_router, prefix="/home/media", tags=["home:media"])

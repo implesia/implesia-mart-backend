@@ -305,9 +305,19 @@ async def send_purchase(order_number: str, body: dict[str, Any]) -> None:
         )
 
 
-async def _post_with_retries(order_number: str, body: dict[str, Any]) -> None:
-    token = settings.meta_capi_token.get_secret_value().strip()
-    pixel = settings.meta_pixel_id.strip()
+async def _post_with_retries(
+    order_number: str,
+    body: dict[str, Any],
+    *,
+    pixel_override: str | None = None,
+    token_override: str | None = None,
+) -> None:
+    token = (
+        token_override.strip()
+        if token_override is not None
+        else settings.meta_capi_token.get_secret_value().strip()
+    )
+    pixel = pixel_override.strip() if pixel_override is not None else settings.meta_pixel_id.strip()
     if not token or not pixel:
         return
     url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{quote(pixel, safe='')}/events"
@@ -336,3 +346,209 @@ async def _post_with_retries(order_number: str, body: dict[str, Any]) -> None:
                     )
                     return
             await asyncio.sleep(BACKOFF_SECONDS[attempt])
+
+
+async def send_custom_purchase(
+    order_number: str,
+    body: dict[str, Any],
+    *,
+    pixel_id: str,
+    access_token: str,
+) -> None:
+    """POST one Purchase to a dropshipper's own Meta Pixel. Never raises."""
+    try:
+        await _post_with_retries(
+            order_number,
+            body,
+            pixel_override=pixel_id,
+            token_override=access_token,
+        )
+    except Exception:
+        logger.error(
+            "meta_capi_custom_purchase_failed",
+            order_number=order_number,
+            error_type="unexpected",
+        )
+
+
+def schedule_custom_purchase(
+    background: BackgroundTasks,
+    order: Order,
+    tracking: OrderTracking | None,
+    *,
+    pixel_id: str,
+    access_token: str,
+    test_event_code: str | None = None,
+    client_ip: str | None = None,
+    user_agent: str | None = None,
+) -> None:
+    """Queue a Purchase event directly to a dropshipper store's own Meta Pixel."""
+    number = ""
+    try:
+        number = order.number
+        if not pixel_id.strip() or not access_token.strip():
+            return
+        body = build_purchase_body(
+            order,
+            tracking,
+            client_ip=client_ip,
+            user_agent=user_agent,
+        )
+        if test_event_code and test_event_code.strip():
+            body["test_event_code"] = test_event_code.strip()
+        else:
+            body.pop("test_event_code", None)
+        background.add_task(
+            send_custom_purchase,
+            number,
+            body,
+            pixel_id=pixel_id.strip(),
+            access_token=access_token.strip(),
+        )
+    except Exception:
+        logger.error("meta_capi_custom_schedule_failed", order_number=number)
+
+
+# ---------------------------------------------------------------------------
+# Full-Funnel CAPI Events (ViewContent, AddToCart, InitiateCheckout)
+# ---------------------------------------------------------------------------
+
+FUNNEL_EVENT_NAMES: frozenset[str] = frozenset(
+    {"ViewContent", "AddToCart", "InitiateCheckout"}
+)
+
+
+def build_funnel_event_body(
+    *,
+    event_name: str,
+    event_id: str,
+    event_source_url: str | None = None,
+    fbc: str | None = None,
+    fbp: str | None = None,
+    client_ip: str | None = None,
+    user_agent: str | None = None,
+    content_ids: list[str] | None = None,
+    value: float | int | None = None,
+    num_items: int | None = None,
+    email: str | None = None,
+    phone: str | None = None,
+    customer_name: str | None = None,
+    external_id: str | None = None,
+    event_time: int | None = None,
+) -> dict[str, Any]:
+    """Graph API body for a ViewContent, AddToCart, or InitiateCheckout event."""
+    if event_name not in FUNNEL_EVENT_NAMES:
+        raise ValueError(f"Unsupported funnel event: {event_name}")
+
+    user_data: dict[str, Any] = {}
+    _put_hash(user_data, "country", hash_location(_COUNTRY))
+    if email:
+        _put_hash(user_data, "em", hash_email(email))
+    if phone:
+        _put_hash(user_data, "ph", hash_phone(phone))
+    if customer_name:
+        first, last = name_parts(customer_name)
+        _put_hash(user_data, "fn", _sha256(first) if first else None)
+        _put_hash(user_data, "ln", _sha256(last) if last else None)
+    if external_id:
+        _put_hash(user_data, "external_id", hash_external_id(external_id))
+
+    ip_address = _header_token(client_ip)
+    if ip_address:
+        user_data["client_ip_address"] = ip_address
+    agent = _header_token(user_agent)
+    if agent:
+        user_data["client_user_agent"] = agent
+    clean_fbp = _header_token(fbp)
+    if clean_fbp:
+        user_data["fbp"] = clean_fbp
+    clean_fbc = _header_token(fbc)
+    if clean_fbc:
+        user_data["fbc"] = clean_fbc
+
+    custom_data: dict[str, Any] = {
+        "currency": "BDT",
+        "content_type": "product",
+    }
+    if value is not None:
+        custom_data["value"] = round(float(value), 2)
+    clean_ids = [cid.strip() for cid in (content_ids or []) if cid and cid.strip()][:50]
+    if clean_ids:
+        custom_data["content_ids"] = clean_ids
+    if num_items is not None and num_items >= 0:
+        custom_data["num_items"] = int(num_items)
+
+    event: dict[str, Any] = {
+        "event_name": event_name,
+        "event_time": event_time if event_time is not None else int(datetime.now(UTC).timestamp()),
+        "event_id": event_id.strip(),
+        "action_source": "website",
+        "user_data": user_data,
+        "custom_data": custom_data,
+    }
+    clean_url = _header_token(event_source_url)
+    if clean_url:
+        event["event_source_url"] = clean_url
+
+    body: dict[str, Any] = {"data": [event]}
+    test_code = settings.meta_test_event_code.strip()
+    if test_code:
+        body["test_event_code"] = test_code
+    return body
+
+
+async def send_funnel_event(event_id: str, body: dict[str, Any]) -> None:
+    """POST one funnel CAPI event to Meta Graph API with retries. Never raises."""
+    try:
+        if not enabled():
+            return
+        await _post_with_retries(event_id, body)
+    except Exception:
+        logger.error(
+            "meta_capi_funnel_failed",
+            event_id=event_id,
+            error_type="unexpected",
+        )
+
+
+def schedule_funnel_event(
+    background: BackgroundTasks,
+    *,
+    event_name: str,
+    event_id: str,
+    event_source_url: str | None = None,
+    fbc: str | None = None,
+    fbp: str | None = None,
+    client_ip: str | None = None,
+    user_agent: str | None = None,
+    content_ids: list[str] | None = None,
+    value: float | int | None = None,
+    num_items: int | None = None,
+    email: str | None = None,
+    phone: str | None = None,
+    customer_name: str | None = None,
+    external_id: str | None = None,
+) -> None:
+    """Queue a funnel CAPI event in BackgroundTasks. Silent no-op when CAPI is disabled."""
+    try:
+        if not enabled():
+            return
+        body = build_funnel_event_body(
+            event_name=event_name,
+            event_id=event_id,
+            event_source_url=event_source_url,
+            fbc=fbc,
+            fbp=fbp,
+            client_ip=client_ip,
+            user_agent=user_agent,
+            content_ids=content_ids,
+            value=value,
+            num_items=num_items,
+            email=email,
+            phone=phone,
+            customer_name=customer_name,
+            external_id=external_id,
+        )
+        background.add_task(send_funnel_event, event_id.strip(), body)
+    except Exception:
+        logger.error("meta_capi_funnel_schedule_failed", event_id=event_id)

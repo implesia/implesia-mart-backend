@@ -32,7 +32,7 @@ from app.schemas.category import (
 )
 from app.schemas.common import Message
 from app.schemas.product import CatalogQuery, PublicProductList
-from app.services import category_service, product_service
+from app.services import category_service, product_service, public_cache
 
 public_router = APIRouter()
 admin_router = APIRouter(
@@ -62,12 +62,13 @@ async def read_tree(
     db: DbSession,
     if_none_match: Annotated[str | None, Header()] = None,
 ) -> Response | CategoryTree:
-    """The whole visible tree in one query. Revalidated on every request with an ETag, so a
-    change in the dashboard shows up immediately and an unchanged tree costs a 304."""
-    tree = await category_service.public_tree(db)
-    body = tree.model_dump_json()
+    """The whole visible tree cached in Redis for 60s and invalidated on admin writes."""
+    body = await public_cache.get_or_set_model_json(
+        public_cache.CATEGORY_TREE_KEY,
+        lambda: category_service.public_tree(db),
+    )
     etag = '"' + hashlib.sha256(body.encode()).hexdigest()[:32] + '"'
-    headers = {"ETag": etag, "Cache-Control": "public, no-cache"}
+    headers = {"ETag": etag, "Cache-Control": public_cache.PUBLIC_CACHE_CONTROL}
     if if_none_match is not None and etag in {part.strip() for part in if_none_match.split(",")}:
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
     return Response(content=body, media_type="application/json", headers=headers)
@@ -112,6 +113,7 @@ async def create_category(
     data = _payload(payload, CategoryWrite)
     assert isinstance(data, CategoryWrite)
     row = await category_service.create(db, data, image)
+    await public_cache.invalidate_category_tree()
     return await category_service.admin_read(db, row.id)
 
 
@@ -122,6 +124,7 @@ async def reorder_categories(
 ) -> CategoryAdminList:
     del request
     await category_service.reorder(db, payload)
+    await public_cache.invalidate_category_tree()
     return await category_service.admin_list(db)
 
 
@@ -144,6 +147,7 @@ async def update_category(
     assert isinstance(data, CategoryUpdate)
     row = await category_service.get(db, category_id)
     await category_service.update_category(db, row, data, image)
+    await public_cache.invalidate_category_tree()
     return await category_service.admin_read(db, category_id)
 
 
@@ -158,4 +162,5 @@ async def delete_category(
     del request
     row = await category_service.get(db, category_id)
     await category_service.delete_category(db, row, reassign_to=reassign_to)
+    await public_cache.invalidate_category_tree()
     return Message(message="Category deleted")
