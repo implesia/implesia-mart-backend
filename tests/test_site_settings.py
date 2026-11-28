@@ -2,6 +2,8 @@
 
 from httpx import AsyncClient, Response
 
+from app.services.public_cache import PUBLIC_CACHE_CONTROL
+
 PUBLIC = "/api/v1/site/settings"
 ADMIN = "/api/v1/admin/site/settings"
 _KEYS = {"seo_title", "seo_description", "seo_title_template"}
@@ -20,7 +22,7 @@ async def test_public_settings_start_empty(client: AsyncClient) -> None:
         "seo_title_template": None,
     }
     assert set(response.json()) == _KEYS
-    assert response.headers["cache-control"] == "public, max-age=60"
+    assert response.headers["cache-control"] == PUBLIC_CACHE_CONTROL
 
 
 async def test_admin_settings_require_an_editor(
@@ -78,7 +80,7 @@ async def test_editor_saves_seo_and_the_public_read_follows(
 
     public = await client.get(PUBLIC)
     assert public.json() == saved.json()
-    assert public.headers["cache-control"] == "public, max-age=60"
+    assert public.headers["cache-control"] == PUBLIC_CACHE_CONTROL
 
     kept = await client.patch(
         ADMIN, headers=auth_headers, json={"seo_description": "A shorter line."}
