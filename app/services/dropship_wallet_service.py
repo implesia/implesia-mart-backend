@@ -254,14 +254,21 @@ async def on_dropship_order_delivered(db: AsyncSession, order: Order) -> bool:
         f"Order #{order.number} delivered! ৳{profit} profit added to your pending balance "
         f"(unlocks in {settings.payout_unlock_days} day(s))."
     )
+    msg_bn = (
+        f"অর্ডার #{order.number} ডেলিভারি হয়েছে! ৳{profit} প্রফিট আপনার পেন্ডিং ব্যালেন্সে যোগ হয়েছে "
+        f"({settings.payout_unlock_days} দিন পর আনলক হবে)।"
+    )
     if promoted:
         msg += " Congratulations — you have been promoted to Trusted Seller tier!"
+        msg_bn += " অভিনন্দন — আপনি Trusted Seller হিসেবে উন্নীত হয়েছেন!"
 
     await notification_service.create_dropshipper_notification(
         db,
         order.dropshipper_id,
         title=f"Profit Credited: ৳{profit}",
         message=msg,
+        title_bn=f"প্রফিট যোগ হয়েছে: ৳{profit}",
+        message_bn=msg_bn,
         notif_type="dropshipper_delivered",
         order_id=order.id,
         order_number=order.number,
@@ -342,6 +349,11 @@ async def on_dropship_order_returned(db: AsyncSession, order: Order) -> bool:
             message=(
                 f"Order #{order.number} was returned. ৳{rto_fee} RTO fee has been deducted "
                 f"from your available balance (current: ৳{profile.available_balance})."
+            ),
+            title_bn=f"রিটার্ন চার্জ কাটা হয়েছে: ৳{rto_fee}",
+            message_bn=(
+                f"অর্ডার #{order.number} রিটার্ন হয়েছে। আপনার ব্যালেন্স থেকে ৳{rto_fee} রিটার্ন চার্জ "
+                f"কাটা হয়েছে (বর্তমান ব্যালেন্স: ৳{profile.available_balance})।"
             ),
             notif_type="dropshipper_rto",
             order_id=order.id,
@@ -767,6 +779,11 @@ async def admin_mark_payout_paid(
             f"Your withdrawal of ৳{payout.amount} has been sent to "
             f"{payout.payout_account_number} (TrxID: {payout.transaction_id})."
         ),
+        title_bn=f"পেআউট পাঠানো হয়েছে: ৳{payout.amount}",
+        message_bn=(
+            f"আপনার ৳{payout.amount} উত্তোলনের টাকা {payout.payout_account_number} নম্বরে "
+            f"পাঠানো হয়েছে (TrxID: {payout.transaction_id})।"
+        ),
         notif_type="dropshipper_payout",
         url="/dropshipper/wallet",
         commit=False,
@@ -836,6 +853,11 @@ async def admin_reject_payout(
         message=(
             f"Your withdrawal of ৳{payout.amount} was rejected ({payout.admin_note}) "
             f"and refunded to your available balance."
+        ),
+        title_bn=f"পেআউট বাতিল হয়েছে: ৳{payout.amount}",
+        message_bn=(
+            f"আপনার ৳{payout.amount} উত্তোলনের অনুরোধ বাতিল হয়েছে ({payout.admin_note}) "
+            "এবং টাকা ব্যালেন্সে ফেরত দেওয়া হয়েছে।"
         ),
         notif_type="dropshipper_payout",
         url="/dropshipper/wallet",
@@ -952,6 +974,11 @@ async def admin_approve_topup(
             f"Your top-up of ৳{topup.amount} (TrxID: {topup.transaction_id}) has been "
             f"approved. Available balance: ৳{profile.available_balance}."
         ),
+        title_bn=f"ওয়ালেট টপ-আপ অনুমোদিত: ৳{topup.amount}",
+        message_bn=(
+            f"আপনার ৳{topup.amount} টপ-আপ (TrxID: {topup.transaction_id}) অনুমোদিত হয়েছে। "
+            f"বর্তমান ব্যালেন্স: ৳{profile.available_balance}।"
+        ),
         notif_type="dropshipper_topup",
         url="/dropshipper/wallet",
         commit=False,
@@ -998,6 +1025,8 @@ async def admin_reject_topup(
         topup.dropshipper_id,
         title=f"Wallet Top-Up Rejected: ৳{topup.amount}",
         message=f"Your top-up of ৳{topup.amount} was rejected: {topup.admin_note}.",
+        title_bn=f"ওয়ালেট টপ-আপ বাতিল: ৳{topup.amount}",
+        message_bn=f"আপনার ৳{topup.amount} টপ-আপ বাতিল করা হয়েছে: {topup.admin_note}।",
         notif_type="dropshipper_topup",
         url="/dropshipper/wallet",
         commit=False,
@@ -1049,6 +1078,10 @@ async def admin_adjust_wallet(
         title=f"Wallet Adjusted: {sign}৳{payload.amount}",
         message=(
             f"Admin adjusted your wallet by {sign}৳{payload.amount} ({payload.reason.strip()})."
+        ),
+        title_bn=f"ওয়ালেট অ্যাডজাস্টমেন্ট: {sign}৳{payload.amount}",
+        message_bn=(
+            f"অ্যাডমিন আপনার ওয়ালেটে {sign}৳{payload.amount} অ্যাডজাস্ট করেছেন ({payload.reason.strip()})।"
         ),
         notif_type="dropshipper_wallet",
         url="/dropshipper/wallet",

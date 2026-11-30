@@ -1,3 +1,25 @@
+# Daily Handoff & Cross-Device Sync — 2026-11-29
+
+## Bilingual UI (bn/en) — backend half
+
+Migration `0123` (`down_revision` `0122`) adds nullable `users.preferred_language` and `users.admin_preferred_language`. `NULL` means “use the surface default”. Notifications keep using the existing `customer_notifications.language` column (Bangla when the user has no preference).
+
+Own-preference routes: `GET`/`PATCH /api/v1/auth/preferences` and `GET`/`PATCH /api/v1/customer/preferences`. Portal switch writes `preferred_language`. Admin switch writes `admin_preferred_language`.
+
+### How to add a translated string
+
+UI copy is not stored in this API. Add it in the frontend repo (`implesia-mart`) dictionaries only:
+
+1. Add the same key to the English dictionary and the Bangla dictionary.
+2. Use that key from the component (`t("section.key")`). Do not hardcode the sentence in the component.
+3. Keep COD, bKash, Nagad, Steadfast, and OTP as they are. Keep order numbers, phones, and amounts in Western digits. Show money as ৳.
+4. If a new API error must be translated, return a new stable `error.code` from `AppError(..., code="...")` and map that code in the frontend dictionary. Do not send Bangla in the API `message`.
+5. A notification that a customer or partner reads must be rendered with `notification_service.resolve_user_language` and stored with that `language` value.
+
+Cross-repo: the frontend branch `feat/bilingual-i18n` consumes this API. Do not ship one without the other. Do not deploy, and do not run this migration on production from this branch.
+
+---
+
 # Daily Handoff & Cross-Device Sync — 2026-11-25
 
 > **Status update (2026-11-24):** This handoff was written on 2026-11-22. Production is no longer waiting on migrations `0100`–`0107`. As of 24 Nov 2026 the production API is on `main` `87b65c2` at Alembic `0109`. For current planning and release facts, read the frontend repo: `docs/README.md`, `docs/planning/`, and `docs/ops/RELEASE_LOG.md`.

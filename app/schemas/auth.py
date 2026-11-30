@@ -1,6 +1,8 @@
 from typing import Literal
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+
+LanguageCode = Literal["bn", "en"]
 
 
 class LoginRequest(BaseModel):
@@ -29,3 +31,23 @@ class WSTicketResponse(BaseModel):
     expires_in: int = 30
     scope: Literal["admin", "customer"]
     channels: list[str]
+
+
+class LanguagePreferencesRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    preferred_language: LanguageCode | None = None
+    admin_preferred_language: LanguageCode | None = None
+
+
+class LanguagePreferencesUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    preferred_language: LanguageCode | None = None
+    admin_preferred_language: LanguageCode | None = None
+
+    @model_validator(mode="after")
+    def _at_least_one_field(self) -> "LanguagePreferencesUpdate":
+        if not self.model_fields_set:
+            raise ValueError("Provide at least one preference to update")
+        return self

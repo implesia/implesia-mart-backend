@@ -10,7 +10,13 @@ from app.rate_limit import (
     limiter,
     refresh_account_key,
 )
-from app.schemas.auth import RefreshRequest, TokenPair, WSTicketResponse
+from app.schemas.auth import (
+    LanguagePreferencesRead,
+    LanguagePreferencesUpdate,
+    RefreshRequest,
+    TokenPair,
+    WSTicketResponse,
+)
 from app.schemas.cart import CartRead
 from app.schemas.common import Message
 from app.schemas.customer import (
@@ -33,6 +39,7 @@ from app.services import (
     notification_service,
     pricing_service,
     refresh_token_service,
+    user_service,
 )
 from app.services.cart_service import Shopper
 from app.services.ws_manager import ws_manager
@@ -89,6 +96,21 @@ async def logout(
 ) -> Message:
     await refresh_token_service.logout_session(db, payload.refresh_token)
     return Message(message="Signed out")
+
+
+@router.get("/preferences", response_model=LanguagePreferencesRead)
+async def read_customer_preferences(user: CurrentUser) -> LanguagePreferencesRead:
+    return LanguagePreferencesRead.model_validate(user)
+
+
+@router.patch("/preferences", response_model=LanguagePreferencesRead)
+async def update_customer_preferences(
+    db: DbSession,
+    user: CurrentUser,
+    payload: LanguagePreferencesUpdate,
+) -> LanguagePreferencesRead:
+    updated = await user_service.update_language_preferences(db, user, payload)
+    return LanguagePreferencesRead.model_validate(updated)
 
 
 @router.get("/profile", response_model=CustomerProfileRead)

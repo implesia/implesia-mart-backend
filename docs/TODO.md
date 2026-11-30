@@ -20,6 +20,11 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Inventory ledger & opening stock (`0093`), sales reports (`0094`), coupons (`0096`), orders desk (`0097`), order print/tracking (`0098`), storefront SEO (`0099`), customer auth/notifications/reviews (`0102`–`0104`), SaaS accounting & superadmin safe deletion (`0105`), dynamic RBAC (`0106`–`0108`), customer phone report & courier check cache (`0109`), real-time WebSocket + Redis Pub/Sub & Direct Communication Engine (`0110`), Web Push notifications (`0111`), Meta CAPI match quality, and Turnstile checkout verification.
 
+## Done (not live) — bilingual preferences (2026-11-29)
+
+- Additive migration `0123` (`down_revision` `0122`) adds nullable `users.preferred_language` and `users.admin_preferred_language`. Notifications already store their language on `customer_notifications.language`.
+- Preference API and stable customer/partner error codes are in `testing` via `feat/bilingual-i18n`. The storefront dictionaries and the language switch live in the frontend repo. Do not deploy this until that frontend branch is merged with it.
+
 ## Open / Pending Next Steps
 
 - **Finish Steadfast Production Rollout (`0112`) on Slasha VPS (`implesia-mart-api`):**

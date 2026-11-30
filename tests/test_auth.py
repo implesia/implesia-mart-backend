@@ -27,7 +27,7 @@ async def test_login_with_wrong_password_is_rejected(
         json={"email": "admin@implesia.com", "password": "wrong-password-entirely"},
     )
     assert response.status_code == 401
-    assert response.json()["error"]["code"] == "unauthenticated"
+    assert response.json()["error"]["code"] == "invalid_credentials"
     assert response.json()["error"]["message"] == "Invalid email or password."
 
 
@@ -104,7 +104,7 @@ async def test_login_failures_look_the_same(
     )
     expected = {
         "error": {
-            "code": "unauthenticated",
+            "code": "invalid_credentials",
             "message": "Invalid email or password.",
             "details": None,
         }

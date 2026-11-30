@@ -92,11 +92,31 @@ TEMPLATES: dict[str, dict[str, dict[str, str]]] = {
 }
 
 
+def known_language(value: str | None, *, fallback: str = "bn") -> str:
+    """Return ``bn`` or ``en``. Anything else becomes ``fallback`` (itself ``bn`` or ``en``)."""
+    if isinstance(value, str) and value.lower() in ("bn", "en"):
+        return value.lower()
+    if fallback.lower() in ("bn", "en"):
+        return fallback.lower()
+    return "bn"
+
+
+async def resolve_user_language(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    fallback: str = "bn",
+) -> str:
+    """Portal language for a user. Null or unknown stored values use ``fallback`` (Bangla)."""
+    stored = await db.scalar(select(User.preferred_language).where(User.id == user_id))
+    return known_language(stored if isinstance(stored, str) else None, fallback=fallback)
+
+
 async def create_order_status_notification(
     db: AsyncSession,
     order: Order,
     new_status: str,
-    language: str = "bn",
+    language: str | None = None,
 ) -> CustomerNotification | None:
     user_id = order.user_id
     if user_id is None and order.phone:
@@ -110,7 +130,10 @@ async def create_order_status_notification(
     if user_id is None:
         return None
 
-    lang = language.lower() if language.lower() in ("bn", "en") else "bn"
+    if language is not None:
+        lang = known_language(language, fallback="bn")
+    else:
+        lang = await resolve_user_language(db, user_id, fallback="bn")
     status_key = new_status.lower()
     tmpl = TEMPLATES.get(lang, TEMPLATES["bn"]).get(
         status_key,
@@ -193,6 +216,8 @@ async def create_dropshipper_notification(
     *,
     title: str,
     message: str,
+    title_bn: str | None = None,
+    message_bn: str | None = None,
     notif_type: str = "dropshipper_wallet",
     order_id: uuid.UUID | None = None,
     order_number: str | None = None,
@@ -200,13 +225,16 @@ async def create_dropshipper_notification(
     commit: bool = False,
 ) -> CustomerNotification:
     """Create a live notification + WS + Web Push for a dropshipper partner."""
+    lang = await resolve_user_language(db, user_id, fallback="bn")
+    chosen_title = title_bn if lang == "bn" and title_bn else title
+    chosen_message = message_bn if lang == "bn" and message_bn else message
     notification = CustomerNotification(
         user_id=user_id,
         order_id=order_id,
         type=notif_type[:40],
-        title=title[:160],
-        message=message[:1000],
-        language="en",
+        title=chosen_title[:160],
+        message=chosen_message[:1000],
+        language=lang,
         is_read=False,
     )
     db.add(notification)
