@@ -1,7 +1,7 @@
 import re
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -54,6 +54,7 @@ class CustomerProfileRead(BaseModel):
     area: str | None = None
     address: str | None = None
     avatar_url: str | None = None
+    preferred_language: Literal["bn", "en"] | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

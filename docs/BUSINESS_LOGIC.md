@@ -305,6 +305,17 @@ Code: `app/services/site_settings_service.py`, `app/schemas/site_settings.py`.
 - Home media section (`home_media`, one row, `app/services/home/media_service.py`): `media_type` is `image`, `video` or `youtube`. Public `GET /home/media` returns null unless active with a heading and usable media (image needs `image_src` + `media_alt`, video needs an MP4/WEBM `video_src`, YouTube needs the id). `youtube_url` accepts watch / youtu.be / shorts / embed links or an id (same `youtube_id()` check as products) and is stored as the id. The button is shown only when `cta_enabled` with a label and a link that is a site path (`/…`, no `//` or `..`) or `https://`. On save only the chosen type's fields are kept (image: no video/YouTube/thumbnail; video: no image/YouTube; YouTube: no image/video) and replaced or dropped files under `/media/home-media/` are deleted. Uploads: images 5 MB (JPEG/PNG/WEBP/GIF by content), videos 50 MB (MP4/WEBM by content). Public and admin responses are `Cache-Control: no-store`.
 - Blog and CMS writes name every invalid field in 422/409 errors.
 
+## Language preference
+
+Code: `app/models/user.py`, `app/services/user_service.py`, `app/services/notification_service.py`.
+
+- Each user has two nullable preferences: `preferred_language` (customer dashboard, dropshipper portal, and customer-facing notifications) and `admin_preferred_language` (admin dashboard). Allowed values are `bn` and `en`. `NULL` is not a language; the client applies the surface default (Bangla for portal surfaces, English for admin).
+- A user reads and updates only their own row, via `/api/v1/auth/preferences` or `/api/v1/customer/preferences`. The choice is stored on the user, so it survives logout and is available on another device after login.
+- Before login the client may keep the last choice in a cookie. After login it applies the saved column for that surface.
+- In-app notifications for customers and dropshippers are written in `preferred_language`, or Bangla when that column is null. The language is stored on `customer_notifications.language` (already present; not a new column). An admin status update may still send `notification_language` `bn` or `en` to override that one notification. Omitting it uses the recipient's saved language.
+- Partner and customer errors that the UI must translate return a stable `error.code`. The frontend dictionary owns the wording. The API `message` stays English so older clients keep working.
+- Later UI copy is added only in the frontend dictionaries (`implesia-mart`). Do not add a second language column or a second preference endpoint.
+
 ## Customer dashboard, notifications & purchased history
 
 Code: `app/services/customer_auth_service.py`, `app/services/customer_purchased_service.py`, `app/services/notification_service.py`, `app/services/review_service.py`.

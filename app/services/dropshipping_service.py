@@ -228,18 +228,30 @@ async def apply_dropshipper(
 ) -> DropshipperProfileRead:
     settings_row = await get_settings_row(db)
     if not settings_row.enabled:
-        raise UnprocessableError("Dropshipping applications are currently paused")
+        raise UnprocessableError(
+            "Dropshipping applications are currently paused",
+            code="dropshipping_paused",
+        )
 
     existing = await db.scalar(
         select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
     )
     if existing is not None:
         if existing.status == DropshipperStatus.APPROVED.value:
-            raise ConflictError("You are already an approved dropshipping partner")
+            raise ConflictError(
+                "You are already an approved dropshipping partner",
+                code="already_approved_partner",
+            )
         if existing.status == DropshipperStatus.PENDING.value:
-            raise ConflictError("Your dropshipping application is already pending review")
+            raise ConflictError(
+                "Your dropshipping application is already pending review",
+                code="application_pending",
+            )
         if existing.status == DropshipperStatus.SUSPENDED.value:
-            raise PermissionDeniedError("Suspended dropshipper accounts cannot re-apply")
+            raise PermissionDeniedError(
+                "Suspended dropshipper accounts cannot re-apply",
+                code="account_suspended",
+            )
         # Rejected -> allow clean re-application
         slug = await _unique_shop_slug(
             db,
@@ -498,15 +510,20 @@ async def _notify_partner_status(
     *,
     title: str,
     message: str,
+    title_bn: str | None = None,
+    message_bn: str | None = None,
     notif_type: str = "dropshipper_status",
 ) -> None:
+    lang = await notification_service.resolve_user_language(db, user_id, fallback="bn")
+    chosen_title = title_bn if lang == "bn" and title_bn else title
+    chosen_message = message_bn if lang == "bn" and message_bn else message
     notification = CustomerNotification(
         user_id=user_id,
         order_id=None,
         type=notif_type,
-        title=title[:160],
-        message=message[:1000],
-        language="en",
+        title=chosen_title[:160],
+        message=chosen_message[:1000],
+        language=lang,
         is_read=False,
     )
     db.add(notification)
@@ -722,6 +739,11 @@ async def admin_approve_partner(
             f"Congratulations! Your shop “{profile.shop_name}” has been approved. "
             "You can now access the wholesale dropshipping catalog."
         ),
+        title_bn="ড্রপশিপার আবেদন অনুমোদিত হয়েছে",
+        message_bn=(
+            f"অভিনন্দন! আপনার শপ “{profile.shop_name}” অনুমোদিত হয়েছে। "
+            "এখন আপনি হোলসেল ক্যাটালগ থেকে অর্ডার দিতে পারবেন।"
+        ),
     )
     return _partner_read(profile, user)
 
@@ -755,6 +777,10 @@ async def admin_reject_partner(
         message=(
             f"Your dropshipping application for “{profile.shop_name}” was not approved. "
             f"Reason: {cleaned}"
+        ),
+        title_bn="ড্রপশিপার আবেদন অনুমোদিত হয়নি",
+        message_bn=(
+            f"আপনার “{profile.shop_name}” শপের আবেদন অনুমোদিত হয়নি। কারণ: {cleaned}"
         ),
     )
     return _partner_read(profile, user)
@@ -791,6 +817,11 @@ async def admin_suspend_partner(
             f"Your dropshipping account “{profile.shop_name}” has been suspended."
             + (f" Reason: {cleaned}" if cleaned else "")
         ),
+        title_bn="ড্রপশিপার অ্যাকাউন্ট স্থগিত করা হয়েছে",
+        message_bn=(
+            f"আপনার “{profile.shop_name}” ড্রপশিপিং অ্যাকাউন্ট স্থগিত করা হয়েছে।"
+            + (f" কারণ: {cleaned}" if cleaned else "")
+        ),
     )
     return _partner_read(profile, user)
 
@@ -825,6 +856,11 @@ async def admin_reactivate_partner(
         message=(
             f"Your dropshipping account “{profile.shop_name}” has been reactivated. "
             "You can continue placing wholesale orders."
+        ),
+        title_bn="ড্রপশিপার অ্যাকাউন্ট পুনরায় চালু হয়েছে",
+        message_bn=(
+            f"আপনার “{profile.shop_name}” ড্রপশিপিং অ্যাকাউন্ট পুনরায় চালু করা হয়েছে। "
+            "এখন আবার হোলসেল অর্ডার দিতে পারবেন।"
         ),
     )
     return _partner_read(profile, user)

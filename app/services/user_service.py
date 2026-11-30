@@ -15,6 +15,7 @@ from app.core.logging import get_logger
 from app.core.security import DUMMY_PASSWORD_HASH, hash_password, verify_password
 from app.models.audit_event import AuditAction
 from app.models.user import User, UserRole
+from app.schemas.auth import LanguagePreferencesUpdate
 from app.schemas.user import (
     UserCreate,
     UserSummaryCounts,
@@ -271,7 +272,7 @@ async def authenticate(db: AsyncSession, email: str, password: str) -> User:
             reason = "account_disabled"
         logger.info("login_failed", reason=reason, email=email.lower())
         await login_alert.note_failure(email, None if user is None else user.role)
-        raise AuthenticationError(_INVALID_LOGIN)
+        raise AuthenticationError(_INVALID_LOGIN, code="invalid_credentials")
 
     user.last_login_at = datetime.now(UTC)
     await db.commit()
@@ -281,7 +282,10 @@ async def authenticate(db: AsyncSession, email: str, password: str) -> User:
 
 async def change_password(db: AsyncSession, user: User, current: str, new: str) -> None:
     if not verify_password(current, user.password_hash):
-        raise AuthenticationError("Current password is incorrect")
+        raise AuthenticationError(
+            "Current password is incorrect",
+            code="current_password_incorrect",
+        )
     user.password_hash = hash_password(new)
     await refresh_token_service.revoke_user_sessions(db, user.id)
     await audit_service.record(
@@ -293,3 +297,18 @@ async def change_password(db: AsyncSession, user: User, current: str, new: str) 
         metadata={"via": "self", "email": user.email},
     )
     await db.commit()
+
+
+async def update_language_preferences(
+    db: AsyncSession,
+    user: User,
+    payload: LanguagePreferencesUpdate,
+) -> User:
+    data = payload.model_dump(exclude_unset=True)
+    if "preferred_language" in data:
+        user.preferred_language = data["preferred_language"]
+    if "admin_preferred_language" in data:
+        user.admin_preferred_language = data["admin_preferred_language"]
+    await db.commit()
+    await db.refresh(user)
+    return user

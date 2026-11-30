@@ -52,13 +52,19 @@ async def get_by_identifier(db: AsyncSession, identifier: str) -> User | None:
 async def register_customer(db: AsyncSession, payload: CustomerRegisterRequest) -> User:
     phone = payload.phone
     if await get_by_phone(db, phone):
-        raise ConflictError("An account with this phone number already exists.")
+        raise ConflictError(
+            "An account with this phone number already exists.",
+            code="phone_already_registered",
+        )
 
     email: str | None = None
     if payload.email:
         email = str(payload.email).lower()
         if await get_by_email(db, email):
-            raise ConflictError("An account with this email already exists.")
+            raise ConflictError(
+                "An account with this email already exists.",
+                code="email_already_registered",
+            )
 
     user = User(
         full_name=payload.full_name.strip(),
@@ -88,7 +94,7 @@ async def authenticate_customer(db: AsyncSession, identifier: str, password: str
 
     if user is None or not password_ok or not user.is_active:
         logger.info("customer_login_failed", identifier=identifier.strip())
-        raise AuthenticationError("Invalid phone/email or password.")
+        raise AuthenticationError("Invalid phone/email or password.", code="invalid_credentials")
 
     user.last_login_at = datetime.now(UTC)
     await db.commit()
@@ -104,7 +110,10 @@ async def update_profile(db: AsyncSession, user: User, payload: CustomerProfileU
         if new_phone and new_phone != user.phone:
             existing = await get_by_phone(db, new_phone)
             if existing is not None and existing.id != user.id:
-                raise ConflictError("This phone number is already registered to another account.")
+                raise ConflictError(
+                    "This phone number is already registered to another account.",
+                    code="phone_already_registered",
+                )
             user.phone = new_phone
             # Link guest orders with this new phone
             await db.execute(
@@ -122,7 +131,10 @@ async def update_profile(db: AsyncSession, user: User, payload: CustomerProfileU
             if new_email_clean != user.email:
                 existing = await get_by_email(db, new_email_clean)
                 if existing is not None and existing.id != user.id:
-                    raise ConflictError("This email is already registered to another account.")
+                    raise ConflictError(
+                        "This email is already registered to another account.",
+                        code="email_already_registered",
+                    )
                 user.email = new_email_clean
         else:
             user.email = None
@@ -162,7 +174,10 @@ async def remove_avatar(db: AsyncSession, user: User) -> User:
 
 async def change_password(db: AsyncSession, user: User, current_pw: str, new_pw: str) -> None:
     if not verify_password(current_pw, user.password_hash):
-        raise AuthenticationError("Current password is incorrect.")
+        raise AuthenticationError(
+            "Current password is incorrect.",
+            code="current_password_incorrect",
+        )
     user.password_hash = hash_password(new_pw)
     await refresh_token_service.revoke_user_sessions(db, user.id)
     await audit_service.record(

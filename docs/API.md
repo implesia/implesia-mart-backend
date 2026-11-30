@@ -1031,7 +1031,15 @@ PATCH omits a field to keep it. `null` or `""` clears it (stored and returned as
 | POST | `/api/v1/auth/login` | public | `LoginRequest` | `TokenPair` |
 | POST | `/api/v1/auth/logout` | public | `RefreshRequest` | `Message` |
 | GET | `/api/v1/auth/me` | any signed-in staff | — | `UserRead` |
+| GET | `/api/v1/auth/preferences` | any signed-in user | — | `LanguagePreferencesRead` |
+| PATCH | `/api/v1/auth/preferences` | any signed-in user | `LanguagePreferencesUpdate` | `LanguagePreferencesRead` |
 | POST | `/api/v1/auth/refresh` | public | `RefreshRequest` | `TokenPair` |
+
+`LanguagePreferencesRead`: `preferred_language` and `admin_preferred_language`, each `bn`, `en`, or `null`. `null` means the client uses the surface default (Bangla for the customer and dropshipper portals, English for the admin dashboard). `UserRead` includes the same two fields.
+
+`LanguagePreferencesUpdate` accepts either field, or both. Unknown fields and an empty object are `422`. Sending `null` clears that column. A caller can update only their own row.
+
+Staff login with a wrong password, a missing account, or a disabled account returns `401` and `error.code` `invalid_credentials` (the message stays `Invalid email or password.`). A non-staff account that signs in through `/api/v1/auth/login` returns `403` and `error.code` `admin_access_required`. A wrong current password on `POST /api/v1/auth/change-password` returns `error.code` `current_password_incorrect`.
 
 ## `cart`
 
@@ -1063,6 +1071,8 @@ Customer account auth, profile, orders, tracking, purchased history, and in-app 
 | POST | `/api/v1/customer/auth/login` | public | `CustomerLoginRequest` | `TokenPair` |
 | POST | `/api/v1/customer/auth/refresh` | public | `RefreshRequest` | `TokenPair` |
 | POST | `/api/v1/customer/auth/logout` | public | `RefreshRequest` | `Message` |
+| GET | `/api/v1/customer/preferences` | signed-in user | — | `LanguagePreferencesRead` |
+| PATCH | `/api/v1/customer/preferences` | signed-in user | `LanguagePreferencesUpdate` | `LanguagePreferencesRead` |
 | GET | `/api/v1/customer/profile` | signed-in customer | — | `CustomerProfileRead` |
 | PATCH | `/api/v1/customer/profile` | signed-in customer | `CustomerProfileUpdate` | `CustomerProfileRead` |
 | POST | `/api/v1/customer/profile/avatar` | signed-in customer | multipart `file` | `CustomerProfileRead` |
@@ -1079,6 +1089,8 @@ Customer account auth, profile, orders, tracking, purchased history, and in-app 
 | POST | `/api/v1/customer/notifications/mark-all-read` | signed-in customer | — | `Message` |
 | DELETE | `/api/v1/customer/notifications/{notification_id}` | signed-in customer | — | `Message` |
 
+- `GET`/`PATCH /customer/preferences`: same body as `/auth/preferences`. The portal switch writes `preferred_language`. `CustomerProfileRead.preferred_language` repeats that column.
+- Customer register/login errors keep their English `message` and add a stable `error.code`: `phone_already_registered`, `email_already_registered`, `invalid_credentials`, `current_password_incorrect`. The UI translates the code.
 - `PATCH /customer/profile`: omits fields to leave them unchanged; explicitly sending `null` or `""` (or whitespace) for optional `email`, `district`, `area`, or `address` clears the stored value to `null`.
 - `DELETE /customer/profile/avatar`: sets `avatar_url` to `null`, removes the owned file under `/media/avatars/`, and returns `CustomerProfileRead`.
 - `GET /customer/dashboard-summary`: returns `total_orders`, `active_orders`, `delivered_orders`, `cancelled_orders`, `total_products_purchased` (sum of `OrderItem.quantity` across non-cancelled/non-returned orders), `unread_notifications` (within the last 30 days), `total_spent`, `customer_name`, `phone`, `email`.

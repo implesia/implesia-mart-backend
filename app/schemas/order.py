@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.order import CallStatus, OrderStatus
+from app.schemas.auth import LanguageCode
 from app.schemas.common import page_count
 from app.schemas.inquiry import normalize_phone
 from app.schemas.payment import (
@@ -418,7 +419,8 @@ class OrderUpdate(BaseModel):
     paid_amount: int | None = Field(default=None, ge=0, le=_MONEY_CAP)
     payment_reference: str | None = Field(default=None, max_length=80)
     notify_customer: bool = True
-    notification_language: str = "bn"
+    # Omitted or null: render the notification in the customer's saved language.
+    notification_language: LanguageCode | None = None
 
     @model_validator(mode="after")
     def at_least_one(self) -> "OrderUpdate":
@@ -697,7 +699,7 @@ class BulkStatusRequest(BaseModel):
     status: OrderStatus
     ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
     notify_customer: bool = True
-    notification_language: str = "bn"
+    notification_language: LanguageCode | None = None
 
     @model_validator(mode="after")
     def _unique(self) -> "BulkStatusRequest":

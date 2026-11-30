@@ -482,14 +482,24 @@ async def _maybe_notify_offline_customer(
             return
 
         preview = _preview_for(msg.body, msg.attachment_url)
+        from app.services import notification_service
+
+        lang = await notification_service.resolve_user_language(
+            db, conv.customer_id, fallback="bn"
+        )
+        default_msg = (
+            "সাপোর্ট আপনার মেসেজের উত্তর দিয়েছে।"
+            if lang == "bn"
+            else "Support replied to your conversation."
+        )
         notif = CustomerNotification(
             user_id=conv.customer_id,
             order_id=conv.order_id,
             type="support_message",
-            title="New reply from Support",
-            message=preview[:1000] if preview else "Support replied to your conversation.",
+            title="সাপোর্ট থেকে নতুন উত্তর" if lang == "bn" else "New reply from Support",
+            message=preview[:1000] if preview else default_msg,
             is_read=False,
-            language="en",
+            language=lang,
         )
         db.add(notif)
         await db.commit()
