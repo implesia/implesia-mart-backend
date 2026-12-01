@@ -993,13 +993,13 @@ async def public_create_order(
     client_ip: str | None = None,
     user_agent: str | None = None,
 ) -> PublicStoreOrderCreateResponse:
-    from app.services import dropshipper_hybrid_service
+    from app.services import dropship_routing_service, dropshipper_hybrid_service, order_service
 
     store, profile, owner = await _get_published_store_by_slug(db, slug)
     store_id = store.id
     profile_id = profile.id
     owner_id = owner.id
-    auto_forward = bool(profile.auto_forward_orders)
+    auto_forward = bool(profile.auto_forward_orders) and not bool(profile.auto_forward_locked)
     pixel_id = store.meta_pixel_id
     capi_token = store.meta_capi_token
     test_event_code = store.meta_test_event_code
@@ -1015,7 +1015,47 @@ async def public_create_order(
     combined_total = 0
 
     if implesia_items:
-        created = await dropship_order_service.create_order(
+        guard_failure: dropship_routing_service.ForwardGuardResult | None = None
+        should_forward = False
+        if auto_forward:
+            stock_checks = [
+                dropship_routing_service.StockCheckItem(
+                    product_id=it.product_id,
+                    variant_id=it.variant_id,
+                    quantity=it.quantity,
+                    title=str(it.product_id),
+                )
+                for it in implesia_items
+            ]
+            # Resolve readable product titles for stock guard messages
+            prod_rows = (
+                await db.scalars(
+                    select(Product).where(
+                        Product.id.in_(list({it.product_id for it in implesia_items}))
+                    )
+                )
+            ).all()
+            title_by_id = {p.id: p.title for p in prod_rows}
+            stock_checks = [
+                dropship_routing_service.StockCheckItem(
+                    product_id=it.product_id,
+                    variant_id=it.variant_id,
+                    quantity=it.quantity,
+                    title=title_by_id.get(it.product_id, "Product"),
+                )
+                for it in implesia_items
+            ]
+            guard_result = await dropship_routing_service.evaluate_forward_guards(
+                db,
+                profile=profile,
+                items=stock_checks,
+            )
+            if guard_result.ok:
+                should_forward = True
+            else:
+                guard_failure = guard_result
+
+        created, was_replayed = await dropship_order_service.create_order_with_meta(
             db,
             owner,
             DropshipOrderCreateRequest(
@@ -1030,16 +1070,53 @@ async def public_create_order(
             ),
             idempotency_key=idempotency_key,
             background=background,
+            notify_implesia=should_forward,
+            skip_forward_guards=True,
+            allow_unheld_on_stock_shortage=not should_forward,
+            initial_partner_fulfillment_status=(
+                "sent_to_implesia" if should_forward else "pending_partner"
+            ),
+            initial_forwarded_source="auto" if should_forward else None,
+            routing_source="auto",
         )
-        imp_order = await db.get(Order, created.id)
-        if imp_order is not None:
-            imp_order.fulfillment_owner = "implesia"
-            if auto_forward:
-                imp_order.partner_fulfillment_status = "sent_to_implesia"
-                imp_order.sent_to_implesia_at = datetime.now(UTC)
-            else:
-                imp_order.partner_fulfillment_status = "pending_partner"
-            await db.commit()
+
+        if not was_replayed:
+            imp_order = (
+                await db.execute(
+                    select(Order)
+                    .options(selectinload(Order.items))
+                    .where(Order.id == created.id)
+                )
+            ).scalar_one_or_none()
+            if imp_order is not None:
+                if guard_failure is not None:
+                    order_service.log_activity(
+                        db,
+                        imp_order.id,
+                        None,
+                        "status_changed",
+                        "Auto-forward held by guard; awaiting partner action",
+                        {
+                            "partner_fulfillment_status": "pending_partner",
+                            "auto_forward_blocked": True,
+                            "guard_code": guard_failure.code,
+                            "reason": guard_failure.reason_en,
+                        },
+                    )
+                    await db.commit()
+                if should_forward:
+                    await dropship_routing_service.notify_partner_auto_forwarded(
+                        db,
+                        partner_user_id=owner_id,
+                        order=imp_order,
+                    )
+                else:
+                    await dropship_routing_service.notify_partner_pending_confirm(
+                        db,
+                        partner_user_id=owner_id,
+                        order=imp_order,
+                        guard_failure=guard_failure,
+                    )
 
         sub_numbers.append(created.number)
         primary_order_id = created.id

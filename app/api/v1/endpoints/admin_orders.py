@@ -136,6 +136,24 @@ async def list_orders(
     return await order_service.list_orders(db, query)
 
 
+@router.post("/{order_id}/forward-to-implesia", response_model=OrderRead)
+@limiter.limit(settings.rate_limit_product_writes)
+async def forward_order_to_implesia(
+    request: Request,
+    db: DbSession,
+    actor: _OrdersWrite,
+    order_id: uuid.UUID,
+    background: BackgroundTasks,
+) -> OrderRead:
+    del request
+    return await order_admin_service.forward_to_implesia(
+        db,
+        order_id,
+        actor=actor,
+        background=background,
+    )
+
+
 @router.get("/{order_id}/delete-impact", response_model=OrderDeleteImpact)
 async def order_delete_impact(
     db: DbSession,

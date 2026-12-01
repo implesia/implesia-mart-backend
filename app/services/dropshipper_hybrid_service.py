@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import re
 import uuid
 from datetime import UTC, date, datetime, timedelta
@@ -23,7 +22,6 @@ from app.models.dropshipper_store import DropshipperStore
 from app.models.dropshipping import (
     DropshipperProfile,
     DropshipperStatus,
-    DropshipperTier,
     DropshipperWalletTransaction,
     WalletEntryType,
 )
@@ -66,11 +64,9 @@ from app.services import (
     delivery_service,
     dropship_order_service,
     dropshipper_store_service,
-    dropshipping_service,
     image_storage,
     order_service,
 )
-from app.services.realtime_hub import STAFF_ORDERS_CHANNEL, realtime_hub
 
 _SLUG_CLEAN = re.compile(r"[^a-z0-9]+")
 
@@ -421,7 +417,10 @@ async def send_order_to_implesia(
     db: AsyncSession,
     user: User,
     order_number: str,
+    background: BackgroundTasks | None = None,
 ) -> DropshipOrderDetail:
+    from app.services import dropship_routing_service, inventory_service, pricing_service
+
     order = (
         await db.execute(
             select(Order)
@@ -445,57 +444,42 @@ async def send_order_to_implesia(
         raise UnprocessableError("Cancelled or returned orders cannot be sent to Implesia")
 
     profile = await _require_approved_profile(db, user)
-    settings_row = await dropshipping_service.get_settings_row(db)
+    await dropship_routing_service.require_forward_guards(
+        db,
+        profile=profile,
+        order=order,
+        exclude_order_id=order.id,
+    )
 
-    # Validate negative wallet limit
-    if profile.available_balance < settings_row.negative_wallet_limit:
-        raise UnprocessableError(
-            f"Wallet balance (৳{profile.available_balance}) is below the allowed limit "
-            f"(৳{settings_row.negative_wallet_limit}). Please top up your wallet first."
-        )
-
-    # Validate new-seller tier active cap (count already sent active orders)
-    if profile.tier == DropshipperTier.NEW.value:
-        active_sent = int(
-            await db.scalar(
-                select(func.count(Order.id)).where(
-                    Order.dropshipper_id == user.id,
-                    Order.id != order.id,
-                    Order.partner_fulfillment_status == "sent_to_implesia",
-                    Order.status.in_(
-                        (
-                            OrderStatus.NEW.value,
-                            OrderStatus.CONFIRMED.value,
-                            OrderStatus.PACKED.value,
-                            OrderStatus.SHIPPED.value,
-                        )
-                    ),
-                )
-            )
-            or 0
-        )
-        if active_sent >= settings_row.new_seller_max_active_orders:
-            raise UnprocessableError(
-                f"New-seller active order limit ({settings_row.new_seller_max_active_orders}) "
-                "reached. Wait for existing orders to deliver before forwarding more."
-            )
-
-    # Verify stock is still valid if inventory wasn't held yet
+    # If inventory was not held when the order was initially parked as pending_partner, claim it now
     if not order.inventory_held:
+        inventory_service.clear_pending_sales(db)
+        rules = await pricing_service.store_rules(db)
         for item in order.items:
-            if item.variant_id:
-                variant = await db.get(ProductVariant, item.variant_id)
-                if variant is None or (
-                    variant.quantity is not None and variant.quantity < item.quantity
-                ):
-                    raise UnprocessableError(f"Insufficient stock for {item.title}")
-            elif item.product_id:
-                prod = await db.get(Product, item.product_id)
-                if prod is None or (prod.quantity is not None and prod.quantity < item.quantity):
-                    raise UnprocessableError(f"Insufficient stock for {item.title}")
+            if item.product_id is None:
+                continue
+            prod = await db.get(Product, item.product_id)
+            if prod is None:
+                raise UnprocessableError(
+                    f"Insufficient stock for {item.title}.",
+                    code="insufficient_stock",
+                )
+            variant = await db.get(ProductVariant, item.variant_id) if item.variant_id else None
+            await order_service._claim(
+                db,
+                prod,
+                variant,
+                int(item.quantity),
+                rules,
+                enforce_limits=False,
+            )
+        order.inventory_held = True
+        inventory_service.attach_pending_sales(db, order.id)
 
+    now = datetime.now(UTC)
     order.partner_fulfillment_status = "sent_to_implesia"
-    order.sent_to_implesia_at = datetime.now(UTC)
+    order.sent_to_implesia_at = now
+    order.forwarded_source = "partner"
     if order.status == OrderStatus.NEW.value:
         order.status = OrderStatus.CONFIRMED.value
     order_service.log_activity(
@@ -504,13 +488,13 @@ async def send_order_to_implesia(
         user.id,
         ActivityAction.STATUS_CHANGED.value,
         f"Partner confirmed and sent order to Implesia ({profile.shop_name})",
-        {"partner_fulfillment_status": "sent_to_implesia"},
+        {
+            "partner_fulfillment_status": "sent_to_implesia",
+            "forwarded_by": "partner",
+            "forwarded_at": now.isoformat(),
+        },
     )
     order_id = order.id
-    order_num = order.number
-    order_customer = order.customer_name
-    order_total = order.total
-    shop_name = profile.shop_name
     await db.commit()
     reloaded = (
         await db.execute(
@@ -518,18 +502,12 @@ async def send_order_to_implesia(
         )
     ).scalar_one()
 
-    with contextlib.suppress(Exception):
-        await realtime_hub.publish(
-            STAFF_ORDERS_CHANNEL,
-            "order.new",
-            {
-                "id": str(order_id),
-                "number": order_num,
-                "customer_name": order_customer,
-                "total": order_total,
-                "dropshipper": shop_name,
-            },
-        )
+    await dropship_routing_service.notify_implesia_dropship_order(
+        db,
+        background,
+        reloaded,
+        source="partner",
+    )
 
     return dropship_order_service._order_to_detail(reloaded)
 
@@ -615,7 +593,7 @@ async def create_offline_order(
             )
         )
 
-    created = await dropship_order_service.create_order(
+    created, _replayed = await dropship_order_service.create_order_with_meta(
         db,
         user,
         DropshipOrderCreateRequest(
@@ -630,29 +608,16 @@ async def create_offline_order(
         ),
         idempotency_key=idempotency_key,
         background=background,
+        notify_implesia=payload.send_to_implesia_now,
+        skip_forward_guards=not payload.send_to_implesia_now,
+        initial_partner_fulfillment_status=(
+            "sent_to_implesia" if payload.send_to_implesia_now else "pending_partner"
+        ),
+        initial_forwarded_source="partner" if payload.send_to_implesia_now else None,
+        routing_source="offline",
+        order_origin=OrderOrigin.OFFLINE.value,
     )
-
-    order = (
-        await db.execute(
-            select(Order).options(selectinload(Order.items)).where(Order.id == created.id)
-        )
-    ).scalar_one()
-    order.origin = OrderOrigin.OFFLINE.value
-    order.fulfillment_owner = "implesia"
-    if payload.send_to_implesia_now:
-        order.partner_fulfillment_status = "sent_to_implesia"
-        order.sent_to_implesia_at = datetime.now(UTC)
-    else:
-        order.partner_fulfillment_status = "pending_partner"
-        order.sent_to_implesia_at = None
-    order_id = order.id
-    await db.commit()
-    reloaded = (
-        await db.execute(
-            select(Order).options(selectinload(Order.items)).where(Order.id == order_id)
-        )
-    ).scalar_one()
-    return dropship_order_service._order_to_detail(reloaded)
+    return created
 
 
 async def update_self_fulfilled_order_status(

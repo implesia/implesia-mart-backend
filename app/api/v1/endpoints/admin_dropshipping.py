@@ -9,6 +9,7 @@ from app.api.deps import DbSession, RequireSuperadmin, no_store, require_module_
 from app.models.user import User
 from app.schemas.dropshipper_hybrid import AdminPartner360Overview
 from app.schemas.dropshipping import (
+    AdminAutoForwardLockRequest,
     AdminDropshipperListResponse,
     AdminDropshipperPartnerRead,
     AdminDropshipperPayoutListResponse,
@@ -133,6 +134,25 @@ async def reactivate_dropshipping_partner(
     actor: RequireDropshippingWrite,
 ) -> AdminDropshipperPartnerRead:
     return await dropshipping_service.admin_reactivate_partner(db, profile_id, actor)
+
+
+@router.post(
+    "/partners/{profile_id}/auto-forward-lock",
+    response_model=AdminDropshipperPartnerRead,
+)
+async def set_partner_auto_forward_lock(
+    profile_id: uuid.UUID,
+    payload: AdminAutoForwardLockRequest,
+    db: DbSession,
+    actor: RequireDropshippingWrite,
+) -> AdminDropshipperPartnerRead:
+    return await dropshipping_service.admin_set_auto_forward_lock(
+        db,
+        profile_id,
+        locked=payload.locked,
+        reason=payload.reason,
+        actor=actor,
+    )
 
 
 # ---------------------------------------------------------------------------
