@@ -16,6 +16,7 @@ from app.core.exceptions import (
     UnprocessableError,
 )
 from app.models.audit_event import AuditAction
+from app.models.dropshipper_store import DropshipperStore
 from app.models.dropshipping import (
     DropshipperProfile,
     DropshipperStatus,
@@ -57,8 +58,9 @@ _SLUG_CLEAN = re.compile(r"[^a-z0-9]+")
 
 
 def _slugify_shop(raw: str) -> str:
-    cleaned = _SLUG_CLEAN.sub("-", raw.strip().lower()).strip("-")
-    return (cleaned or "shop")[:72]
+    from app.services.dropshipper_store_service import to_ascii_store_slug
+
+    return to_ascii_store_slug(raw)[:72]
 
 
 async def _unique_shop_slug(
@@ -124,7 +126,11 @@ def _profile_read(profile: DropshipperProfile) -> DropshipperProfileRead:
     )
 
 
-def _partner_read(profile: DropshipperProfile, user: User) -> AdminDropshipperPartnerRead:
+def _partner_read(
+    profile: DropshipperProfile,
+    user: User,
+    store: DropshipperStore | None = None,
+) -> AdminDropshipperPartnerRead:
     base = _profile_read(profile)
     return AdminDropshipperPartnerRead(
         **base.model_dump(),
@@ -132,6 +138,9 @@ def _partner_read(profile: DropshipperProfile, user: User) -> AdminDropshipperPa
         user_email=user.email,
         user_phone=user.phone,
         user_role=user.role,
+        store_slug=store.slug if store is not None else None,
+        store_published=bool(store.is_published) if store is not None else False,
+        store_published_at=store.published_at if store is not None else None,
     )
 
 
@@ -636,6 +645,7 @@ async def admin_list_partners(
             or_(
                 func.lower(DropshipperProfile.shop_name).like(needle),
                 func.lower(DropshipperProfile.shop_slug).like(needle),
+                func.lower(func.coalesce(DropshipperStore.slug, "")).like(needle),
                 func.lower(DropshipperProfile.shop_phone).like(needle),
                 func.lower(User.full_name).like(needle),
                 func.lower(func.coalesce(User.email, "")).like(needle),
@@ -648,6 +658,7 @@ async def admin_list_partners(
             select(func.count())
             .select_from(DropshipperProfile)
             .join(User, User.id == DropshipperProfile.user_id)
+            .outerjoin(DropshipperStore, DropshipperStore.profile_id == DropshipperProfile.id)
             .where(*conditions)
         )
         or 0
@@ -655,15 +666,16 @@ async def admin_list_partners(
     pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
     rows = (
         await db.execute(
-            select(DropshipperProfile, User)
+            select(DropshipperProfile, User, DropshipperStore)
             .join(User, User.id == DropshipperProfile.user_id)
+            .outerjoin(DropshipperStore, DropshipperStore.profile_id == DropshipperProfile.id)
             .where(*conditions)
             .order_by(DropshipperProfile.created_at.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
     ).all()
-    items = [_partner_read(profile, user) for profile, user in rows]
+    items = [_partner_read(profile, user, store) for profile, user, store in rows]
     return AdminDropshipperListResponse(
         items=items,
         total=total,
@@ -692,7 +704,10 @@ async def admin_get_partner(
     db: AsyncSession, profile_id: uuid.UUID
 ) -> AdminDropshipperPartnerRead:
     profile, user = await _load_partner_pair(db, profile_id)
-    return _partner_read(profile, user)
+    store = await db.scalar(
+        select(DropshipperStore).where(DropshipperStore.profile_id == profile.id)
+    )
+    return _partner_read(profile, user, store)
 
 
 async def admin_approve_partner(
