@@ -20,6 +20,11 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Inventory ledger & opening stock (`0093`), sales reports (`0094`), coupons (`0096`), orders desk (`0097`), order print/tracking (`0098`), storefront SEO (`0099`), customer auth/notifications/reviews (`0102`–`0104`), SaaS accounting & superadmin safe deletion (`0105`), dynamic RBAC (`0106`–`0108`), customer phone report & courier check cache (`0109`), real-time WebSocket + Redis Pub/Sub & Direct Communication Engine (`0110`), Web Push notifications (`0111`), Meta CAPI match quality, and Turnstile checkout verification.
 
+## Done (not live) — Phase 0B private NID / KYC storage (2026-12-01)
+
+- Additive migration `0124` (`down_revision = "0123"`) adds nullable `dropshipper_profiles.nid_front_key` and `nid_back_key`. Legacy `nid_front_url`/`nid_back_url` columns stay untouched but are no longer written or returned.
+- Before enabling on testing/staging/production: create a private Cloudflare R2 bucket (zero public domain/access), set `S3_PRIVATE_BUCKET` (plus optional `KYC_S3_*` credentials if separate from `S3_*`), run `alembic upgrade head` (after a fresh backup), run `uv run python -m scripts.migrate_public_nid_to_private` (`--dry-run` first, then `--apply`), verify signed previews in Admin › Dropshipping › Partners, and delete the listed public originals only after approval.
+
 ## Done (not live) — bilingual preferences (2026-11-29)
 
 - Additive migration `0123` (`down_revision` `0122`) adds nullable `users.preferred_language` and `users.admin_preferred_language`. Notifications already store their language on `customer_notifications.language`.
