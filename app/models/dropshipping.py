@@ -209,6 +209,8 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     nid_front_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     nid_back_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    nid_front_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    nid_back_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
     payout_method: Mapped[str] = mapped_column(
         String(24),
         nullable=False,

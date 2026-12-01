@@ -47,6 +47,16 @@ class Settings(BaseSettings):
     s3_access_key_id: SecretStr = SecretStr("")
     s3_secret_access_key: SecretStr = SecretStr("")
     media_public_base_url: str = ""
+    # Private Cloudflare R2 bucket for sensitive KYC (NID) files. Never attached
+    # to a public domain. Optional separate KYC credentials fall back to S3_*.
+    s3_private_bucket: str = ""
+    kyc_s3_endpoint_url: str = ""
+    kyc_s3_access_key_id: SecretStr = SecretStr("")
+    kyc_s3_secret_access_key: SecretStr = SecretStr("")
+    # Non-public local folder outside media_root used only in local dev / tests.
+    private_media_root: Path = Path("private_media")
+    # Short-lived signed URL lifetime for NID viewing (strictly capped at 10 min).
+    kyc_signed_url_ttl_seconds: int = Field(default=300, ge=30, le=600)
     cors_origins: CsvList = Field(default_factory=list)
 
     # Security
@@ -90,7 +100,9 @@ class Settings(BaseSettings):
     rate_limit_product_writes: str = "30/minute"
     rate_limit_cart_writes: str = "60/minute"
     rate_limit_inquiries: str = "10/hour"
+    rate_limit_kyc_uploads: str = "20/hour"
     max_image_bytes: int = 5 * 1024 * 1024
+    max_kyc_image_bytes: int = 5 * 1024 * 1024
     max_video_bytes: int = 50 * 1024 * 1024
 
     # Bootstrap superuser
@@ -221,6 +233,28 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _private_kyc_storage_config(self) -> Self:
+        private_bucket = self.s3_private_bucket.strip()
+        if private_bucket:
+            if "/" in private_bucket or "\\" in private_bucket or ".." in private_bucket:
+                raise ValueError("S3_PRIVATE_BUCKET must be a single bucket name")
+            if self.s3_bucket.strip() and private_bucket == self.s3_bucket.strip():
+                raise ValueError("S3_PRIVATE_BUCKET must be separate from public S3_BUCKET")
+        kyc_endpoint = self.kyc_s3_endpoint_url.strip()
+        if kyc_endpoint:
+            _require_origin(
+                kyc_endpoint,
+                "KYC_S3_ENDPOINT_URL",
+                production=self.environment == "production",
+            )
+        # Ensure local private_media_root can never reside inside the public media_root.
+        media_resolved = self.media_root.resolve()
+        private_resolved = self.private_media_root.resolve()
+        if private_resolved == media_resolved or media_resolved in private_resolved.parents:
+            raise ValueError("PRIVATE_MEDIA_ROOT must be outside MEDIA_ROOT")
+        return self
+
+    @model_validator(mode="after")
     def _admin_base_url_origin(self) -> Self:
         raw = self.admin_base_url.strip().rstrip("/")
         if not raw:
@@ -300,6 +334,34 @@ class Settings(BaseSettings):
             and self.s3_access_key_id.get_secret_value().strip()
             and self.s3_secret_access_key.get_secret_value().strip()
             and self.media_public_base_url.strip()
+        )
+
+    @property
+    def kyc_s3_effective_endpoint(self) -> str:
+        return (self.kyc_s3_endpoint_url or self.s3_endpoint_url).strip()
+
+    @property
+    def kyc_s3_effective_access_key_id(self) -> str:
+        return (
+            self.kyc_s3_access_key_id.get_secret_value().strip()
+            or self.s3_access_key_id.get_secret_value().strip()
+        )
+
+    @property
+    def kyc_s3_effective_secret_access_key(self) -> str:
+        return (
+            self.kyc_s3_secret_access_key.get_secret_value().strip()
+            or self.s3_secret_access_key.get_secret_value().strip()
+        )
+
+    @property
+    def private_object_storage_enabled(self) -> bool:
+        """True when private KYC R2 bucket + endpoint + credentials are configured."""
+        return bool(
+            self.s3_private_bucket.strip()
+            and self.kyc_s3_effective_endpoint
+            and self.kyc_s3_effective_access_key_id
+            and self.kyc_s3_effective_secret_access_key
         )
 
 
