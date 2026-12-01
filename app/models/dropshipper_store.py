@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    DateTime,
     ForeignKey,
     Index,
     Integer,
     String,
     UniqueConstraint,
     false,
+    func,
     true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -62,6 +65,9 @@ class DropshipperStore(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     is_published: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
+    published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     template_id: Mapped[str] = mapped_column(
         String(32),
         nullable=False,
@@ -96,6 +102,25 @@ class DropshipperStore(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     tiktok_pixel_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     profile: Mapped[DropshipperProfile] = relationship(foreign_keys=[profile_id])
+
+
+class DropshipperStoreSlugRedirect(Base):
+    """Previous storefront slug that permanently redirects (301) to the store's current slug."""
+
+    __tablename__ = "dropshipper_store_slug_redirects"
+    __table_args__ = (
+        Index("ix_dropshipper_store_slug_redirects_store_id", "store_id"),
+    )
+
+    slug: Mapped[str] = mapped_column(String(80), primary_key=True)
+    store_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("dropshipper_stores.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    store: Mapped[DropshipperStore] = relationship(foreign_keys=[store_id])
 
 
 class DropshipperStoreProduct(UUIDPrimaryKeyMixin, TimestampMixin, Base):

@@ -220,6 +220,9 @@ class AdminDropshipperPartnerRead(DropshipperProfileRead):
     user_email: str | None
     user_phone: str | None
     user_role: str
+    store_slug: str | None = None
+    store_published: bool = False
+    store_published_at: datetime | None = None
 
 
 class AdminDropshipperListResponse(BaseModel):
