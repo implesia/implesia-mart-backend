@@ -1514,3 +1514,15 @@ Protected by dynamic RBAC module `orders` (`read` for GET routes; `write` for PO
 | Method | Path | Access | Request body | Response |
 | --- | --- | --- | --- | --- |
 | POST | `/api/v1/webhooks/steadfast` | `STEADFAST_WEBHOOK_SECRET` (Bearer or `X-Steadfast-Webhook-Secret`; fails closed if unset) | Steadfast webhook JSON | `SteadfastWebhookResponse` (`ok`, `status: processed/duplicate/ignored`, `event_key`, `order_number`, `order_status`, `delivery_status`, `return_status`, `is_return_received`) |
+
+## Dropship Order Routing & Admin Controls
+
+| Method | Path | Access | Request body / Query | Response |
+| --- | --- | --- | --- | --- |
+| POST | `/api/v1/dropshipper/orders/{order_number}/send-to-implesia` | approved dropshipper owner | — | `DropshipOrderDetail` (runs shared guard, fires single `partner-confirmed` Implesia alert; idempotent) |
+| POST | `/api/v1/admin/dropshipping/partners/{profile_id}/auto-forward-lock` | staff (`dropshipping:write`) | `AdminAutoForwardLockRequest` (`locked`, `reason` required ≥3 chars when locking) | `AdminDropshipperPartnerRead` (audited) |
+| POST | `/api/v1/admin/orders/{order_id}/forward-to-implesia` | staff (`orders:write`) | — | `OrderRead` (audited, `forwarded_source="admin"`, fires single `admin-forwarded` alert) |
+| GET | `/api/v1/admin/orders` | staff (`orders:read`) | adds `channel` (`retail` \| `dropship`), `shop` (name or UUID), `partner_status` (`pending_partner` \| `sent_to_implesia` \| `self_fulfilled`) | `AdminOrderList` (`OrderRead` includes `channel`, `fulfillment_owner`, `partner_fulfillment_status`, `sent_to_implesia_at`, `forwarded_source`) |
+
+Stable error codes: `auto_forward_locked` (403), `wallet_limit_exceeded` (422), `active_order_limit_reached` (422), `insufficient_stock` (422).
+

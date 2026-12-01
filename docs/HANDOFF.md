@@ -1,3 +1,15 @@
+# Daily Handoff & Cross-Device Sync — 2026-12-01
+
+## Dropship Order Routing (`feat/dropship-order-routing`)
+
+- Migration `0124_dropship_order_routing.py` (`down_revision = "0123"`, single head `0124`): adds `auto_forward_locked*` on `dropshipper_profiles` and `implesia_alerted_at`/`forwarded_source` on `orders`.
+- Shared guard + atomic single-alert claim live in `app/services/dropship_routing_service.py`.
+- Switch ON: immediate `sent_to_implesia` (`status=new`), 1 DROPSHIP Telegram/push/realtime alert (`auto-forwarded`), partner info notification; guard failure holds as `pending_partner` with partner reason alert and 0 Implesia alerts.
+- Switch OFF / Admin locked OFF: `pending_partner`, 0 Implesia alerts, excluded from `/admin/orders/new`, `/ready-to-pack`, and `/print-data`; partner gets Confirm & Send alert; manual confirm fires 1 `partner-confirmed` alert.
+- Cross-repo: ship with frontend `feat/dropship-order-routing`. No new env vars required.
+
+---
+
 # Daily Handoff & Cross-Device Sync — 2026-11-29
 
 ## Bilingual UI (bn/en) — backend half
