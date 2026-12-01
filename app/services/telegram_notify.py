@@ -108,17 +108,45 @@ def payment_line(order: Order) -> str:
     return f"Payment: Cash on delivery — due ৳{due}"
 
 
-def build_new_order_message(order: Order) -> str:
-    lines = [
-        f"<b>New order {escape_html(order.number)}</b>",
-        f"Customer: {escape_html(order.customer_name)}",
-        f"Phone: {escape_html(order.phone)}",
-        f"Area: {escape_html(order.area)}",
-        "Products:",
-    ]
+def build_new_order_message(order: Order, *, routing_label: str | None = None) -> str:
+    is_dropship = order.dropshipper_id is not None or order.channel == "dropship"
+    if is_dropship:
+        mode = (routing_label or "").strip()
+        if not mode:
+            source_map = {
+                "auto": "auto-forwarded",
+                "partner": "partner-confirmed",
+                "admin": "admin-forwarded",
+                "offline": "partner-offline",
+            }
+            src = (order.forwarded_source or "").strip().lower()
+            mode = source_map.get(src, "partner-confirmed")
+        lines = [
+            f"<b>New DROPSHIP order {escape_html(order.number)} ({escape_html(mode)})</b>",
+        ]
+        if order.white_label_shop_name:
+            shop_line = f"Shop: {escape_html(order.white_label_shop_name)}"
+            if order.white_label_shop_phone:
+                shop_line += f" ({escape_html(order.white_label_shop_phone)})"
+            lines.append(shop_line)
+        elif order.white_label_shop_phone:
+            lines.append(f"Partner phone: {escape_html(order.white_label_shop_phone)}")
+    else:
+        lines = [f"<b>New order {escape_html(order.number)}</b>"]
+
+    lines.extend(
+        [
+            f"Customer: {escape_html(order.customer_name)}",
+            f"Phone: {escape_html(order.phone)}",
+            f"Area: {escape_html(order.area)}",
+            "Products:",
+        ]
+    )
     for item in order.items:
         lines.append(f"• {escape_html(item.title)} × {int(item.quantity)}")
     lines.append(f"Total: ৳{int(order.total)}")
+    if is_dropship and order.dropship_wholesale_total is not None:
+        lines.append(f"Wholesale: ৳{int(order.dropship_wholesale_total)}")
     lines.append(payment_line(order))
     url = admin_order_url(order.id)
     if url is not None:
@@ -272,7 +300,11 @@ async def claim_new_order(db: AsyncSession, order_id: uuid.UUID) -> bool:
 
 
 async def notify_new_order(
-    db: AsyncSession, background: BackgroundTasks | None, order: Order
+    db: AsyncSession,
+    background: BackgroundTasks | None,
+    order: Order,
+    *,
+    routing_label: str | None = None,
 ) -> None:
     """Claim, then queue the send. A replay or a lost claim does not send. Never raises."""
     number = ""
@@ -280,7 +312,7 @@ async def notify_new_order(
         number = order.number
         if background is None or not enabled():
             return
-        text = build_new_order_message(order)
+        text = build_new_order_message(order, routing_label=routing_label)
         if not await claim_new_order(db, order.id):
             return
         background.add_task(send_message, number, text)

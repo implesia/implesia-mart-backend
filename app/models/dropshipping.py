@@ -226,6 +226,16 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     auto_forward_orders: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
+    auto_forward_locked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    auto_forward_lock_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    auto_forward_locked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    auto_forward_locked_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
 
     pending_balance: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
