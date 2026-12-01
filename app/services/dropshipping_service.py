@@ -42,6 +42,7 @@ from app.schemas.dropshipping import (
     DropshippingSettingsRead,
     DropshippingSettingsSummary,
     DropshippingSettingsUpdate,
+    PublicDropshippingSettingsRead,
 )
 from app.services import (
     audit_service,
@@ -49,6 +50,7 @@ from app.services import (
     notification_service,
     permission_service,
     product_service,
+    public_cache,
     variant_service,
 )
 from app.services.realtime_hub import realtime_hub, user_channel
@@ -182,6 +184,18 @@ async def get_settings(db: AsyncSession) -> DropshippingSettingsRead:
     return _settings_read(await get_settings_row(db))
 
 
+async def get_public_settings(db: AsyncSession) -> PublicDropshippingSettingsRead:
+    """Return publicly safe dropshipping settings for the public landing page."""
+    row = await get_settings_row(db)
+    return PublicDropshippingSettingsRead(
+        enabled=row.enabled,
+        registration_fee=row.registration_fee,
+        payout_unlock_days=row.payout_unlock_days,
+        min_withdrawal_amount=row.min_withdrawal_amount,
+        require_cod_reconciled=row.require_cod_reconciled,
+    )
+
+
 async def update_settings(
     db: AsyncSession,
     payload: DropshippingSettingsUpdate,
@@ -207,6 +221,7 @@ async def update_settings(
         )
         await db.commit()
         await db.refresh(row)
+        await public_cache.invalidate_dropshipping_settings()
     return _settings_read(row)
 
 

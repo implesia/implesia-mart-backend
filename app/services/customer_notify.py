@@ -16,13 +16,15 @@ from datetime import UTC, datetime
 from typing import Protocol
 from urllib.parse import quote
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.background import BackgroundTasks
 
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.session import SessionLocal
+from app.models.dropshipper_store import DropshipperStore
+from app.models.dropshipping import DropshipperProfile
 from app.models.order import ActivityAction, Order, OrderStatus
 
 logger = get_logger("customer_sms")
@@ -84,11 +86,21 @@ def _enabled(status: str) -> bool:
     return False
 
 
-def order_status_url(number: str) -> str | None:
-    """``{ADMIN_BASE_URL}/order-status?number=…``. An empty base omits the link."""
+def order_status_url(number: str, *, store_slug: str | None = None) -> str | None:
+    """Customer order status link.
+
+    Retail orders link to ``{ADMIN_BASE_URL}/order-status?number=…``.
+    Partner storefront orders link to ``{ADMIN_BASE_URL}/s/{store_slug}/order-status?number=…``.
+    An empty base omits the link.
+    """
     base = settings.admin_base_url.strip().rstrip("/")
     if not base:
         return None
+    cleaned_slug = (store_slug or "").strip().lower()
+    if cleaned_slug:
+        quoted_slug = quote(cleaned_slug, safe="")
+        quoted_number = quote(number, safe="")
+        return f"{base}/s/{quoted_slug}/order-status?number={quoted_number}"
     return f"{base}/order-status?number={quote(number, safe='')}"
 
 
@@ -99,11 +111,63 @@ def _due(order: Order) -> int:
     return int(order.due_amount)
 
 
-def build_message(order: Order, status: str) -> str:
-    """Short Bengali text. The phone number is not included."""
-    link = order_status_url(order.number)
+async def _resolve_dropship_branding(
+    db: AsyncSession,
+    order: Order,
+) -> tuple[str, str | None]:
+    """Resolve partner shop name and storefront slug for white-label dropship SMS.
+
+    Never returns ``Implesia`` and never falls back to Implesia's retail status URL.
+    """
+    if order.dropshipper_id is None:
+        return "Implesia", None
+    store_slug: str | None = await db.scalar(
+        select(DropshipperStore.slug).where(DropshipperStore.dropshipper_id == order.dropshipper_id)
+    )
+    cleaned_slug = (
+        store_slug.strip().lower()
+        if isinstance(store_slug, str) and store_slug.strip()
+        else None
+    )
+    brand = (order.white_label_shop_name or "").strip()
+    if not brand:
+        profile_name = await db.scalar(
+            select(DropshipperProfile.shop_name).where(
+                DropshipperProfile.user_id == order.dropshipper_id
+            )
+        )
+        if isinstance(profile_name, str) and profile_name.strip():
+            brand = profile_name.strip()
+    if not brand and cleaned_slug:
+        brand = cleaned_slug
+    return brand, cleaned_slug
+
+
+def build_message(
+    order: Order,
+    status: str,
+    *,
+    store_slug: str | None = None,
+    brand_name: str | None = None,
+) -> str:
+    """Short Bengali text. The phone number is not included.
+
+    Dropship orders (``order.dropshipper_id is not None``) are strictly white-label:
+    they use the partner's brand name and partner store order-status URL, never
+    Implesia's name or Implesia's ``/order-status`` link.
+    """
+    is_dropship = order.dropshipper_id is not None
+    if is_dropship:
+        brand = (brand_name or order.white_label_shop_name or "").strip()
+        prefix = f"{brand}: " if brand else ""
+        cleaned_slug = (store_slug or "").strip().lower()
+        link = order_status_url(order.number, store_slug=cleaned_slug) if cleaned_slug else None
+    else:
+        prefix = "Implesia: "
+        link = order_status_url(order.number)
+
     if status == OrderStatus.SHIPPED.value:
-        parts = [f"Implesia: অর্ডার {order.number} পাঠানো হয়েছে।"]
+        parts = [f"{prefix}অর্ডার {order.number} পাঠানো হয়েছে।"]
         courier = order.courier_name.strip()
         tracking = order.tracking_number.strip()
         if courier and tracking:
@@ -116,7 +180,7 @@ def build_message(order: Order, status: str) -> str:
             parts.append(f"স্ট্যাটাস: {link}")
         return " ".join(parts)
     parts = [
-        f"Implesia: অর্ডার {order.number} নিশ্চিত।",
+        f"{prefix}অর্ডার {order.number} নিশ্চিত।",
         f"মোট ৳{int(order.total)}, বাকি ৳{_due(order)}।",
     ]
     if link is not None:
@@ -216,19 +280,31 @@ async def schedule(
             return
         if not _enabled(status):
             return
-        if not order.phone.strip():
+        phone = order.phone
+        if not phone.strip():
             return
         if background is None:
             return
-        if not await _claim(db, order.id, status):
+        order_id = order.id
+        if order.dropshipper_id is not None:
+            brand_name, store_slug = await _resolve_dropship_branding(db, order)
+            text = build_message(
+                order,
+                status,
+                store_slug=store_slug,
+                brand_name=brand_name,
+            )
+        else:
+            text = build_message(order, status)
+        if not await _claim(db, order_id, status):
             return
         background.add_task(
             deliver,
-            order.id,
-            order.number,
+            order_id,
+            number,
             status,
-            order.phone,
-            build_message(order, status),
+            phone,
+            text,
         )
     except Exception:
         logger.error("customer_sms_schedule_failed", order_number=number, status=status)
