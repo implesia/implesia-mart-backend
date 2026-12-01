@@ -1,3 +1,14 @@
+# Daily Handoff — 2026-12-01 (Step 1: Storefront Publish & 404 Fix)
+
+Branch: `fix/storefront-publish-404` (from `testing`). Single Alembic head `0124` (`down_revision = "0123"`).
+
+- Added `dropshipper_stores.published_at` (nullable) and `dropshipper_store_slug_redirects` (301 old-slug history).
+- Added explicit `POST /api/v1/dropshipper/store/publish`, `POST /unpublish`, `GET /readiness`, owner-only `GET /preview*`, and read-only admin `GET /api/v1/admin/dropshipping/store-diagnostic`.
+- Enforced ASCII slug transliteration for Bangla/non-ASCII shop names and approved-partner check on `incomplete-checkout`.
+- Cross-repo: pair with frontend branch `fix/storefront-publish-404`.
+
+---
+
 # Daily Handoff & Cross-Device Sync — 2026-11-29
 
 ## Bilingual UI (bn/en) — backend half

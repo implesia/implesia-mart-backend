@@ -136,7 +136,6 @@ async def test_phase38_hybrid_saas_end_to_end(
         "/api/v1/dropshipper/store",
         headers=headers_a,
         json={
-            "is_published": True,
             "navbar_config": {"links": [{"label": "Shop", "href": "#all-products"}]},
             "footer_config": {"copyright": "Hybrid A"},
             "pages_config": {"about": "About Hybrid A", "faq": "FAQ text"},
@@ -145,13 +144,16 @@ async def test_phase38_hybrid_saas_end_to_end(
     assert r_cms.status_code == 200
     assert r_cms.json()["pages_config"]["about"] == "About Hybrid A"
 
-    # Import Implesia product
+    # Import Implesia product, then publish store
     r_imp = await client.post(
         "/api/v1/dropshipper/store/products",
         headers=headers_a,
         json={"items": [{"product_id": str(imp_prod.id), "selling_price": 1600}]},
     )
     assert r_imp.status_code == 201
+
+    r_pub = await client.post("/api/v1/dropshipper/store/publish", headers=headers_a)
+    assert r_pub.status_code == 200, r_pub.text
 
     # 2. Create External Product + verify tenant isolation
     r_ext = await client.post(

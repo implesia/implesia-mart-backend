@@ -37,7 +37,9 @@ def test_alembic_head_is_0123_chained_to_0122() -> None:
     cfg.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0123"]
+    assert len(heads) == 1, f"Expected a single Alembic head, got {heads}"
+    ancestors = {r.revision for r in script.walk_revisions(head=heads[0], base="base")}
+    assert "0123" in ancestors
     rev = script.get_revision("0123")
     assert rev is not None
     assert rev.down_revision == "0122"

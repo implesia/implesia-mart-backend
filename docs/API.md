@@ -1514,3 +1514,20 @@ Protected by dynamic RBAC module `orders` (`read` for GET routes; `write` for PO
 | Method | Path | Access | Request body | Response |
 | --- | --- | --- | --- | --- |
 | POST | `/api/v1/webhooks/steadfast` | `STEADFAST_WEBHOOK_SECRET` (Bearer or `X-Steadfast-Webhook-Secret`; fails closed if unset) | Steadfast webhook JSON | `SteadfastWebhookResponse` (`ok`, `status: processed/duplicate/ignored`, `event_key`, `order_number`, `order_status`, `delivery_status`, `return_status`, `is_return_received`) |
+
+## Partner Storefront Publish, Owner Preview & Admin Diagnostic (Step 1)
+
+| Method | Path | Access | Request body / Query | Response |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/dropshipper/store` | partner (`CurrentUser`, `no-store`) | — | `DropshipperStoreRead` (includes `published_at`, `publish_readiness`; read-only for suspended partner with existing store) |
+| GET | `/api/v1/dropshipper/store/readiness` | partner (`CurrentUser`, `no-store`) | — | `StorePublishReadiness` (`can_publish`, `is_published`, `published_at`, `partner_status`, `active_products_count`, `blockers`) |
+| POST | `/api/v1/dropshipper/store/publish` | partner (`CurrentUser`, `no-store`) | — | `DropshipperStoreRead` (`422` with blocker `error.code` + bilingual details if not ready; writes `DROPSHIPPER_STORE_PUBLISHED` audit event) |
+| POST | `/api/v1/dropshipper/store/unpublish` | partner (`CurrentUser`, `no-store`) | — | `DropshipperStoreRead` (sets `is_published=false`, `published_at=null`, writes `DROPSHIPPER_STORE_UNPUBLISHED`) |
+| GET | `/api/v1/dropshipper/store/preview` | partner owner (`CurrentUser`, `no-store`) | — | `PublicStorefrontRead` (owner-only draft preview; 401 guest, 404 if user has no store) |
+| GET | `/api/v1/dropshipper/store/preview/products` | partner owner (`CurrentUser`, `no-store`) | `q`, `category`, `featured`, `page`, `page_size` | `PublicStoreProductListResponse` |
+| GET | `/api/v1/dropshipper/store/preview/products/{product_slug}` | partner owner (`CurrentUser`, `no-store`) | — | `PublicStoreProductRead` |
+| GET | `/api/v1/public/stores/{slug}` | public (rate-limited) | — | `200 PublicStorefrontRead`, `301` (`Location` + `X-Store-Redirect-Slug`) on historical slug, or `404` |
+| GET | `/api/v1/public/stores/{slug}/products` | public (rate-limited) | `q`, `category`, `featured`, `page`, `page_size` | `200 PublicStoreProductListResponse`, `301` on historical slug, or `404` |
+| GET | `/api/v1/public/stores/{slug}/products/{product_slug}` | public (rate-limited) | — | `200 PublicStoreProductRead`, `301` on historical slug, or `404` |
+| GET | `/api/v1/admin/dropshipping/store-diagnostic` | staff (`dropshipping:read`, `no-store`) | `slug` and/or `profile_id` | `AdminStoreDiagnosticRead` (read-only visibility check) |
+| GET | `/api/v1/admin/dropshipping/partners` | staff (`dropshipping:read`, `no-store`) | `status`, `tier`, `q`, `page`, `page_size` | `AdminDropshipperListResponse` (each item now includes `store_slug`, `store_published`, `store_published_at`) |

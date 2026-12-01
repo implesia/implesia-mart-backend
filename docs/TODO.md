@@ -20,6 +20,11 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Inventory ledger & opening stock (`0093`), sales reports (`0094`), coupons (`0096`), orders desk (`0097`), order print/tracking (`0098`), storefront SEO (`0099`), customer auth/notifications/reviews (`0102`–`0104`), SaaS accounting & superadmin safe deletion (`0105`), dynamic RBAC (`0106`–`0108`), customer phone report & courier check cache (`0109`), real-time WebSocket + Redis Pub/Sub & Direct Communication Engine (`0110`), Web Push notifications (`0111`), Meta CAPI match quality, and Turnstile checkout verification.
 
+## Done (not live) — Step 1 storefront publish, 301 slug redirects & diagnostic (2026-12-01)
+
+- Additive migration `0124` (`down_revision` `0123`) adds nullable `dropshipper_stores.published_at` and `dropshipper_store_slug_redirects`.
+- Explicit publish/unpublish with readiness checks, audit events, owner-only draft preview endpoints, 301 historical slug redirects, Bangla ASCII slug transliteration, approved-partner guard on incomplete checkout, and read-only admin diagnostic (`GET /api/v1/admin/dropshipping/store-diagnostic`) are on `fix/storefront-publish-404`. Coordinate merge with frontend `fix/storefront-publish-404`.
+
 ## Done (not live) — bilingual preferences (2026-11-29)
 
 - Additive migration `0123` (`down_revision` `0122`) adds nullable `users.preferred_language` and `users.admin_preferred_language`. Notifications already store their language on `customer_notifications.language`.
