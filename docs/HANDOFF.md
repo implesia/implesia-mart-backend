@@ -1,3 +1,16 @@
+# Daily Handoff & Cross-Device Sync — 2026-12-01
+
+## Phase 0A-2: Partner storefront Turnstile, white-label isolation & public settings (`feat/p0a-checkout-copy`)
+
+- No Alembic migration (still at `0123` on `testing`).
+- `POST /api/v1/public/stores/{slug}/orders` enforces `turnstile.verify_checkout` (fail-closed in production, skips on idempotency replay).
+- `notification_service.create_order_status_notification` returns `None` when `order.dropshipper_id is not None` (zero Implesia notifications/push for dropship orders even on phone match).
+- `customer_notify` uses partner brand name and `{ADMIN_BASE_URL}/s/{store_slug}/order-status?number=...` for dropship orders (never `"Implesia"` or `/order-status`).
+- Added public cached `GET /api/v1/public/dropshipping/settings` for live terms on `/dropshipping`.
+- Cross-repo: pair with frontend branch `feat/p0a-checkout-copy`.
+
+---
+
 # Daily Handoff & Cross-Device Sync — 2026-11-29
 
 ## Bilingual UI (bn/en) — backend half
