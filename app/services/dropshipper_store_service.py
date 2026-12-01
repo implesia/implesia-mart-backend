@@ -983,6 +983,48 @@ async def public_quote_order(
     )
 
 
+async def replayed_public_order(
+    db: AsyncSession,
+    slug: str,
+    idempotency_key: str,
+) -> PublicStoreOrderCreateResponse | None:
+    """Return an already-created storefront order for an idempotency key replay.
+
+    Used before Turnstile verification so a network retry with the same
+    ``Idempotency-Key`` does not require a fresh single-use Turnstile token.
+    Returns ``None`` when the key is missing, invalid, unknown, or the store
+    cannot be resolved.
+    """
+    cleaned_key = idempotency_key.strip()
+    if not cleaned_key or len(cleaned_key) > 128:
+        return None
+    cleaned_slug = slug.strip().lower()
+    if not cleaned_slug:
+        return None
+    store = await db.scalar(
+        select(DropshipperStore).where(
+            DropshipperStore.slug == cleaned_slug,
+            DropshipperStore.is_published.is_(True),
+        )
+    )
+    if store is None:
+        return None
+    actor = f"dropshipper:{store.dropshipper_id}"
+    existing = await dropship_order_service._replay(db, actor, cleaned_key)
+    if existing is None:
+        return None
+    return PublicStoreOrderCreateResponse(
+        order_number=existing.number,
+        sub_order_numbers=[existing.number],
+        analytics_event_id=purchase_event_id(existing.number),
+        status=existing.status,
+        subtotal=existing.subtotal,
+        shipping=existing.shipping,
+        total=existing.total,
+        created_at=existing.created_at,
+    )
+
+
 async def public_create_order(
     db: AsyncSession,
     slug: str,
