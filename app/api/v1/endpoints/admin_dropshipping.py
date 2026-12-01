@@ -3,7 +3,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.deps import DbSession, RequireSuperadmin, no_store, require_module_access
 from app.models.user import User
@@ -21,6 +21,7 @@ from app.schemas.dropshipping import (
     AdminTopupApproveRequest,
     AdminTopupRejectRequest,
     AdminWalletAdjustRequest,
+    DropshipperNidSignedUrlsRead,
     DropshipperPayoutRead,
     DropshipperProfileRead,
     DropshipperTopupRead,
@@ -86,6 +87,22 @@ async def get_dropshipping_partner(
     _actor: RequireDropshippingRead,
 ) -> AdminDropshipperPartnerRead:
     return await dropshipping_service.admin_get_partner(db, profile_id)
+
+
+@router.get("/partners/{profile_id}/nid-urls", response_model=DropshipperNidSignedUrlsRead)
+async def get_dropshipping_partner_nid_urls(
+    profile_id: uuid.UUID,
+    request: Request,
+    db: DbSession,
+    actor: RequireDropshippingRead,
+) -> DropshipperNidSignedUrlsRead:
+    """Short-lived signed URLs (max 10 min) for a partner's private NID documents."""
+    return await dropshipping_service.admin_get_partner_nid_signed_urls(
+        db,
+        profile_id,
+        actor,
+        api_base_url=str(request.base_url).rstrip("/"),
+    )
 
 
 @router.get("/partners/{profile_id}/overview", response_model=AdminPartner360Overview)

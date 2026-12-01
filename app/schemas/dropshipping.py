@@ -75,8 +75,8 @@ class DropshipperApplyRequest(BaseModel):
     shop_address: str = Field(default="", max_length=400)
     business_url: str = Field(default="", max_length=300)
     nid_number: str = Field(default="", max_length=40)
-    nid_front_url: str | None = Field(default=None, max_length=500)
-    nid_back_url: str | None = Field(default=None, max_length=500)
+    nid_front_token: str | None = Field(default=None, max_length=2048)
+    nid_back_token: str | None = Field(default=None, max_length=2048)
     payout_method: PayoutMethod = PayoutMethod.BKASH
     payout_account_number: str = Field(min_length=4, max_length=64)
     payout_account_name: str = Field(default="", max_length=160)
@@ -89,12 +89,20 @@ class DropshipperApplyRequest(BaseModel):
     def _clean_text(cls, value: str) -> str:
         return clean_line(value, 400)
 
-    @field_validator("shop_logo_url", "nid_front_url", "nid_back_url")
+    @field_validator("shop_logo_url")
     @classmethod
     def _clean_media(cls, value: str | None) -> str | None:
         if value is None or not value.strip():
             return None
         return clean_media_ref(value)
+
+    @field_validator("nid_front_token", "nid_back_token")
+    @classmethod
+    def _clean_kyc_token(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
 
 class DropshipperProfileUpdate(BaseModel):
@@ -132,8 +140,10 @@ class DropshipperProfileRead(BaseModel):
     shop_address: str
     business_url: str
     nid_number: str
-    nid_front_url: str | None
-    nid_back_url: str | None
+    # Private KYC presence flags only — NEVER return public NID URLs or raw storage keys.
+    has_nid_front: bool = False
+    has_nid_back: bool = False
+    has_legacy_unmigrated_nid: bool = False
     payout_method: PayoutMethod
     payout_account_number: str
     payout_account_name: str
@@ -160,8 +170,25 @@ class DropshipperMeResponse(BaseModel):
 
 
 class DropshipperUploadResponse(BaseModel):
-    url: str
     field: Literal["shop_logo", "nid_front", "nid_back"]
+    # Public URL is populated ONLY for shop_logo; always None for NID uploads.
+    url: str | None = None
+    # Opaque HMAC-signed upload token for nid_front / nid_back; never the raw private key.
+    upload_token: str | None = None
+    # Short-lived signed URL (<= 10 min) so the applicant can preview their own upload.
+    preview_url: str | None = None
+    expires_at: datetime | None = None
+
+
+class DropshipperNidSignedUrlsRead(BaseModel):
+    """Short-lived signed URLs (max 10 minutes) for private NID documents."""
+
+    profile_id: uuid.UUID
+    nid_front_url: str | None = None
+    nid_back_url: str | None = None
+    expires_at: datetime | None = None
+    expires_in_seconds: int
+    has_legacy_unmigrated_nid: bool = False
 
 
 class DropshipperCatalogVariant(BaseModel):

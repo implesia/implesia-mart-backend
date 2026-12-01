@@ -4,8 +4,9 @@ import math
 import re
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
+from fastapi import UploadFile
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +16,7 @@ from app.core.exceptions import (
     PermissionDeniedError,
     UnprocessableError,
 )
+from app.core.logging import get_logger
 from app.models.audit_event import AuditAction
 from app.models.dropshipping import (
     DropshipperProfile,
@@ -37,8 +39,10 @@ from app.schemas.dropshipping import (
     DropshipperCatalogResponse,
     DropshipperCatalogVariant,
     DropshipperMeResponse,
+    DropshipperNidSignedUrlsRead,
     DropshipperProfileRead,
     DropshipperProfileUpdate,
+    DropshipperUploadResponse,
     DropshippingSettingsRead,
     DropshippingSettingsSummary,
     DropshippingSettingsUpdate,
@@ -46,12 +50,16 @@ from app.schemas.dropshipping import (
 from app.services import (
     audit_service,
     category_service,
+    image_storage,
     notification_service,
     permission_service,
+    private_kyc_storage,
     product_service,
     variant_service,
 )
 from app.services.realtime_hub import realtime_hub, user_channel
+
+logger = get_logger("dropshipping_service")
 
 _SLUG_CLEAN = re.compile(r"[^a-z0-9]+")
 
@@ -88,6 +96,13 @@ def _rto_rate(delivered: int, returned: int) -> float:
     return round((returned / total) * 100.0, 2)
 
 
+def _has_legacy_unmigrated_nid(profile: DropshipperProfile) -> bool:
+    return bool(
+        (profile.nid_front_url and not profile.nid_front_key)
+        or (profile.nid_back_url and not profile.nid_back_key)
+    )
+
+
 def _profile_read(profile: DropshipperProfile) -> DropshipperProfileRead:
     return DropshipperProfileRead(
         id=profile.id,
@@ -101,8 +116,9 @@ def _profile_read(profile: DropshipperProfile) -> DropshipperProfileRead:
         shop_address=profile.shop_address,
         business_url=profile.business_url,
         nid_number=profile.nid_number,
-        nid_front_url=profile.nid_front_url,
-        nid_back_url=profile.nid_back_url,
+        has_nid_front=bool(profile.nid_front_key),
+        has_nid_back=bool(profile.nid_back_key),
+        has_legacy_unmigrated_nid=_has_legacy_unmigrated_nid(profile),
         payout_method=PayoutMethod(profile.payout_method),
         payout_account_number=profile.payout_account_number,
         payout_account_name=profile.payout_account_name,
@@ -253,6 +269,24 @@ async def apply_dropshipper(
                 code="account_suspended",
             )
         # Rejected -> allow clean re-application
+        nid_front_key = (
+            private_kyc_storage.verify_upload_token(
+                payload.nid_front_token,
+                user_id=user.id,
+                side="nid_front",
+            )
+            if payload.nid_front_token
+            else existing.nid_front_key
+        )
+        nid_back_key = (
+            private_kyc_storage.verify_upload_token(
+                payload.nid_back_token,
+                user_id=user.id,
+                side="nid_back",
+            )
+            if payload.nid_back_token
+            else existing.nid_back_key
+        )
         slug = await _unique_shop_slug(
             db,
             payload.shop_slug or payload.shop_name,
@@ -267,8 +301,9 @@ async def apply_dropshipper(
         existing.shop_address = payload.shop_address
         existing.business_url = payload.business_url
         existing.nid_number = payload.nid_number
-        existing.nid_front_url = payload.nid_front_url
-        existing.nid_back_url = payload.nid_back_url
+        # Never write public nid_front_url / nid_back_url; only store private keys.
+        existing.nid_front_key = nid_front_key
+        existing.nid_back_key = nid_back_key
         existing.payout_method = payload.payout_method.value
         existing.payout_account_number = payload.payout_account_number
         existing.payout_account_name = payload.payout_account_name
@@ -277,6 +312,25 @@ async def apply_dropshipper(
         await db.commit()
         await db.refresh(existing)
         return _profile_read(existing)
+
+    nid_front_key = (
+        private_kyc_storage.verify_upload_token(
+            payload.nid_front_token,
+            user_id=user.id,
+            side="nid_front",
+        )
+        if payload.nid_front_token
+        else None
+    )
+    nid_back_key = (
+        private_kyc_storage.verify_upload_token(
+            payload.nid_back_token,
+            user_id=user.id,
+            side="nid_back",
+        )
+        if payload.nid_back_token
+        else None
+    )
 
     slug = await _unique_shop_slug(db, payload.shop_slug or payload.shop_name)
     profile = DropshipperProfile(
@@ -290,8 +344,8 @@ async def apply_dropshipper(
         shop_address=payload.shop_address,
         business_url=payload.business_url,
         nid_number=payload.nid_number,
-        nid_front_url=payload.nid_front_url,
-        nid_back_url=payload.nid_back_url,
+        nid_front_key=nid_front_key,
+        nid_back_key=nid_back_key,
         payout_method=payload.payout_method.value,
         payout_account_number=payload.payout_account_number,
         payout_account_name=payload.payout_account_name,
@@ -302,6 +356,147 @@ async def apply_dropshipper(
     await db.commit()
     await db.refresh(profile)
     return _profile_read(profile)
+
+
+async def upload_partner_asset(
+    db: AsyncSession,
+    user: User,
+    file: UploadFile,
+    field: Literal["shop_logo", "nid_front", "nid_back"],
+    *,
+    api_base_url: str = "",
+) -> DropshipperUploadResponse:
+    """Guarded upload for dropshipper onboarding/profile assets.
+
+    - ``nid_front`` / ``nid_back``: allowed ONLY during initial apply (no profile)
+      or re-apply (status == rejected) while dropshipping applications are enabled.
+      Stored ONLY in private KYC storage (never public ``/media``). Returns an
+      opaque HMAC ``upload_token`` plus a short-lived signed ``preview_url`` (<= 10 min).
+    - ``shop_logo``: allowed ONLY for applicants (when enabled) and active partners
+      (not suspended). Stored in public ``/media/dropshippers/``.
+    """
+    settings_row = await get_settings_row(db)
+    profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
+    )
+
+    if field in ("nid_front", "nid_back"):
+        if not settings_row.enabled:
+            raise PermissionDeniedError(
+                "Dropshipping applications are currently paused",
+                code="dropshipping_paused",
+            )
+        if profile is not None and profile.status != DropshipperStatus.REJECTED.value:
+            raise PermissionDeniedError(
+                "NID documents can only be uploaded while applying or re-applying",
+                code="nid_upload_not_allowed",
+            )
+        data = await private_kyc_storage.read_kyc_image(file)
+        key = private_kyc_storage.store_kyc_image(data, user_id=user.id, side=field)
+        upload_token = private_kyc_storage.create_upload_token(
+            key,
+            user_id=user.id,
+            side=field,
+        )
+        preview_url, expires_at, _ttl = private_kyc_storage.create_signed_url(
+            key,
+            api_base_url=api_base_url,
+        )
+        return DropshipperUploadResponse(
+            field=field,
+            url=None,
+            upload_token=upload_token,
+            preview_url=preview_url,
+            expires_at=expires_at,
+        )
+
+    # shop_logo guard: applicants (when enabled) and active partners only
+    if profile is None:
+        if not settings_row.enabled:
+            raise PermissionDeniedError(
+                "Dropshipping applications are currently paused",
+                code="dropshipping_paused",
+            )
+    elif profile.status == DropshipperStatus.SUSPENDED.value:
+        raise PermissionDeniedError(
+            "Suspended dropshipper accounts cannot upload assets",
+            code="account_suspended",
+        )
+
+    data = await private_kyc_storage.read_kyc_image(file)
+    url = image_storage.store_image(data, folder="dropshippers")
+    return DropshipperUploadResponse(field="shop_logo", url=url)
+
+
+def _build_nid_signed_urls(
+    profile: DropshipperProfile,
+    *,
+    api_base_url: str = "",
+) -> DropshipperNidSignedUrlsRead:
+    ttl = private_kyc_storage.clamp_signed_ttl()
+    front_url: str | None = None
+    back_url: str | None = None
+    expires_at: datetime | None = None
+
+    if profile.nid_front_key:
+        front_url, front_exp, ttl = private_kyc_storage.create_signed_url(
+            profile.nid_front_key,
+            api_base_url=api_base_url,
+        )
+        expires_at = front_exp
+    if profile.nid_back_key:
+        back_url, back_exp, ttl = private_kyc_storage.create_signed_url(
+            profile.nid_back_key,
+            api_base_url=api_base_url,
+        )
+        if expires_at is None:
+            expires_at = back_exp
+
+    return DropshipperNidSignedUrlsRead(
+        profile_id=profile.id,
+        nid_front_url=front_url,
+        nid_back_url=back_url,
+        expires_at=expires_at,
+        expires_in_seconds=ttl,
+        has_legacy_unmigrated_nid=_has_legacy_unmigrated_nid(profile),
+    )
+
+
+async def get_my_nid_signed_urls(
+    db: AsyncSession,
+    user: User,
+    *,
+    api_base_url: str = "",
+) -> DropshipperNidSignedUrlsRead:
+    """Owner-only short-lived signed URLs for the authenticated partner's own NIDs."""
+    profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
+    )
+    if profile is None:
+        raise NotFoundError("Dropshipper profile not found")
+    return _build_nid_signed_urls(profile, api_base_url=api_base_url)
+
+
+async def admin_get_partner_nid_signed_urls(
+    db: AsyncSession,
+    profile_id: uuid.UUID,
+    actor: User,
+    *,
+    api_base_url: str = "",
+) -> DropshipperNidSignedUrlsRead:
+    """Admin-only (dropshipping:read) short-lived signed URLs for a partner's NIDs."""
+    profile = await db.get(DropshipperProfile, profile_id)
+    if profile is None:
+        raise NotFoundError("Dropshipper partner not found")
+    result = _build_nid_signed_urls(profile, api_base_url=api_base_url)
+    logger.info(
+        "admin_nid_urls_issued",
+        actor_id=str(actor.id),
+        profile_id=str(profile.id),
+        has_front=bool(result.nid_front_url),
+        has_back=bool(result.nid_back_url),
+    )
+    return result
 
 
 async def update_profile(

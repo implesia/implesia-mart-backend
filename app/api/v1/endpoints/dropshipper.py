@@ -2,18 +2,22 @@
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
+from fastapi.responses import FileResponse
 
 from app.api.deps import CurrentUser, DbSession, RequireApprovedDropshipper, no_store
+from app.core.config import settings
+from app.rate_limit import limiter
 from app.schemas.dropshipping import (
     DropshipperApplyRequest,
     DropshipperCatalogResponse,
     DropshipperMeResponse,
+    DropshipperNidSignedUrlsRead,
     DropshipperProfileRead,
     DropshipperProfileUpdate,
     DropshipperUploadResponse,
 )
-from app.services import dropshipping_service, image_storage
+from app.services import dropshipping_service, private_kyc_storage
 
 router = APIRouter(dependencies=[Depends(no_store)])
 
@@ -35,6 +39,20 @@ async def get_dropshipper_me(
     return await dropshipping_service.get_me(db, user)
 
 
+@router.get("/me/nid-urls", response_model=DropshipperNidSignedUrlsRead)
+async def get_my_nid_urls(
+    request: Request,
+    db: DbSession,
+    user: CurrentUser,
+) -> DropshipperNidSignedUrlsRead:
+    """Owner-only short-lived signed URLs (<= 10 min) for the caller's own NID docs."""
+    return await dropshipping_service.get_my_nid_signed_urls(
+        db,
+        user,
+        api_base_url=str(request.base_url).rstrip("/"),
+    )
+
+
 @router.patch("/profile", response_model=DropshipperProfileRead)
 async def update_dropshipper_profile(
     payload: DropshipperProfileUpdate,
@@ -45,15 +63,37 @@ async def update_dropshipper_profile(
 
 
 @router.post("/profile/upload", response_model=DropshipperUploadResponse)
+@limiter.limit(settings.rate_limit_kyc_uploads)
 async def upload_dropshipper_asset(
+    request: Request,
+    db: DbSession,
     user: CurrentUser,
     file: UploadFile = File(...),
     field: Literal["shop_logo", "nid_front", "nid_back"] = Form("shop_logo"),
 ) -> DropshipperUploadResponse:
-    _ = user
-    data = await image_storage.read_image(file)
-    url = image_storage.store_image(data, folder="dropshippers")
-    return DropshipperUploadResponse(url=url, field=field)
+    return await dropshipping_service.upload_partner_asset(
+        db,
+        user,
+        file,
+        field,
+        api_base_url=str(request.base_url).rstrip("/"),
+    )
+
+
+@router.get("/kyc-files/signed")
+async def serve_local_signed_kyc_file(
+    token: str = Query(min_length=16, max_length=2048),
+) -> FileResponse:
+    """Local dev/test signed download route (disabled in production and when R2 is active)."""
+    path, content_type = private_kyc_storage.resolve_local_signed_file(token)
+    return FileResponse(
+        path=path,
+        media_type=content_type,
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/catalog", response_model=DropshipperCatalogResponse)
