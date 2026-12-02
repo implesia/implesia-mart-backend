@@ -136,7 +136,10 @@ async def update_profile(db: AsyncSession, user: User, payload: CustomerProfileU
                         code="email_already_registered",
                     )
                 user.email = new_email_clean
+                user.email_verified_at = None
         else:
+            if user.email is not None:
+                user.email_verified_at = None
             user.email = None
 
     if "full_name" in data and data["full_name"] is not None:

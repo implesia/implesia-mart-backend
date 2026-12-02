@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from app.models.dropshipping import (
     DropshipperStatus,
@@ -87,6 +87,7 @@ class DropshipperApplyRequest(BaseModel):
 
     shop_name: str = Field(min_length=2, max_length=160)
     shop_phone: str = Field(min_length=6, max_length=32)
+    email: EmailStr | None = None
     shop_slug: str | None = Field(default=None, max_length=80)
     shop_logo_url: str | None = Field(default=None, max_length=500)
     shop_address: str = Field(default="", max_length=400)
@@ -100,6 +101,14 @@ class DropshipperApplyRequest(BaseModel):
     bank_name: str | None = Field(default=None, max_length=120)
     bank_branch: str | None = Field(default=None, max_length=120)
     auto_forward_orders: bool | None = None
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _clean_email(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip().lower()
+        return text or None
 
     @field_validator("shop_name", "shop_phone", "shop_address", "nid_number", "payout_account_name")
     @classmethod

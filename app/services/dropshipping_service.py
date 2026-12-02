@@ -276,6 +276,29 @@ async def apply_dropshipper(
             code="dropshipping_paused",
         )
 
+    # Task 4 (P2): email is required for new dropshipper applications.
+    # Applicants who already have an email on their account keep it; applicants
+    # without one may supply it in the application form.
+    if payload.email:
+        cleaned_email = str(payload.email).strip().lower()
+        if cleaned_email != (user.email or "").lower():
+            taken = await db.scalar(
+                select(User.id).where(User.email == cleaned_email, User.id != user.id)
+            )
+            if taken is not None:
+                raise ConflictError(
+                    "This email is already registered to another account.",
+                    code="email_already_registered",
+                )
+            user.email = cleaned_email
+            user.email_verified_at = None
+
+    if not user.email or not user.email.strip():
+        raise UnprocessableError(
+            "An email address is required to apply as a dropshipping partner.",
+            code="email_required_for_dropshipper",
+        )
+
     existing = await db.scalar(
         select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
     )
