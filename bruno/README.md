@@ -3,7 +3,7 @@
 Open this folder as a Bruno collection. Same layout as `implesia-backend/bruno`:
 
 - `bruno.json` + `collection.bru`
-- `environments/` — Local, Stage, Production
+- `environments/` — Local, Stage, Production. Copy `environments/Local.bru.example` to `environments/Local.bru` (gitignored) and paste a local token there. Do not commit `Local.bru`.
 - `Public/` — no JWT
 - `Private/` — Bearer `{{ACCESS_TOKEN}}`
 

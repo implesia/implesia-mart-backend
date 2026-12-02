@@ -9,6 +9,8 @@ venv/
 .env.*
 !.env.example
 
+bruno/environments/Local.bru
+
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/

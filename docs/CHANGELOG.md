@@ -2,6 +2,9 @@
 
 Newest first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Remove committed Bruno local environment (2026-12-02).** `bruno/environments/Local.bru` is no longer tracked and is listed in `.gitignore`. `bruno/environments/Local.bru.example` keeps the same variable names with placeholder tokens. Copy that example to `Local.bru` on your machine before using the Local Bruno environment. No API or frontend change.
+  - Files: `.gitignore`, `bruno/environments/Local.bru`, `bruno/environments/Local.bru.example`, `bruno/README.md`, `docs/CHANGELOG.md`.
+
 - **Dropship Order Routing, Shared Guards, Single Alert & Admin Auto-Forward Lock (2026-12-01). Done (not live).** Additive migration `0126_dropship_order_routing.py` (`down_revision = "0125"`). Single Alembic head `0126`.
   - Added additive columns `dropshipper_profiles.auto_forward_locked`, `auto_forward_lock_reason`, `auto_forward_locked_at`, `auto_forward_locked_by` (foreign key to `users.id`, leading index `ix_dropshipper_profiles_auto_forward_locked_by`) and `orders.implesia_alerted_at`, `forwarded_source`.
   - Added `app/services/dropship_routing_service.py`: one shared guard function (`evaluate_forward_guards` / `require_forward_guards`) checking program enabled, approved profile, negative wallet limit (`wallet_limit_exceeded`), new-seller active-order cap (`active_order_limit_reached`), and stock (`insufficient_stock`); atomic single-alert claim (`claim_implesia_order_alert` via `orders.implesia_alerted_at IS NULL`) firing at most ONE Telegram + staff Web Push + staff realtime event per order; and bilingual partner alerts (`bn` default, `en` opt-in).
