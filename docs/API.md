@@ -1552,3 +1552,14 @@ All private KYC endpoints return `Cache-Control: no-store`. Raw storage keys and
 | GET | `/api/v1/dropshipper/kyc-files/signed` | signed HMAC token (dev/test only; 404 in prod or when R2 is active) | `token` query param | image bytes (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`) |
 
 Stable error codes: `kyc_storage_not_configured` (503), `nid_upload_not_allowed` (403), `invalid_kyc_file_type` (422), `kyc_file_too_large` (422), `invalid_kyc_token` (422), `kyc_link_expired` (403).
+
+## Dropship Order Routing & Admin Controls
+
+| Method | Path | Access | Request body / Query | Response |
+| --- | --- | --- | --- | --- |
+| POST | `/api/v1/dropshipper/orders/{order_number}/send-to-implesia` | approved dropshipper owner | — | `DropshipOrderDetail` (runs shared guard, fires single `partner-confirmed` Implesia alert; idempotent) |
+| POST | `/api/v1/admin/dropshipping/partners/{profile_id}/auto-forward-lock` | staff (`dropshipping:write`) | `AdminAutoForwardLockRequest` (`locked`, `reason` required ≥3 chars when locking) | `AdminDropshipperPartnerRead` (audited) |
+| POST | `/api/v1/admin/orders/{order_id}/forward-to-implesia` | staff (`orders:write`) | — | `OrderRead` (audited, `forwarded_source="admin"`, fires single `admin-forwarded` alert) |
+| GET | `/api/v1/admin/orders` | staff (`orders:read`) | adds `channel` (`retail` \| `dropship`), `shop` (name or UUID), `partner_status` (`pending_partner` \| `sent_to_implesia` \| `self_fulfilled`) | `AdminOrderList` (`OrderRead` includes `channel`, `fulfillment_owner`, `partner_fulfillment_status`, `sent_to_implesia_at`, `forwarded_source`) |
+
+Stable error codes: `auto_forward_locked` (403), `wallet_limit_exceeded` (422), `active_order_limit_reached` (422), `insufficient_stock` (422).

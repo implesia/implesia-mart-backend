@@ -1,5 +1,13 @@
 # Daily Handoff & Cross-Device Sync — 2026-12-01
 
+## Dropship Order Routing (`feat/dropship-order-routing`)
+
+- Migration `0126_dropship_order_routing.py` (`down_revision = "0125"`, single head `0126`): adds `auto_forward_locked*` on `dropshipper_profiles` and `implesia_alerted_at`/`forwarded_source` on `orders`.
+- Shared guard + atomic single-alert claim live in `app/services/dropship_routing_service.py`.
+- Switch ON: immediate `sent_to_implesia` (`status=new`), 1 DROPSHIP Telegram/push/realtime alert (`auto-forwarded`), partner info notification; guard failure holds as `pending_partner` with partner reason alert and 0 Implesia alerts.
+- Switch OFF / Admin locked OFF: `pending_partner`, 0 Implesia alerts, excluded from `/admin/orders/new`, `/ready-to-pack`, and `/print-data`; partner gets Confirm & Send alert; manual confirm fires 1 `partner-confirmed` alert.
+- Cross-repo: ship with frontend `feat/dropship-order-routing`. No new env vars required.
+
 ## Phase 0B — Private NID / KYC storage (`feat/p0b-private-kyc`)
 
 - Migration `0125` (`down_revision = "0124"`, single head `0125`) adds nullable `nid_front_key` and `nid_back_key` on `dropshipper_profiles`. Legacy `nid_front_url`/`nid_back_url` columns remain intact for safe rollback but are never written or returned.
@@ -24,7 +32,6 @@
 - Added explicit `POST /api/v1/dropshipper/store/publish`, `POST /unpublish`, `GET /readiness`, owner-only `GET /preview*`, and read-only admin `GET /api/v1/admin/dropshipping/store-diagnostic`.
 - Enforced ASCII slug transliteration for Bangla/non-ASCII shop names and approved-partner check on `incomplete-checkout`.
 - Cross-repo: pair with frontend branch `fix/storefront-publish-404`.
-
 ---
 
 # Daily Handoff & Cross-Device Sync — 2026-11-29

@@ -129,6 +129,9 @@ def _profile_read(profile: DropshipperProfile) -> DropshipperProfileRead:
         bank_name=profile.bank_name,
         bank_branch=profile.bank_branch,
         auto_forward_orders=profile.auto_forward_orders,
+        auto_forward_locked=profile.auto_forward_locked,
+        auto_forward_lock_reason=profile.auto_forward_lock_reason,
+        auto_forward_locked_at=profile.auto_forward_locked_at,
         pending_balance=profile.pending_balance,
         available_balance=profile.available_balance,
         locked_withdrawal_balance=profile.locked_withdrawal_balance,
@@ -537,6 +540,16 @@ async def update_profile(
         raise PermissionDeniedError("Suspended accounts cannot edit their profile")
 
     updates = payload.model_dump(exclude_unset=True)
+    if updates.get("auto_forward_orders") is True and profile.auto_forward_locked:
+        reason_suffix = (
+            f" Reason: {profile.auto_forward_lock_reason}"
+            if profile.auto_forward_lock_reason
+            else ""
+        )
+        raise PermissionDeniedError(
+            f"Auto-forward is locked by admin.{reason_suffix}",
+            code="auto_forward_locked",
+        )
     for key, value in updates.items():
         if key == "payout_method" and value is not None:
             setattr(profile, key, value.value if isinstance(value, PayoutMethod) else str(value))
@@ -1089,3 +1102,81 @@ async def admin_reactivate_partner(
         ),
     )
     return _partner_read(profile, user)
+
+
+async def admin_set_auto_forward_lock(
+    db: AsyncSession,
+    profile_id: uuid.UUID,
+    *,
+    locked: bool,
+    reason: str,
+    actor: User,
+) -> AdminDropshipperPartnerRead:
+    """Lock auto-forward OFF for a partner (reason required, audited) or unlock it."""
+    profile, user = await _load_partner_pair(db, profile_id)
+    cleaned = reason.strip()
+    now = datetime.now(UTC)
+
+    if locked:
+        profile.auto_forward_locked = True
+        profile.auto_forward_orders = False
+        profile.auto_forward_lock_reason = cleaned
+        profile.auto_forward_locked_at = now
+        profile.auto_forward_locked_by = actor.id
+        action = AuditAction.DROPSHIPPER_AUTO_FORWARD_LOCKED
+    else:
+        profile.auto_forward_locked = False
+        profile.auto_forward_lock_reason = None
+        profile.auto_forward_locked_at = None
+        profile.auto_forward_locked_by = None
+        action = AuditAction.DROPSHIPPER_AUTO_FORWARD_UNLOCKED
+
+    await audit_service.record(
+        db,
+        actor_id=actor.id,
+        action=action,
+        target_type="dropshipper_profile",
+        target_id=str(profile.id),
+        metadata={
+            "user_id": str(user.id),
+            "shop_name": profile.shop_name,
+            "locked": locked,
+            "reason": cleaned,
+        },
+    )
+    await db.commit()
+    await db.refresh(profile)
+
+    if locked:
+        await _notify_partner_status(
+            db,
+            user.id,
+            title="Auto-Forward Locked OFF by Admin",
+            message=(
+                f"Automatic order forwarding to Implesia has been locked OFF for "
+                f"“{profile.shop_name}”. Reason: {cleaned}. "
+                "Please confirm and send storefront orders manually."
+            ),
+            title_bn="অটো-ফরওয়ার্ড অ্যাডমিন দ্বারা বন্ধ (লক) করা হয়েছে",
+            message_bn=(
+                f"আপনার “{profile.shop_name}” শপের অটো-ফরওয়ার্ড সুবিধা অ্যাডমিন বন্ধ করেছেন। "
+                f"কারণ: {cleaned}। এখন থেকে স্টোরফ্রন্ট অর্ডার নিজে কনফার্ম করে ইমপ্লেসিয়ায় পাঠান।"
+            ),
+        )
+    else:
+        await _notify_partner_status(
+            db,
+            user.id,
+            title="Auto-Forward Lock Removed",
+            message=(
+                f"The admin lock on automatic order forwarding for “{profile.shop_name}” "
+                "has been removed. You can re-enable it from Shop Settings if desired."
+            ),
+            title_bn="অটো-ফরওয়ার্ড লক তুলে নেওয়া হয়েছে",
+            message_bn=(
+                f"আপনার “{profile.shop_name}” শপের অটো-ফরওয়ার্ড লক তুলে নেওয়া হয়েছে। "
+                "চাইলে শপ সেটিংস থেকে আবার চালু করতে পারবেন।"
+            ),
+        )
+    return _partner_read(profile, user)
+

@@ -400,6 +400,11 @@ class OrderRead(BaseModel):
     order_number: str
     analytics_event_id: str
     dropshipper_id: uuid.UUID | None = None
+    channel: str | None = None
+    fulfillment_owner: str | None = None
+    partner_fulfillment_status: str | None = None
+    sent_to_implesia_at: datetime | None = None
+    forwarded_source: str | None = None
     dropship_wholesale_total: int | None = None
     dropship_profit_amount: int | None = None
     dropship_platform_fee: int | None = None
@@ -505,6 +510,9 @@ class AdminOrderQuery(BaseModel):
     q: str | None = Field(default=None, max_length=80)
     status: OrderStatus | None = None
     origin: Literal["online", "offline"] | None = None
+    channel: Literal["retail", "dropship"] | None = None
+    shop: str | None = Field(default=None, max_length=120)
+    partner_status: Literal["pending_partner", "sent_to_implesia", "self_fulfilled"] | None = None
     payment_method: AnyPaymentMethod | None = None
     payment_status: Literal["unpaid", "partial", "paid"] | None = None
     call_status: CallStatus | None = None

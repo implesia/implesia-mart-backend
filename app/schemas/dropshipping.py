@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.dropshipping import (
     DropshipperStatus,
@@ -167,6 +167,9 @@ class DropshipperProfileRead(BaseModel):
     bank_name: str | None
     bank_branch: str | None
     auto_forward_orders: bool = False
+    auto_forward_locked: bool = False
+    auto_forward_lock_reason: str | None = None
+    auto_forward_locked_at: datetime | None = None
     pending_balance: int
     available_balance: int
     locked_withdrawal_balance: int
@@ -300,6 +303,21 @@ class AdminSuspendPartnerRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: str = Field(default="", max_length=500)
+
+
+class AdminAutoForwardLockRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    locked: bool
+    reason: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def _reason_required_when_locking(self) -> "AdminAutoForwardLockRequest":
+        cleaned = self.reason.strip()
+        if self.locked and len(cleaned) < 3:
+            raise ValueError("Reason is required (at least 3 characters) when locking auto-forward")
+        self.reason = cleaned
+        return self
 
 
 # ---------------------------------------------------------------------------

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import BackgroundTasks
@@ -57,7 +58,6 @@ from app.services import (
     telegram_notify,
 )
 from app.services.courier import service as courier_service
-from app.services.realtime_hub import STAFF_ORDERS_CHANNEL, realtime_hub
 
 
 @dataclass
@@ -138,6 +138,8 @@ async def _validate_items_and_compute(
     db: AsyncSession,
     payload: DropshipOrderQuoteRequest,
     profile: DropshipperProfile,
+    *,
+    check_stock: bool = True,
 ) -> tuple[list[_ValidatedLine], DropshipOrderQuoteResponse]:
     settings = await dropshipping_service.get_settings_row(db)
     if not settings.enabled:
@@ -183,7 +185,7 @@ async def _validate_items_and_compute(
             )
             if variant is None or not variant.is_active:
                 raise UnprocessableError(f"Selected variant for '{product.title}' is unavailable")
-            if variant.quantity is not None and variant.quantity < item.quantity:
+            if check_stock and variant.quantity is not None and variant.quantity < item.quantity:
                 raise UnprocessableError(f"Not enough stock for '{product.title}'")
             wholesale_price = (
                 variant.dropship_price
@@ -201,7 +203,7 @@ async def _validate_items_and_compute(
         else:
             if item.variant_id is not None:
                 raise UnprocessableError(f"'{product.title}' does not use variants")
-            if product.quantity is not None and product.quantity < item.quantity:
+            if check_stock and product.quantity is not None and product.quantity < item.quantity:
                 raise UnprocessableError(f"Not enough stock for '{product.title}'")
             wholesale_price = product.dropship_price
             weight_grams = product.weight_grams or 0
@@ -354,89 +356,118 @@ async def _replay(db: AsyncSession, actor: str, key: str) -> Order | None:
     return await _load_dropship_order(db, existing.order_id)
 
 
-async def create_order(
+async def create_order_with_meta(
     db: AsyncSession,
     user: User,
     payload: DropshipOrderCreateRequest,
     idempotency_key: str,
     background: BackgroundTasks | None = None,
-) -> DropshipOrderDetail:
+    *,
+    notify_implesia: bool = True,
+    skip_forward_guards: bool = False,
+    allow_unheld_on_stock_shortage: bool = False,
+    initial_partner_fulfillment_status: str | None = "sent_to_implesia",
+    initial_forwarded_source: str | None = "partner",
+    routing_source: str = "partner",
+    order_origin: str = OrderOrigin.ONLINE.value,
+) -> tuple[DropshipOrderDetail, bool]:
+    """Create a dropship order and return ``(detail, was_replayed)``."""
+    from app.services import dropship_routing_service
+
     key = order_service.require_idempotency_key(idempotency_key)
     actor = _dropship_actor(user)
     existing = await _replay(db, actor, key)
     if existing is not None:
-        return _order_to_detail(existing)
+        return _order_to_detail(existing), True
 
     telegram_notify.discard_low_stock(db)
     inventory_service.clear_pending_sales(db)
 
     await dropship_wallet_service.settle_matured_pending_profits(db, user.id)
 
-    settings = await dropshipping_service.get_settings_row(db)
-    if not settings.enabled:
-        raise PermissionDeniedError("Dropshipping program is currently disabled")
-
     profile = await dropship_wallet_service._lock_profile_by_user(db, user.id)
-    if profile is None or profile.status != DropshipperStatus.APPROVED.value:
-        raise PermissionDeniedError("Only approved dropshippers can place orders")
+    if skip_forward_guards:
+        settings = await dropshipping_service.get_settings_row(db)
+        if not settings.enabled:
+            raise PermissionDeniedError("Dropshipping program is currently disabled")
+        if profile is None or profile.status != DropshipperStatus.APPROVED.value:
+            raise PermissionDeniedError("Only approved dropshippers can place orders")
+    else:
+        await dropship_routing_service.require_forward_guards(db, profile=profile)
+        assert profile is not None
 
-    # 1. Negative Wallet Limit check
-    if profile.available_balance < settings.negative_wallet_limit:
-        raise UnprocessableError(
-            f"Your available wallet balance (৳{profile.available_balance}) is below the "
-            f"allowed limit (৳{settings.negative_wallet_limit}). Please clear dues via "
-            "Wallet Top-Up before placing new orders."
-        )
-
-    # 2. New-Seller Trust Limit check
-    if profile.tier == DropshipperTier.NEW.value:
-        active_orders = await dropship_wallet_service.count_active_dropship_orders(db, user.id)
-        if active_orders >= settings.new_seller_max_active_orders:
-            raise UnprocessableError(
-                f"New seller limit reached: maximum {settings.new_seller_max_active_orders} "
-                f"active orders allowed until {settings.trusted_delivery_threshold} orders "
-                "are delivered."
-            )
-
-    validated, quote = await _validate_items_and_compute(db, payload, profile)
+    validated, quote = await _validate_items_and_compute(
+        db,
+        payload,
+        profile,
+        check_stock=not allow_unheld_on_stock_shortage,
+    )
 
     phone = payload.phone.strip()
     with contextlib.suppress(ValueError):
         phone = normalize_bd_phone(phone)
 
+    can_claim_stock = True
+    if allow_unheld_on_stock_shortage:
+        for line in validated:
+            avail = line.variant.quantity if line.variant is not None else line.product.quantity
+            if avail is not None and avail < line.quantity:
+                can_claim_stock = False
+                break
+
     rules = await pricing_service.store_rules(db)
     order_items: list[OrderItem] = []
-    for line in validated:
-        _priced_line, title, slug, image_src, sku = await order_service._claim(
-            db,
-            line.product,
-            line.variant,
-            line.quantity,
-            rules,
-            enforce_limits=False,
-        )
-        order_items.append(
-            OrderItem(
-                product_id=line.product.id,
-                variant_id=line.variant.id if line.variant else None,
-                title=line.title or title,
-                slug=slug,
-                image_src=image_src,
-                sku=line.sku or sku,
-                unit_price=line.selling_price,
-                regular_price=line.selling_price,
-                quantity=line.quantity,
-                line_total=line.selling_price * line.quantity,
-                unit_cost=line.product.cost_price,
+    if can_claim_stock:
+        for line in validated:
+            _priced_line, title, slug, image_src, sku = await order_service._claim(
+                db,
+                line.product,
+                line.variant,
+                line.quantity,
+                rules,
+                enforce_limits=False,
             )
-        )
+            order_items.append(
+                OrderItem(
+                    product_id=line.product.id,
+                    variant_id=line.variant.id if line.variant else None,
+                    title=line.title or title,
+                    slug=slug,
+                    image_src=image_src,
+                    sku=line.sku or sku,
+                    unit_price=line.selling_price,
+                    regular_price=line.selling_price,
+                    quantity=line.quantity,
+                    line_total=line.selling_price * line.quantity,
+                    unit_cost=line.product.cost_price,
+                )
+            )
+    else:
+        for line in validated:
+            order_items.append(
+                OrderItem(
+                    product_id=line.product.id,
+                    variant_id=line.variant.id if line.variant else None,
+                    title=line.title or line.product.title,
+                    slug=line.product.slug,
+                    image_src=line.product.image_src,
+                    sku=line.sku,
+                    unit_price=line.selling_price,
+                    regular_price=line.selling_price,
+                    quantity=line.quantity,
+                    line_total=line.selling_price * line.quantity,
+                    unit_cost=line.product.cost_price,
+                )
+            )
 
+    now = datetime.now(UTC)
+    sent_now = initial_partner_fulfillment_status == "sent_to_implesia"
     number = await order_service._number(db)
     order = Order(
         number=number,
         source=OrderSource.DIRECT.value,
         status=OrderStatus.NEW.value,
-        origin=OrderOrigin.ONLINE.value,
+        origin=order_origin,
         channel="dropship",
         dropshipper_id=user.id,
         user_id=None,
@@ -453,6 +484,11 @@ async def create_order(
         total_weight_grams=quote.total_weight_grams,
         due_amount=quote.customer_total,
         payment_method="cod",
+        inventory_held=can_claim_stock,
+        fulfillment_owner="implesia",
+        partner_fulfillment_status=initial_partner_fulfillment_status,
+        sent_to_implesia_at=now if sent_now else None,
+        forwarded_source=initial_forwarded_source if sent_now else None,
         dropship_wholesale_total=quote.wholesale_total,
         dropship_platform_fee=quote.platform_fee,
         dropship_profit_amount=quote.profit_amount,
@@ -464,20 +500,27 @@ async def create_order(
     db.add(order)
     await db.flush()
 
+    activity_detail: dict[str, Any] = {
+        "origin": order_origin,
+        "channel": "dropship",
+        "dropshipper_id": str(user.id),
+        "shop_name": profile.shop_name,
+        "partner_fulfillment_status": initial_partner_fulfillment_status,
+    }
+    if sent_now and initial_forwarded_source:
+        activity_detail["forwarded_by"] = initial_forwarded_source
+        activity_detail["forwarded_at"] = now.isoformat()
+
     order_service.log_activity(
         db,
         order.id,
         user.id,
         ActivityAction.CREATED,
         f"Dropship order placed by {profile.shop_name}",
-        {
-            "origin": OrderOrigin.ONLINE.value,
-            "channel": "dropship",
-            "dropshipper_id": str(user.id),
-            "shop_name": profile.shop_name,
-        },
+        activity_detail,
     )
-    inventory_service.attach_pending_sales(db, order.id)
+    if can_claim_stock:
+        inventory_service.attach_pending_sales(db, order.id)
     db.add(OrderIdempotency(actor=actor, idempotency_key=key, order_id=order.id))
 
     order_id = order.id
@@ -488,50 +531,43 @@ async def create_order(
         telegram_notify.discard_low_stock(db)
         replayed = await _replay(db, actor, key)
         if replayed is not None:
-            return _order_to_detail(replayed)
+            return _order_to_detail(replayed), True
         raise ConflictError("Could not place the order. Try again.") from None
 
     db.expire_all()
     loaded = await _load_dropship_order(db, order_id)
 
-    if background is not None:
-        await telegram_notify.notify_new_order(db, background, loaded)
-        from app.services import push_service
-
-        if push_service.is_configured():
-            staff_ids = await push_service.staff_ids_with_module_read(db, "orders")
-            if staff_ids:
-                push_service.schedule_push_to_users(
-                    background,
-                    staff_ids,
-                    "admin",
-                    push_service.build_push_payload(
-                        title=f"New Dropship Order #{loaded.number}",
-                        body=f"{profile.shop_name} · {loaded.customer_name} · ৳{int(loaded.total)}",
-                        url=f"/admin/orders/{loaded.id}",
-                        tag=f"implesia-order-{loaded.id}",
-                        scope="admin",
-                        can_quick_reply=False,
-                    ),
-                )
-    telegram_notify.flush_low_stock(db, background)
-    with contextlib.suppress(Exception):
-        await realtime_hub.publish(
-            STAFF_ORDERS_CHANNEL,
-            "order.new",
-            {
-                "id": str(loaded.id),
-                "number": loaded.number,
-                "status": loaded.status,
-                "origin": loaded.origin,
-                "channel": loaded.channel,
-                "customer_name": loaded.customer_name,
-                "total": loaded.total,
-                "payment_method": loaded.payment_method,
-                "created_at": loaded.created_at.isoformat(),
-            },
+    if notify_implesia:
+        source_val = (
+            routing_source
+            if routing_source in ("auto", "partner", "admin", "offline")
+            else "partner"
         )
-    return _order_to_detail(loaded)
+        await dropship_routing_service.notify_implesia_dropship_order(
+            db,
+            background,
+            loaded,
+            source=source_val,  # type: ignore[arg-type]
+        )
+    telegram_notify.flush_low_stock(db, background)
+    return _order_to_detail(loaded), False
+
+
+async def create_order(
+    db: AsyncSession,
+    user: User,
+    payload: DropshipOrderCreateRequest,
+    idempotency_key: str,
+    background: BackgroundTasks | None = None,
+) -> DropshipOrderDetail:
+    detail, _replayed = await create_order_with_meta(
+        db,
+        user,
+        payload,
+        idempotency_key=idempotency_key,
+        background=background,
+    )
+    return detail
 
 
 async def list_orders(
