@@ -32,6 +32,9 @@ class DropshippingSettingsRead(BaseModel):
     rto_fixed_fee: int
     platform_fee_percent: int
     packaging_fee_flat: int
+    notify_partners_on_low_stock: bool = False
+    low_stock_threshold: int = 5
+    default_reorder_lead_days: int = 7
     updated_at: datetime
 
 
@@ -50,6 +53,9 @@ class DropshippingSettingsUpdate(BaseModel):
     rto_fixed_fee: int | None = Field(default=None, ge=0, le=10_000)
     platform_fee_percent: int | None = Field(default=None, ge=0, le=100)
     packaging_fee_flat: int | None = Field(default=None, ge=0, le=10_000)
+    notify_partners_on_low_stock: bool | None = None
+    low_stock_threshold: int | None = Field(default=None, ge=0, le=1000)
+    default_reorder_lead_days: int | None = Field(default=None, ge=1, le=90)
 
 
 class DropshippingSettingsSummary(BaseModel):

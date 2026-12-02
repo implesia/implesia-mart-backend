@@ -1,5 +1,12 @@
 # Daily Handoff & Cross-Device Sync — 2026-12-02
 
+## Dropship Inventory Reports & Catalog Excel Import (`feat/dropship-inventory-reports`)
+
+- Migration `0128_dropship_inventory_reports.py` (`down_revision = "0127"`, single head `0128`): adds `notify_partners_on_low_stock`, `low_stock_threshold`, `default_reorder_lead_days` on `dropshipping_settings` and `dropship_catalog_import_batches` for one-click undo.
+- Mounted `/api/v1/admin/dropshipping/inventory/*` (demand vs stock, per-partner products, held awaiting-partner orders, `.xlsx` exports, and validated catalog Excel template/preview/confirm/undo).
+- Partner storefront checkout (`public_create_order`) now rejects out-of-stock Implesia items (`409 out_of_stock`).
+- Cross-repo: ship with frontend `feat/dropship-inventory-reports`. No new env vars.
+
 ## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
 
 - Migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`): adds nullable `users.email_verified_at` and `user_auth_tokens` table (SHA-256 token hashes only).

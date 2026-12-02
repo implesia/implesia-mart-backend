@@ -2,6 +2,17 @@
 
 Newest first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Dropship Inventory Reports, Held Stock, Catalog Excel Import/Undo & Out-of-Stock Storefront Guard (`feat/dropship-inventory-reports`, 2026-12-02). Done (not live).** Additive migration `0128_dropship_inventory_reports.py` (`down_revision = "0127"`, single head `0128`).
+  - Added `dropshipping_settings.notify_partners_on_low_stock` (default `False`), `low_stock_threshold` (default `5`), `default_reorder_lead_days` (default `7`), and table `dropship_catalog_import_batches` (stores before/after snapshots for one-click undo).
+  - Added `app/services/dropship_inventory_report_service.py`, `app/schemas/dropship_inventory.py`, and `app/api/v1/endpoints/admin_dropship_inventory.py` mounted under `/api/v1/admin/dropshipping/inventory` (RBAC module `dropshipping`, audited writes):
+    - `GET /demand-vs-stock` & `/export.xlsx`: partners listing count, awaiting/sent/delivered/returned units, current stock, stock held by awaiting-partner orders, available stock, 7d/30d combined velocity & days of cover, low-stock flag, suggested reorder qty (configurable `lead_days`).
+    - `GET /partner-products` & `/export.xlsx`: per-partner product units, customer revenue, wholesale, partner profit, RTO units/rate.
+    - `GET /held-orders` & `/export.xlsx`: awaiting-partner orders currently holding stock.
+    - Catalog Excel import: `GET /catalog-import/template.xlsx`, `POST /catalog-import/preview` (validates unknown SKU, non-bool flag, negative/non-int prices, below `cost_price`, `min > max`, `min < dropship_price`), `POST /catalog-import/confirm`, `GET /catalog-import/batches`, `POST /catalog-import/batches/{id}/undo` (one-click undo, audited).
+  - Enforced strict out-of-stock guard (`409 out_of_stock`) in `dropshipper_store_service.public_create_order` and added optional bilingual `notify_partners_low_stock_if_enabled` helper.
+  - Files touched: `alembic/versions/0128_dropship_inventory_reports.py`, `app/models/dropshipping.py`, `app/models/__init__.py`, `app/schemas/dropshipping.py`, `app/schemas/dropship_inventory.py`, `app/services/dropshipping_service.py`, `app/services/dropshipper_store_service.py`, `app/services/dropship_inventory_report_service.py`, `app/api/v1/endpoints/admin_dropship_inventory.py`, `app/api/v1/router.py`, `tests/test_dropship_inventory_reports.py`, `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`, `docs/BUSINESS_LOGIC.md`, `docs/API.md`, `docs/TODO.md`, `docs/HANDOFF.md`.
+  - Frontend (`implesia-mart`): Admin `/admin/dropshipping/inventory` page with tabs for Demand vs Stock, Partner Products, Stock Held by Awaiting-Partner Orders, and Dropship Catalog Excel Import (template + preview + confirm + one-click undo), plus `.xlsx` downloads and low-stock notification setting.
+
 - **Pin the single Alembic head assertion to `0127` (2026-12-02).** `test_alembic_0126_single_head_and_upgrade_downgrade` now expects the single head `['0127']`. The `0126` upgrade, downgrade, ancestor, and `down_revision` checks are unchanged. No API or frontend change.
   - Files: `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`.
 

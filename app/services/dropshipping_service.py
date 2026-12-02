@@ -179,6 +179,9 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         rto_fixed_fee=row.rto_fixed_fee,
         platform_fee_percent=row.platform_fee_percent,
         packaging_fee_flat=row.packaging_fee_flat,
+        notify_partners_on_low_stock=bool(row.notify_partners_on_low_stock),
+        low_stock_threshold=int(row.low_stock_threshold),
+        default_reorder_lead_days=int(row.default_reorder_lead_days),
         updated_at=row.updated_at,
     )
 
