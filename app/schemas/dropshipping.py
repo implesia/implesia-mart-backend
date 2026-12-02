@@ -32,6 +32,10 @@ class DropshippingSettingsRead(BaseModel):
     rto_fixed_fee: int
     platform_fee_percent: int
     packaging_fee_flat: int
+    subscription_grace_days: int = 3
+    launch_free_mode: bool = False
+    launch_notice_days: int = 14
+    launch_free_ends_at: datetime | None = None
     updated_at: datetime
 
 
@@ -50,6 +54,9 @@ class DropshippingSettingsUpdate(BaseModel):
     rto_fixed_fee: int | None = Field(default=None, ge=0, le=10_000)
     platform_fee_percent: int | None = Field(default=None, ge=0, le=100)
     packaging_fee_flat: int | None = Field(default=None, ge=0, le=10_000)
+    subscription_grace_days: int | None = Field(default=None, ge=0, le=60)
+    launch_free_mode: bool | None = None
+    launch_notice_days: int | None = Field(default=None, ge=1, le=90)
 
 
 class DropshippingSettingsSummary(BaseModel):
@@ -63,6 +70,10 @@ class DropshippingSettingsSummary(BaseModel):
     rto_fixed_fee: int
     platform_fee_percent: int
     packaging_fee_flat: int
+    subscription_grace_days: int = 3
+    launch_free_mode: bool = False
+    launch_notice_days: int = 14
+    launch_free_ends_at: datetime | None = None
 
 
 class PublicDropshippingSettingsRead(BaseModel):
@@ -73,6 +84,8 @@ class PublicDropshippingSettingsRead(BaseModel):
     payout_unlock_days: int
     min_withdrawal_amount: int
     require_cod_reconciled: bool
+    launch_free_mode: bool = False
+    launch_free_ends_at: datetime | None = None
     payout_methods: list[PayoutMethod] = Field(
         default_factory=lambda: [
             PayoutMethod.BKASH,
@@ -349,9 +362,10 @@ class DropshipOrderQuoteRequest(BaseModel):
     items: list[DropshipOrderItemInput] = Field(min_length=1, max_length=50)
     district: str = Field(default="Dhaka", min_length=2, max_length=80)
     area: str = Field(default="", max_length=120)
-    delivery_zone: Literal[
-        "inside", "suburban", "outside", "dhaka_inside", "dhaka_suburb", "outside_dhaka"
-    ] | None = None
+    delivery_zone: (
+        Literal["inside", "suburban", "outside", "dhaka_inside", "dhaka_suburb", "outside_dhaka"]
+        | None
+    ) = None
 
     @field_validator("delivery_zone")
     @classmethod

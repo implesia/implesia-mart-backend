@@ -1,5 +1,13 @@
 # Daily Handoff & Cross-Device Sync — 2026-12-02
 
+## Phase 4A — Subscription History, Dynamic Plans & Launch Free Mode (`feat/p4a-plans-history`)
+
+- Migration `0128_plans_history_launch_mode.py` (`down_revision = "0127"`, single head `0128`): adds append-only `dropshipper_subscription_periods` and `dropshipper_account_events`, additive plan columns (`name_bn`, `description_bn`, `monthly_price_tbd`, `yearly_price_tbd`, `max_templates`, `allow_ad_profit_analytics`, `allow_priority_support`, `is_public`, `highlight_badge`), and settings (`subscription_grace_days`, `launch_free_mode`, `launch_notice_days`, `launch_free_ends_at`).
+- Central `app/services/dropship_history_service.py` records all account/subscription/wallet events and strips secret/NID metadata keys.
+- Idempotent backfill script: `uv run python scripts/backfill_dropship_history.py` (`--dry-run` default, `--apply` to persist).
+- Launch Mode ("Free for all"): hides paid plans when ON, unlocks all features for approved partners, and starts a configurable `launch_notice_days` (default 14d) countdown when turned OFF before soft-downgrading without data loss.
+- Cross-repo: ship with frontend `feat/p4a-plans-history`. No new env vars required.
+
 ## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
 
 - Migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`): adds nullable `users.email_verified_at` and `user_auth_tokens` table (SHA-256 token hashes only).

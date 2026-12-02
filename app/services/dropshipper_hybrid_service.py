@@ -318,9 +318,7 @@ async def create_partner_external_order(
 
     for ext, qty, price_override in items:
         if ext.stock < qty:
-            raise UnprocessableError(
-                f"Insufficient stock for {ext.title} (available: {ext.stock})"
-            )
+            raise UnprocessableError(f"Insufficient stock for {ext.title} (available: {ext.stock})")
         unit_price = price_override if price_override is not None else ext.price
         line_total = unit_price * qty
         subtotal += line_total
@@ -890,6 +888,16 @@ async def create_ad_spend(
     user: User,
     payload: AdSpendCreateRequest,
 ) -> AdSpendRead:
+    from app.core.exceptions import PermissionDeniedError
+    from app.services import dropship_subscription_service
+
+    eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
+    if not eff.plan.allow_ad_profit_analytics:
+        raise PermissionDeniedError(
+            "Ad-spend & true net profit analytics require a paid plan. "
+            "Upgrade on the Billing page.",
+            code="plan_feature_locked",
+        )
     row = DropshipperAdSpend(
         dropshipper_id=user.id,
         spend_date=payload.spend_date,
@@ -915,6 +923,16 @@ async def delete_ad_spend(
     user: User,
     spend_id: uuid.UUID,
 ) -> None:
+    from app.core.exceptions import PermissionDeniedError
+    from app.services import dropship_subscription_service
+
+    eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
+    if not eff.plan.allow_ad_profit_analytics:
+        raise PermissionDeniedError(
+            "Ad-spend & true net profit analytics require a paid plan. "
+            "Upgrade on the Billing page.",
+            code="plan_feature_locked",
+        )
     row = await db.scalar(
         select(DropshipperAdSpend).where(
             DropshipperAdSpend.id == spend_id,

@@ -14,16 +14,20 @@ from app.api.deps import (
     require_module_access,
 )
 from app.core.config import settings
+from app.core.exceptions import NotFoundError
+from app.models.dropshipping import DropshipperProfile
 from app.models.user import User
 from app.rate_limit import limiter
 from app.schemas.dropshipper_subscription import (
     AdminDropshipperPlanUpdate,
+    AdminGrantSubscriptionRequest,
     AdminPlanPaymentReviewRequest,
     AutoRenewUpdateRequest,
     DropshipperPlanListResponse,
     DropshipperPlanRead,
     EffectivePlanResponse,
     ManualPlanPaymentCreateRequest,
+    PartnerHistoryResponse,
     PlanPaymentRequestListResponse,
     PlanPaymentRequestRead,
     SubscribeWalletRequest,
@@ -42,8 +46,10 @@ public_router = APIRouter()
 
 
 @public_router.get("/plans", response_model=DropshipperPlanListResponse)
-async def list_public_dropshipping_plans(db: DbSession) -> Response:
-    """Active SaaS plans ordered by sort_order, cached 60s in Redis."""
+@limiter.limit(settings.rate_limit_default)
+async def list_public_dropshipping_plans(request: Request, db: DbSession) -> Response:
+    """Active public SaaS plans ordered by sort_order, cached 60s in Redis."""
+    del request
     return await public_cache.cached_json_response(
         public_cache.DROPSHIPPING_PLANS_KEY,
         lambda: dropship_subscription_service.list_public_plans(db),
@@ -85,6 +91,17 @@ async def partner_get_subscription(
     user: RequireApprovedDropshipper,
 ) -> EffectivePlanResponse:
     return await dropship_subscription_service.resolve_effective_plan(db, user.id)
+
+
+@partner_router.get("/history", response_model=PartnerHistoryResponse)
+async def partner_get_billing_history(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+    event_type: str | None = Query(default=None),
+) -> PartnerHistoryResponse:
+    return await dropship_subscription_service.get_partner_history_response(
+        db, dropshipper_id=user.id, event_type=event_type
+    )
 
 
 @partner_router.post("/subscribe-wallet", response_model=EffectivePlanResponse)
@@ -189,4 +206,34 @@ async def admin_reject_plan_payment(
 ) -> PlanPaymentRequestRead:
     return await dropship_subscription_service.admin_reject_plan_payment(
         db, payment_id, actor, admin_note=payload.admin_note
+    )
+
+
+@admin_router.get("/partners/{profile_id}/history", response_model=PartnerHistoryResponse)
+async def admin_get_partner_history(
+    profile_id: uuid.UUID,
+    db: DbSession,
+    _actor: RequireDropshippingRead,
+    event_type: str | None = Query(default=None),
+) -> PartnerHistoryResponse:
+    profile = await db.get(DropshipperProfile, profile_id)
+    if profile is None:
+        raise NotFoundError("Dropshipper profile not found")
+    return await dropship_subscription_service.get_partner_history_response(
+        db, dropshipper_id=profile.user_id, event_type=event_type
+    )
+
+
+@admin_router.post(
+    "/partners/{profile_id}/subscription/grant",
+    response_model=EffectivePlanResponse,
+)
+async def admin_grant_partner_subscription(
+    profile_id: uuid.UUID,
+    payload: AdminGrantSubscriptionRequest,
+    db: DbSession,
+    actor: RequireDropshippingWrite,
+) -> EffectivePlanResponse:
+    return await dropship_subscription_service.admin_grant_subscription(
+        db, profile_id=profile_id, payload=payload, actor=actor
     )

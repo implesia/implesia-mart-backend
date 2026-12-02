@@ -177,11 +177,7 @@ def to_ascii_store_slug(raw: str) -> str:
         word_boundary=False,
         regex_pattern=r"[^a-z0-9]+",
     ).strip("-")
-    if (
-        len(cleaned) < 3
-        or cleaned in RESERVED_STORE_SLUGS
-        or not _VALID_SLUG_RE.fullmatch(cleaned)
-    ):
+    if len(cleaned) < 3 or cleaned in RESERVED_STORE_SLUGS or not _VALID_SLUG_RE.fullmatch(cleaned):
         return f"shop-{uuid.uuid4().hex[:6]}"
     return cleaned[:76]
 
@@ -275,9 +271,7 @@ async def _is_plan_on_hold(db: AsyncSession, dropshipper_id: uuid.UUID) -> bool:
     ).scalar_one_or_none()
     if sub is None:
         return False
-    price = (
-        sub.plan.yearly_price if sub.billing_cycle == "yearly" else sub.plan.monthly_price
-    )
+    price = sub.plan.yearly_price if sub.billing_cycle == "yearly" else sub.plan.monthly_price
     if price <= 0:
         return False
     return sub.status in (SubscriptionStatus.EXPIRED.value, "hold")
@@ -298,9 +292,7 @@ async def evaluate_publish_readiness(
     if await _is_plan_on_hold(db, profile.user_id):
         blockers.append(_make_blocker("plan_hold"))
 
-    active_products = (
-        await _count_active_store_products(db, store.id) if store is not None else 0
-    )
+    active_products = await _count_active_store_products(db, store.id) if store is not None else 0
     if active_products <= 0:
         blockers.append(_make_blocker("no_products"))
 
@@ -529,6 +521,19 @@ async def publish_my_store(db: AsyncSession, user: User) -> DropshipperStoreRead
             "published_at": store.published_at.isoformat(),
         },
     )
+    if not was_published:
+        from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
+        from app.services import dropship_history_service
+
+        await dropship_history_service.record_account_event(
+            db,
+            dropshipper_id=user.id,
+            event_type=AccountEventType.STORE_PUBLISHED,
+            actor_type=AccountEventActorType.PARTNER,
+            actor_user_id=user.id,
+            status="published",
+            metadata={"store_id": str(store.id), "slug": store.slug},
+        )
     await db.commit()
     await db.refresh(store)
     updated_readiness = await evaluate_publish_readiness(db, store, profile)
@@ -568,6 +573,19 @@ async def unpublish_my_store(db: AsyncSession, user: User) -> DropshipperStoreRe
             "previous_published_at": previous_published_at,
         },
     )
+    if was_published:
+        from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
+        from app.services import dropship_history_service
+
+        await dropship_history_service.record_account_event(
+            db,
+            dropshipper_id=user.id,
+            event_type=AccountEventType.STORE_UNPUBLISHED,
+            actor_type=AccountEventActorType.PARTNER,
+            actor_user_id=user.id,
+            status="unpublished",
+            metadata={"store_id": str(store.id), "slug": store.slug},
+        )
     await db.commit()
     await db.refresh(store)
     updated_readiness = await evaluate_publish_readiness(db, store, profile)
@@ -611,7 +629,17 @@ async def update_my_store(
             metadata={"old_slug": old_slug, "new_slug": payload.slug},
         )
 
-    if payload.template_id is not None:
+    if payload.template_id is not None and payload.template_id.value != store.template_id:
+        if payload.template_id != StoreTemplateId.MODERN_TECH:
+            from app.services import dropship_subscription_service
+
+            eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
+            if eff.plan.max_templates is not None and eff.plan.max_templates <= 1:
+                raise PermissionDeniedError(
+                    "Additional storefront templates require a paid plan. "
+                    "Upgrade on the Billing page.",
+                    code="plan_feature_locked",
+                )
         store.template_id = payload.template_id.value
     if payload.theme_config is not None:
         store.theme_config = payload.theme_config.model_dump()
@@ -643,10 +671,20 @@ async def update_my_store(
                 target_id=str(store.id),
                 metadata={"slug": store.slug, "published_at": now.isoformat()},
             )
-        elif not payload.is_published and store.is_published:
-            previous_published_at = (
-                store.published_at.isoformat() if store.published_at else None
+            from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
+            from app.services import dropship_history_service
+
+            await dropship_history_service.record_account_event(
+                db,
+                dropshipper_id=user.id,
+                event_type=AccountEventType.STORE_PUBLISHED,
+                actor_type=AccountEventActorType.PARTNER,
+                actor_user_id=user.id,
+                status="published",
+                metadata={"store_id": str(store.id), "slug": store.slug},
             )
+        elif not payload.is_published and store.is_published:
+            previous_published_at = store.published_at.isoformat() if store.published_at else None
             store.is_published = False
             store.published_at = None
             await audit_service.record(
@@ -659,6 +697,18 @@ async def update_my_store(
                     "slug": store.slug,
                     "previous_published_at": previous_published_at,
                 },
+            )
+            from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
+            from app.services import dropship_history_service
+
+            await dropship_history_service.record_account_event(
+                db,
+                dropshipper_id=user.id,
+                event_type=AccountEventType.STORE_UNPUBLISHED,
+                actor_type=AccountEventActorType.PARTNER,
+                actor_user_id=user.id,
+                status="unpublished",
+                metadata={"store_id": str(store.id), "slug": store.slug},
             )
 
     await db.commit()
@@ -1002,9 +1052,7 @@ async def admin_store_diagnostic(
                 select(DropshipperStore).where(DropshipperStore.profile_id == profile.id)
             )
     elif norm_slug is not None:
-        store = await db.scalar(
-            select(DropshipperStore).where(DropshipperStore.slug == norm_slug)
-        )
+        store = await db.scalar(select(DropshipperStore).where(DropshipperStore.slug == norm_slug))
         if store is not None:
             matched_by = "store_slug"
             profile = await db.get(DropshipperProfile, store.profile_id)
@@ -1026,9 +1074,7 @@ async def admin_store_diagnostic(
                         select(DropshipperStore).where(DropshipperStore.profile_id == profile.id)
                     )
 
-    active_products = (
-        await _count_active_store_products(db, store.id) if store is not None else 0
-    )
+    active_products = await _count_active_store_products(db, store.id) if store is not None else 0
     failing: list[str] = []
     if profile is None:
         failing.append("profile_missing")
@@ -1235,7 +1281,9 @@ async def _list_products_for_store(
     if featured is not None:
         ext_conds.append(DropshipperExternalProduct.is_featured.is_(featured))
     if q and q.strip():
-        ext_conds.append(func.lower(DropshipperExternalProduct.title).like(f"%{q.strip().lower()}%"))
+        ext_conds.append(
+            func.lower(DropshipperExternalProduct.title).like(f"%{q.strip().lower()}%")
+        )
 
     ext_rows = list(
         (
@@ -1270,11 +1318,7 @@ async def _list_products_for_store(
                 has_variants=False,
                 is_featured=ext.is_featured,
                 image_src=imgs[0] if imgs else "",
-                media=[
-                    PublicStoreMediaItem(kind="image", url=u, alt=ext.title)
-                    for u in imgs
-                    if u
-                ],
+                media=[PublicStoreMediaItem(kind="image", url=u, alt=ext.title) for u in imgs if u],
                 variants=[],
             )
         )
@@ -1684,9 +1728,7 @@ async def public_create_order(
         if not was_replayed:
             imp_order = (
                 await db.execute(
-                    select(Order)
-                    .options(selectinload(Order.items))
-                    .where(Order.id == created.id)
+                    select(Order).options(selectinload(Order.items)).where(Order.id == created.id)
                 )
             ).scalar_one_or_none()
             if imp_order is not None:
@@ -1778,9 +1820,7 @@ async def public_create_order(
     ):
         loaded_order = (
             await db.execute(
-                select(Order)
-                .options(selectinload(Order.items))
-                .where(Order.id == primary_order_id)
+                select(Order).options(selectinload(Order.items)).where(Order.id == primary_order_id)
             )
         ).scalar_one_or_none()
         if loaded_order is not None:

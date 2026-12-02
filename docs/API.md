@@ -1573,3 +1573,15 @@ Stable error codes: `kyc_storage_not_configured` (503), `nid_upload_not_allowed`
 | GET | `/api/v1/admin/orders` | staff (`orders:read`) | adds `channel` (`retail` \| `dropship`), `shop` (name or UUID), `partner_status` (`pending_partner` \| `sent_to_implesia` \| `self_fulfilled`) | `AdminOrderList` (`OrderRead` includes `channel`, `fulfillment_owner`, `partner_fulfillment_status`, `sent_to_implesia_at`, `forwarded_source`) |
 
 Stable error codes: `auto_forward_locked` (403), `wallet_limit_exceeded` (422), `active_order_limit_reached` (422), `insufficient_stock` (422).
+
+## Subscription History, Admin Grant & Launch Free Mode (Phase 4A)
+
+| Method | Path | Access | Request body / Query | Response |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/dropshipper/billing/history` | approved dropshipper owner | optional `event_type` | `PartnerHistoryResponse` (`periods`, `events`) |
+| GET | `/api/v1/admin/dropshipping/partners/{profile_id}/history` | staff (`dropshipping:read`) | optional `event_type` | `PartnerHistoryResponse` (`periods`, `events` with plan & actor names) |
+| POST | `/api/v1/admin/dropshipping/partners/{profile_id}/subscription/grant` | staff (`dropshipping:write`) | `AdminGrantSubscriptionRequest` (`plan_id`, `billing_cycle`, `duration_days`, `reason` ≥3 chars) | `EffectivePlanResponse` (audited via `DROPSHIPPER_PLAN_GRANTED`) |
+| PATCH | `/api/v1/admin/dropshipping/plans/{plan_id}` | staff (`dropshipping:write`) | adds `name_bn`, `description_bn`, `monthly_price_tbd`, `yearly_price_tbd`, `max_templates`, `allow_ad_profit_analytics`, `allow_priority_support`, `is_public`, `highlight_badge` | `DropshipperPlanRead` |
+| PATCH | `/api/v1/admin/dropshipping/settings` | staff (`dropshipping:write`) | adds `subscription_grace_days`, `launch_free_mode`, `launch_notice_days` | `DropshippingSettingsRead` (includes `launch_free_ends_at`) |
+
+Stable error codes: `plan_price_tbd` (422), `plan_feature_locked` (403).
