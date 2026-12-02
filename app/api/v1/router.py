@@ -10,6 +10,7 @@ from app.api.v1.endpoints import (
     admin_courier,
     admin_customers,
     admin_delivery,
+    admin_dropshipper_console,
     admin_dropshipping,
     admin_inventory,
     admin_notifications,
@@ -176,6 +177,12 @@ api_router.include_router(
     admin_dropshipping.router,
     prefix="/admin/dropshipping",
     tags=["admin:dropshipping"],
+    dependencies=_AUDITED,
+)
+api_router.include_router(
+    admin_dropshipper_console.router,
+    prefix="/admin/dropshipping",
+    tags=["admin:dropshipping:console"],
     dependencies=_AUDITED,
 )
 api_router.include_router(reviews.router, tags=["reviews"])

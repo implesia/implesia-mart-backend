@@ -20,6 +20,11 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Inventory ledger & opening stock (`0093`), sales reports (`0094`), coupons (`0096`), orders desk (`0097`), order print/tracking (`0098`), storefront SEO (`0099`), customer auth/notifications/reviews (`0102`–`0104`), SaaS accounting & superadmin safe deletion (`0105`), dynamic RBAC (`0106`–`0108`), customer phone report & courier check cache (`0109`), real-time WebSocket + Redis Pub/Sub & Direct Communication Engine (`0110`), Web Push notifications (`0111`), Meta CAPI match quality, and Turnstile checkout verification.
 
+## Done (not live) — Admin Dropshipper Management Console (2026-12-02)
+
+- Additive migration `0128_admin_dropshipper_console.py` (`down_revision = "0127"`, single head `0128`) adds `dropshipper_admin_notes`, `dropshipper_subscription_periods`, `dropshipper_account_events`, and `dropshipper_subscriptions.order_hold_active`.
+- Added `/api/v1/admin/dropshipping/console/*` (overview KPIs, subscriptions analytics & expiring directory, tabbed partner orders/subscription/wallet/events/notes/grant-plan, performance & inventory-demand reports, and `.xlsx` exports). Ship with frontend `feat/admin-dropshipper-console`.
+
 ## Done (not live) — Phase 2 email service, password reset & email verification (2026-12-02)
 
 - Additive migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`) adds `users.email_verified_at` and `user_auth_tokens`.

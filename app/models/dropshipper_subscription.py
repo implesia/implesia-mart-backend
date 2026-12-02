@@ -130,6 +130,9 @@ class DropshipperSubscription(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     warned_7d_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     warned_3d_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     warned_1d_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    order_hold_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
 
     plan: Mapped[DropshipperPlan] = relationship(foreign_keys=[plan_id])
 
@@ -179,3 +182,75 @@ class DropshipperPlanPaymentRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     plan: Mapped[DropshipperPlan] = relationship(foreign_keys=[plan_id])
+
+
+class DropshipperSubscriptionPeriod(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Immutable history of every subscription period (purchase, renewal, admin grant, launch)."""
+
+    __tablename__ = "dropshipper_subscription_periods"
+    __table_args__ = (
+        CheckConstraint("billing_cycle IN ('monthly', 'yearly')", name="period_cycle_known"),
+        CheckConstraint("amount >= 0", name="period_amount_non_negative"),
+        Index("ix_ds_sub_periods_dropshipper_started", "dropshipper_id", "started_at"),
+        Index("ix_ds_sub_periods_ends_at", "ends_at"),
+    )
+
+    dropshipper_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("dropshipper_plans.id", ondelete="SET NULL"), nullable=True
+    )
+    plan_slug: Mapped[str] = mapped_column(String(32), nullable=False)
+    plan_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    billing_cycle: Mapped[str] = mapped_column(String(16), nullable=False)
+    amount: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    source: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="manual_payment", server_default="manual_payment"
+    )
+    payment_method: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="", server_default=""
+    )
+    transaction_id: Mapped[str] = mapped_column(
+        String(120), nullable=False, default="", server_default=""
+    )
+    payment_request_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("dropshipper_plan_payment_requests.id", ondelete="SET NULL"), nullable=True
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="active", server_default="active"
+    )
+    granted_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    note: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
+
+
+class DropshipperAccountEvent(UUIDPrimaryKeyMixin, Base):
+    """Append-only account timeline for partner status, plan, wallet, KYC, store & note events."""
+
+    __tablename__ = "dropshipper_account_events"
+    __table_args__ = (
+        Index("ix_ds_account_events_dropshipper_created", "dropshipper_id", "created_at"),
+        Index("ix_ds_account_events_type_created", "event_type", "created_at"),
+    )
+
+    dropshipper_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    summary: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
+    details_json: Mapped[str] = mapped_column(
+        String(4000), nullable=False, default="{}", server_default="{}"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(tz=None),
+    )
+

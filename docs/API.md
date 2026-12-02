@@ -1573,3 +1573,22 @@ Stable error codes: `kyc_storage_not_configured` (503), `nid_upload_not_allowed`
 | GET | `/api/v1/admin/orders` | staff (`orders:read`) | adds `channel` (`retail` \| `dropship`), `shop` (name or UUID), `partner_status` (`pending_partner` \| `sent_to_implesia` \| `self_fulfilled`) | `AdminOrderList` (`OrderRead` includes `channel`, `fulfillment_owner`, `partner_fulfillment_status`, `sent_to_implesia_at`, `forwarded_source`) |
 
 Stable error codes: `auto_forward_locked` (403), `wallet_limit_exceeded` (422), `active_order_limit_reached` (422), `insufficient_stock` (422).
+
+## Admin Dropshipper Console (`/api/v1/admin/dropshipping/console/*`)
+
+All endpoints require staff RBAC `dropshipping:read` (GET) or `dropshipping:write` (POST, audited).
+
+- `GET /console/overview` — Full dropshipper console KPIs.
+- `GET /console/subscriptions/overview` — Subscription KPIs, MRR estimate, and monthly revenue.
+- `GET /console/subscriptions` & `/export.xlsx` — Paginated, sortable, filterable (`plan`, `status`, `expiring_in_days`, `date_from`, `date_to`, `q`) subscriptions directory.
+- `GET /console/partners/export.xlsx` — Filterable partner list `.xlsx` export.
+- `GET /console/partners/{profile_id}/orders` & `/export.xlsx` — Date-range order counts, rates, source split, and paginated order list.
+- `GET /console/partners/{profile_id}/subscription` — Active subscription & full period/payment history.
+- `POST /console/partners/{profile_id}/grant-plan` — Grant/extend a partner's plan with reason + audit.
+- `GET /console/partners/{profile_id}/wallet` — Balances, ledger, payouts, top-ups, and payout-account change events.
+- `GET /console/partners/{profile_id}/events` — Partner account event timeline.
+- `GET / POST /console/partners/{profile_id}/notes` — Internal admin notes (audited).
+- `GET /console/events` & `/export.xlsx` — Global filterable account event log.
+- `GET /console/wallet-adjustments` & `/export.xlsx` — Paginated admin wallet adjustments.
+- `GET /console/reports/performance` & `/export.xlsx` — Partner performance report (sortable, filterable).
+- `GET /console/reports/inventory-demand` & `/export.xlsx` — Dropship catalog inventory demand report.

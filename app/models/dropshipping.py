@@ -393,3 +393,25 @@ class DropshipperTopupRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DropshipperAdminNote(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Internal staff notes on a dropshipper partner (audited, never exposed publicly)."""
+
+    __tablename__ = "dropshipper_admin_notes"
+    __table_args__ = (
+        Index("ix_dropshipper_admin_notes_profile_created", "profile_id", "created_at"),
+        Index("ix_dropshipper_admin_notes_dropshipper_id", "dropshipper_id"),
+    )
+
+    profile_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("dropshipper_profiles.id", ondelete="CASCADE"), nullable=False
+    )
+    dropshipper_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    author_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    body: Mapped[str] = mapped_column(String(2000), nullable=False)
+

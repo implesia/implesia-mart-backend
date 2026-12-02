@@ -1,5 +1,11 @@
 # Daily Handoff & Cross-Device Sync — 2026-12-02
 
+## Admin Dropshipper Console (`feat/admin-dropshipper-console`)
+
+- Migration `0128_admin_dropshipper_console.py` (`down_revision = "0127"`, single head `0128`): adds `dropshipper_admin_notes`, `dropshipper_subscription_periods`, `dropshipper_account_events`, and `dropshipper_subscriptions.order_hold_active`.
+- Mounted `/api/v1/admin/dropshipping/console/*` behind RBAC `dropshipping:read`/`write` with audited writes (`grant-plan`, `notes`) and formula-safe `.xlsx` exports across partners, orders, subscriptions, events, wallet adjustments, partner performance, and inventory demand.
+- Cross-repo: ship with frontend `feat/admin-dropshipper-console`. No new env vars.
+
 ## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
 
 - Migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`): adds nullable `users.email_verified_at` and `user_auth_tokens` table (SHA-256 token hashes only).

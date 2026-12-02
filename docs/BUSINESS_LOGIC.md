@@ -394,3 +394,12 @@ Code: `app/services/dropship_routing_service.py`, `app/services/dropshipper_stor
 - **Portal offline orders:** Go to Implesia when `send_to_implesia_now=true` and are labelled `DROPSHIP` (`partner-offline`). Retail (non-dropship) alerts are unchanged.
 - **Admin auto-forward lock:** Staff with `dropshipping:write` can lock auto-forward OFF for a partner (`reason` required, audited via `DROPSHIPPER_AUTO_FORWARD_LOCKED`). Locked partners cannot re-enable auto-forward (`403 auto_forward_locked`) and see the reason in Shop Settings.
 - **Activity attribution:** Order activity `detail` records `forwarded_by` (`auto` | `partner` | `admin`) and `forwarded_at`.
+
+## Admin Dropshipper Management Console (`feat/admin-dropshipper-console`, 2026-12-02)
+
+- All `/api/v1/admin/dropshipping/console/*` endpoints require admin RBAC module `dropshipping` (`read` for GET/export, `write` for POST).
+- Overview KPIs compute partners by status, pending payout/top-up/plan-payment queues, awaiting-partner orders, today's dropship orders & revenue (Asia/Dhaka), RTO rate, wallet liabilities, subscriptions expiring within 7 days, and partners on hold.
+- Partner Orders tab computes `received`, `confirmed`, `sent_to_implesia`, `delivered`, `cancelled`, `returned`, `delivery_rate`, `cancel_rate`, `rto_rate`, and source split (`storefront`, `offline`, `external`) for any selected date range.
+- Subscriptions Overview computes active paid counts by plan, new vs renewals this month, expired/grace/hold counts, MRR estimate, and monthly revenue from approved manual payments + wallet subscription payments.
+- Admin plan grants (`POST /console/partners/{id}/grant-plan`) and internal staff notes (`POST /console/partners/{id}/notes`) require a non-empty reason/body, append to `dropshipper_account_events`, and record an `AuditEvent`.
+- All `.xlsx` exports escape formula-leading cells (`=`, `+`, `-`, `@`) and format timestamps in `Asia/Dhaka`.
