@@ -118,6 +118,11 @@ async def create_order_status_notification(
     new_status: str,
     language: str | None = None,
 ) -> CustomerNotification | None:
+    # White-label guard: dropship orders belong to the partner's brand, never an
+    # Implesia Mart customer account (even if the customer's phone matches one).
+    if order.dropshipper_id is not None:
+        return None
+
     user_id = order.user_id
     if user_id is None and order.phone:
         lookup_phone = order.phone

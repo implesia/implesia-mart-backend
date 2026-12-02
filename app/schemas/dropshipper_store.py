@@ -567,11 +567,23 @@ class PublicStoreOrderCreateRequest(PublicStoreOrderQuoteRequest):
     address: str = Field(min_length=4, max_length=400)
     note: str = Field(default="", max_length=500)
     tracking: OrderTracking | None = None
+    # Widget token for public storefront checkout & landing funnel. Blank is treated
+    # as missing. Verified via siteverify when TURNSTILE_SECRET_KEY is set (and
+    # fail-closed in production). Not stored.
+    turnstile_token: str | None = Field(default=None, max_length=2048)
 
     @field_validator("customer_name", "phone", "district", "area", "address", "note")
     @classmethod
     def _clean_public_order(cls, value: str) -> str:
         return clean_line(value, 500)
+
+    @field_validator("turnstile_token", mode="before")
+    @classmethod
+    def _turnstile_token(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        text = value.strip()
+        return text or None
 
 
 class PublicStoreOrderCreateResponse(BaseModel):

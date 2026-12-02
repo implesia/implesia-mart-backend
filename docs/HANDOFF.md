@@ -1,7 +1,17 @@
-# Daily Handoff — 2026-12-01 (Step 1: Storefront Publish & 404 Fix)
+# Daily Handoff & Cross-Device Sync — 2026-12-01
 
-Branch: `fix/storefront-publish-404` (from `testing`). Single Alembic head `0124` (`down_revision = "0123"`).
+## Phase 0A-2: Partner storefront Turnstile, white-label isolation & public settings (`feat/p0a-checkout-copy`)
 
+- No Alembic migration of its own. After the storefront publish merge, the single head is `0124` (`down_revision = "0123"`).
+- `POST /api/v1/public/stores/{slug}/orders` enforces `turnstile.verify_checkout` (fail-closed in production, skips on idempotency replay).
+- `notification_service.create_order_status_notification` returns `None` when `order.dropshipper_id is not None` (zero Implesia notifications/push for dropship orders even on phone match).
+- `customer_notify` uses partner brand name and `{ADMIN_BASE_URL}/s/{store_slug}/order-status?number=...` for dropship orders (never `"Implesia"` or `/order-status`).
+- Added public cached `GET /api/v1/public/dropshipping/settings` for live terms on `/dropshipping`.
+- Cross-repo: pair with frontend branch `feat/p0a-checkout-copy`.
+
+## Step 1: Storefront Publish & 404 Fix (`fix/storefront-publish-404`)
+
+- Single Alembic head `0124` (`down_revision = "0123"`).
 - Added `dropshipper_stores.published_at` (nullable) and `dropshipper_store_slug_redirects` (301 old-slug history).
 - Added explicit `POST /api/v1/dropshipper/store/publish`, `POST /unpublish`, `GET /readiness`, owner-only `GET /preview*`, and read-only admin `GET /api/v1/admin/dropshipping/store-diagnostic`.
 - Enforced ASCII slug transliteration for Bangla/non-ASCII shop names and approved-partner check on `incomplete-checkout`.

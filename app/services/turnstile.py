@@ -1,6 +1,8 @@
 """Cloudflare Turnstile siteverify for public checkout.
 
-Only ``POST /api/v1/orders`` calls this. Admin and offline orders do not.
+Both ``POST /api/v1/orders`` and ``POST /api/v1/public/stores/{slug}/orders``
+(partner storefront checkout & landing-funnel order form) call this. Admin,
+partner portal, and offline orders do not.
 The secret and the token are never logged. Siteverify is not called from tests
 against the real network: tests replace ``httpx.AsyncClient``.
 

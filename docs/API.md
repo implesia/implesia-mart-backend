@@ -1531,3 +1531,10 @@ Protected by dynamic RBAC module `orders` (`read` for GET routes; `write` for PO
 | GET | `/api/v1/public/stores/{slug}/products/{product_slug}` | public (rate-limited) | — | `200 PublicStoreProductRead`, `301` on historical slug, or `404` |
 | GET | `/api/v1/admin/dropshipping/store-diagnostic` | staff (`dropshipping:read`, `no-store`) | `slug` and/or `profile_id` | `AdminStoreDiagnosticRead` (read-only visibility check) |
 | GET | `/api/v1/admin/dropshipping/partners` | staff (`dropshipping:read`, `no-store`) | `status`, `tier`, `q`, `page`, `page_size` | `AdminDropshipperListResponse` (each item now includes `store_slug`, `store_published`, `store_published_at`) |
+
+## `public/dropshipping` & `public/stores` (Phase 0A-2 updates)
+
+| Method | Path | Access | Request body / Headers | Response |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/public/dropshipping/settings` | public (rate-limited, 60s Redis cache) | — | `PublicDropshippingSettingsRead` (`enabled`, `registration_fee`, `payout_unlock_days`, `min_withdrawal_amount`, `require_cod_reconciled`, `payout_methods`) |
+| POST | `/api/v1/public/stores/{slug}/orders` | public (rate-limited + Turnstile fail-closed in production) | `PublicStoreOrderCreateRequest` (now accepts `turnstile_token`), `Idempotency-Key` header | `201 PublicStoreOrderCreateResponse` (`400 turnstile_failed` on missing/invalid token) |

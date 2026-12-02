@@ -65,6 +65,23 @@ class DropshippingSettingsSummary(BaseModel):
     packaging_fee_flat: int
 
 
+class PublicDropshippingSettingsRead(BaseModel):
+    """Publicly safe dropshipping program settings for the marketing/apply pages."""
+
+    enabled: bool
+    registration_fee: int
+    payout_unlock_days: int
+    min_withdrawal_amount: int
+    require_cod_reconciled: bool
+    payout_methods: list[PayoutMethod] = Field(
+        default_factory=lambda: [
+            PayoutMethod.BKASH,
+            PayoutMethod.NAGAD,
+            PayoutMethod.BANK,
+        ]
+    )
+
+
 class DropshipperApplyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

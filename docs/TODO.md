@@ -20,6 +20,10 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Inventory ledger & opening stock (`0093`), sales reports (`0094`), coupons (`0096`), orders desk (`0097`), order print/tracking (`0098`), storefront SEO (`0099`), customer auth/notifications/reviews (`0102`–`0104`), SaaS accounting & superadmin safe deletion (`0105`), dynamic RBAC (`0106`–`0108`), customer phone report & courier check cache (`0109`), real-time WebSocket + Redis Pub/Sub & Direct Communication Engine (`0110`), Web Push notifications (`0111`), Meta CAPI match quality, and Turnstile checkout verification.
 
+## Done (not live) — Phase 0A-2 storefront Turnstile, white-label isolation & public settings (2026-12-01)
+
+- Branch `feat/p0a-checkout-copy` (no migration): Turnstile verification on `POST /api/v1/public/stores/{slug}/orders` (fail-closed in production, idempotency replay safe), white-label guard skipping Implesia customer notifications on dropship orders, partner-branded SMS + `/s/{slug}/order-status` links, and cached `GET /api/v1/public/dropshipping/settings`.
+
 ## Done (not live) — Step 1 storefront publish, 301 slug redirects & diagnostic (2026-12-01)
 
 - Additive migration `0124` (`down_revision` `0123`) adds nullable `dropshipper_stores.published_at` and `dropshipper_store_slug_redirects`.

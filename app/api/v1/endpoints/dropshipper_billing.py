@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from app.api.deps import (
     DbSession,
@@ -13,7 +13,9 @@ from app.api.deps import (
     no_store,
     require_module_access,
 )
+from app.core.config import settings
 from app.models.user import User
+from app.rate_limit import limiter
 from app.schemas.dropshipper_subscription import (
     AdminDropshipperPlanUpdate,
     AdminPlanPaymentReviewRequest,
@@ -26,13 +28,14 @@ from app.schemas.dropshipper_subscription import (
     PlanPaymentRequestRead,
     SubscribeWalletRequest,
 )
-from app.services import dropship_subscription_service, public_cache
+from app.schemas.dropshipping import PublicDropshippingSettingsRead
+from app.services import dropship_subscription_service, dropshipping_service, public_cache
 
 RequireDropshippingRead = Annotated[User, Depends(require_module_access("dropshipping", "read"))]
 RequireDropshippingWrite = Annotated[User, Depends(require_module_access("dropshipping", "write"))]
 
 # ---------------------------------------------------------------------------
-# Public Pricing Endpoint (/api/v1/public/dropshipping/plans)
+# Public Pricing & Settings Endpoints (/api/v1/public/dropshipping/*)
 # ---------------------------------------------------------------------------
 
 public_router = APIRouter()
@@ -44,6 +47,20 @@ async def list_public_dropshipping_plans(db: DbSession) -> Response:
     return await public_cache.cached_json_response(
         public_cache.DROPSHIPPING_PLANS_KEY,
         lambda: dropship_subscription_service.list_public_plans(db),
+    )
+
+
+@public_router.get("/settings", response_model=PublicDropshippingSettingsRead)
+@limiter.limit(settings.rate_limit_default)
+async def get_public_dropshipping_settings(
+    request: Request,
+    db: DbSession,
+) -> Response:
+    """Publicly safe dropshipping settings (unlock days, min withdrawal, payout methods)."""
+    del request
+    return await public_cache.cached_json_response(
+        public_cache.DROPSHIPPING_SETTINGS_KEY,
+        lambda: dropshipping_service.get_public_settings(db),
     )
 
 

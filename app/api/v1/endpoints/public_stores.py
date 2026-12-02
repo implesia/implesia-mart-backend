@@ -21,7 +21,12 @@ from app.schemas.dropshipper_store import (
     PublicStoreProductListResponse,
     PublicStoreProductRead,
 )
-from app.services import dropshipper_hybrid_service, dropshipper_store_service, meta_capi
+from app.services import (
+    dropshipper_hybrid_service,
+    dropshipper_store_service,
+    meta_capi,
+    turnstile,
+)
 from app.services.dropshipper_store_service import StoreSlugRedirectError
 
 router = APIRouter()
@@ -122,6 +127,12 @@ async def create_public_store_order(
     background: BackgroundTasks,
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key")] = "",
 ) -> PublicStoreOrderCreateResponse:
+    replay = await dropshipper_store_service.replayed_public_order(db, slug, idempotency_key)
+    if replay is not None:
+        return replay
+    # Same Turnstile protection as main retail checkout: fail-closed in production,
+    # verified via siteverify whenever TURNSTILE_SECRET_KEY is configured.
+    await turnstile.verify_checkout(request, payload.turnstile_token)
     client_ip = meta_capi.client_ip_address(request)
     user_agent = request.headers.get("user-agent")
     return await dropshipper_store_service.public_create_order(
