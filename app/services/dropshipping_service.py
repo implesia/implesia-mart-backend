@@ -179,6 +179,16 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         rto_fixed_fee=row.rto_fixed_fee,
         platform_fee_percent=row.platform_fee_percent,
         packaging_fee_flat=row.packaging_fee_flat,
+        subscription_grace_days=row.subscription_grace_days,
+        subscription_expiry_policy=(
+            "hold_new_orders"
+            if row.subscription_expiry_policy == "hold_new_orders"
+            else "downgrade_to_free"
+        ),
+        expiry_reminder_days=row.expiry_reminder_days,
+        pending_partner_remind_hours=row.pending_partner_remind_hours,
+        pending_partner_autocancel_hours=row.pending_partner_autocancel_hours,
+        launch_free_mode=row.launch_free_mode,
         updated_at=row.updated_at,
     )
 
@@ -195,6 +205,13 @@ def _settings_summary(row: DropshippingSettings) -> DropshippingSettingsSummary:
         rto_fixed_fee=row.rto_fixed_fee,
         platform_fee_percent=row.platform_fee_percent,
         packaging_fee_flat=row.packaging_fee_flat,
+        subscription_grace_days=row.subscription_grace_days,
+        subscription_expiry_policy=(
+            "hold_new_orders"
+            if row.subscription_expiry_policy == "hold_new_orders"
+            else "downgrade_to_free"
+        ),
+        launch_free_mode=row.launch_free_mode,
     )
 
 
@@ -672,9 +689,7 @@ async def list_catalog(
                 items=[], total=0, page=page, page_size=page_size, pages=1
             )
 
-    total = int(
-        await db.scalar(select(func.count()).select_from(Product).where(*conditions)) or 0
-    )
+    total = int(await db.scalar(select(func.count()).select_from(Product).where(*conditions)) or 0)
     pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
     offset = (page - 1) * page_size
 
@@ -946,9 +961,7 @@ async def _load_partner_pair(
     return row[0], row[1]
 
 
-async def admin_get_partner(
-    db: AsyncSession, profile_id: uuid.UUID
-) -> AdminDropshipperPartnerRead:
+async def admin_get_partner(db: AsyncSession, profile_id: uuid.UUID) -> AdminDropshipperPartnerRead:
     profile, user = await _load_partner_pair(db, profile_id)
     store = await db.scalar(
         select(DropshipperStore).where(DropshipperStore.profile_id == profile.id)
@@ -1040,9 +1053,7 @@ async def admin_reject_partner(
             f"Reason: {cleaned}"
         ),
         title_bn="ড্রপশিপার আবেদন অনুমোদিত হয়নি",
-        message_bn=(
-            f"আপনার “{profile.shop_name}” শপের আবেদন অনুমোদিত হয়নি। কারণ: {cleaned}"
-        ),
+        message_bn=(f"আপনার “{profile.shop_name}” শপের আবেদন অনুমোদিত হয়নি। কারণ: {cleaned}"),
     )
     return _partner_read(profile, user)
 
@@ -1202,4 +1213,3 @@ async def admin_set_auto_forward_lock(
             ),
         )
     return _partner_read(profile, user)
-

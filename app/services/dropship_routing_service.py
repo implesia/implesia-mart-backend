@@ -123,6 +123,24 @@ async def evaluate_forward_guards(
             http_status=403,
         )
 
+    from app.services import dropship_expiry_service
+
+    on_hold, _ = await dropship_expiry_service.is_partner_on_order_hold(db, profile.user_id)
+    if on_hold:
+        return ForwardGuardResult(
+            ok=False,
+            code="partner_orders_on_hold",
+            reason_en=(
+                "New order forwarding is paused because your subscription expired past the grace "
+                "period. Renew your plan on Billing to resume."
+            ),
+            reason_bn=(
+                "আপনার সাবস্ক্রিপশনের গ্রেস পিরিয়ড শেষ হওয়ায় নতুন অর্ডার ফরওয়ার্ড সাময়িকভাবে "
+                "স্থগিত আছে। পুনরায় চালু করতে বিলিং পেজ থেকে প্ল্যান রিনিউ করুন।"
+            ),
+            http_status=403,
+        )
+
     # 1. Negative wallet limit check
     if profile.available_balance < settings_row.negative_wallet_limit:
         return ForwardGuardResult(
@@ -192,9 +210,7 @@ async def evaluate_forward_guards(
                 )
         elif item.product_id is not None:
             prod = await db.get(Product, item.product_id)
-            if prod is None or (
-                prod.quantity is not None and prod.quantity < item.quantity
-            ):
+            if prod is None or (prod.quantity is not None and prod.quantity < item.quantity):
                 return ForwardGuardResult(
                     ok=False,
                     code="insufficient_stock",

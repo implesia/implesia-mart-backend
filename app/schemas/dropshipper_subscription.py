@@ -67,6 +67,8 @@ class DropshipperSubscriptionRead(BaseModel):
     warned_7d_at: datetime | None
     warned_3d_at: datetime | None
     warned_1d_at: datetime | None
+    order_hold_active: bool = False
+    order_hold_started_at: datetime | None = None
 
 
 class DropshipperSubscriptionUsage(BaseModel):
@@ -80,6 +82,10 @@ class EffectivePlanResponse(BaseModel):
     in_grace_period: bool
     days_remaining: int | None
     usage: DropshipperSubscriptionUsage
+    order_hold_active: bool = False
+    order_hold_started_at: datetime | None = None
+    subscription_expiry_policy: str = "downgrade_to_free"
+    subscription_grace_days: int = 3
 
 
 class SubscribeWalletRequest(BaseModel):

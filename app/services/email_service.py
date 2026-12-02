@@ -267,9 +267,58 @@ def _render_email_verification(lang: str, ctx: dict[str, Any]) -> RenderedEmail:
     )
 
 
+def _render_plan_lifecycle(lang: str, ctx: dict[str, Any]) -> RenderedEmail:
+    import html
+
+    name = str(ctx.get("name") or "").strip()
+    title_en = str(ctx.get("title_en") or "Subscription Notice")
+    title_bn = str(ctx.get("title_bn") or "সাবস্ক্রিপশন বিজ্ঞপ্তি")
+    body_en = str(ctx.get("body_en") or "")
+    body_bn = str(ctx.get("body_bn") or "")
+    renew_url = str(ctx.get("renew_url") or "")
+    safe_url = html.escape(renew_url, quote=True)
+
+    if lang == "en":
+        subject = f"{title_en} — Implesia Mart"
+        greeting = f"Hi {name}," if name else "Hello,"
+        text = f"{greeting}\n\n{body_en}\n\nManage billing: {renew_url}\n\nImplesia Mart"
+        body_html = f"<p>{html.escape(greeting)}</p><p>{html.escape(body_en)}</p>" + (
+            f'<p style="margin:24px 0;"><a href="{safe_url}" '
+            'style="display:inline-block;background:#0b5e56;color:#ffffff;'
+            'text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:600;">'
+            "Renew / Manage Plan</a></p>"
+            if safe_url
+            else ""
+        )
+        footer = "Implesia Mart · Dropshipping Billing Notification."
+    else:
+        subject = f"{title_bn} — Implesia Mart"
+        greeting = f"প্রিয় {name}," if name else "আসসালামু আলাইকুম,"
+        text = f"{greeting}\n\n{body_bn}\n\nবিলিং পেজ: {renew_url}\n\nImplesia Mart"
+        body_html = f"<p>{html.escape(greeting)}</p><p>{html.escape(body_bn)}</p>" + (
+            f'<p style="margin:24px 0;"><a href="{safe_url}" '
+            'style="display:inline-block;background:#0b5e56;color:#ffffff;'
+            'text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:600;">'
+            "প্ল্যান রিনিউ / বিলিং দেখুন</a></p>"
+            if safe_url
+            else ""
+        )
+        footer = "Implesia Mart · ড্রপশিপিং বিলিং বিজ্ঞপ্তি।"
+
+    return RenderedEmail(
+        subject=subject,
+        text=text,
+        html=_wrap_html(lang=lang, title=subject, body_html=body_html, footer=footer),
+    )
+
+
 register_template("password_reset", _render_password_reset)
 register_template("password_changed", _render_password_changed)
 register_template("email_verification", _render_email_verification)
+register_template("plan_expiry_reminder", _render_plan_lifecycle)
+register_template("plan_expired", _render_plan_lifecycle)
+register_template("plan_grace_ending", _render_plan_lifecycle)
+register_template("order_hold_started", _render_plan_lifecycle)
 
 
 def is_configured() -> bool:

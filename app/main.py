@@ -21,6 +21,7 @@ from app.rate_limit import limiter
 from app.services import communication_service
 from app.services.realtime_hub import realtime_hub
 from app.services.redis_client import redis_client
+from app.services.scheduler_service import scheduler
 from app.services.ws_manager import ws_manager
 
 logger = get_logger(__name__)
@@ -32,9 +33,11 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     logger.info("startup", environment=settings.environment, version=__version__)
     ws_manager.set_conversation_access_checker(communication_service.can_access_conversation)
     await realtime_hub.start()
+    await scheduler.start()
     try:
         yield
     finally:
+        await scheduler.stop()
         await realtime_hub.stop()
         await redis_client.close()
         await engine.dispose()

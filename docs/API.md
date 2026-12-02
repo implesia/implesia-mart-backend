@@ -1573,3 +1573,13 @@ Stable error codes: `kyc_storage_not_configured` (503), `nid_upload_not_allowed`
 | GET | `/api/v1/admin/orders` | staff (`orders:read`) | adds `channel` (`retail` \| `dropship`), `shop` (name or UUID), `partner_status` (`pending_partner` \| `sent_to_implesia` \| `self_fulfilled`) | `AdminOrderList` (`OrderRead` includes `channel`, `fulfillment_owner`, `partner_fulfillment_status`, `sent_to_implesia_at`, `forwarded_source`) |
 
 Stable error codes: `auto_forward_locked` (403), `wallet_limit_exceeded` (422), `active_order_limit_reached` (422), `insufficient_stock` (422).
+
+## Admin Background Scheduler & Expiry Policy (Phase 3B)
+
+| Method | Path | Access | Request body / Query | Response |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/admin/scheduler/jobs` | staff (`dropshipping:read`) | `limit` (default 30) | `AdminSchedulerOverviewResponse` (`jobs`, `recent_runs`) |
+| PATCH | `/api/v1/admin/scheduler/jobs/{job_name}` | staff (`dropshipping:write`) | `ScheduledJobConfigUpdate` (`enabled`, `interval_minutes`, `run_hour_dhaka`, `run_minute_dhaka`) | `ScheduledJobConfigRead` (audited) |
+| POST | `/api/v1/admin/scheduler/jobs/{job_name}/run` | staff (`dropshipping:write`) | — | `ScheduledJobRunRead` (manual trigger, audited) |
+
+Stable error code: `partner_orders_on_hold` (403).

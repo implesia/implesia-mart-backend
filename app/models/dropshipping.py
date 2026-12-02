@@ -149,6 +149,27 @@ class DropshippingSettings(TimestampMixin, Base):
     packaging_fee_flat: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
+    subscription_grace_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=3, server_default="3"
+    )
+    subscription_expiry_policy: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="downgrade_to_free",
+        server_default="downgrade_to_free",
+    )
+    expiry_reminder_days: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="7,3,1", server_default="7,3,1"
+    )
+    pending_partner_remind_hours: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=24, server_default="24"
+    )
+    pending_partner_autocancel_hours: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=48, server_default="48"
+    )
+    launch_free_mode: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
 
 
 class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):

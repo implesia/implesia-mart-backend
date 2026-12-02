@@ -169,6 +169,8 @@ def _to_sub_read(sub: DropshipperSubscription) -> DropshipperSubscriptionRead:
         warned_7d_at=sub.warned_7d_at,
         warned_3d_at=sub.warned_3d_at,
         warned_1d_at=sub.warned_1d_at,
+        order_hold_active=sub.order_hold_active,
+        order_hold_started_at=sub.order_hold_started_at,
     )
 
 
@@ -298,8 +300,17 @@ async def resolve_effective_plan(
     *,
     now: datetime | None = None,
 ) -> EffectivePlanResponse:
-    """Resolve effective plan with 7/3/1d warnings, wallet auto-renew, 3d grace & soft downgrade."""
+    """Resolve effective plan with unified reminders, wallet auto-renew, grace & expiry policy."""
+    from app.models.dropshipping import DropshippingSettings
+    from app.services import dropship_expiry_service
+
     starter = await _get_starter_plan(db)
+    settings_row = await db.get(DropshippingSettings, 1)
+    if settings_row is None:
+        settings_row = DropshippingSettings(id=1)
+        db.add(settings_row)
+        await db.flush()
+    grace_days = max(0, settings_row.subscription_grace_days)
     usage = await _usage_counts(db, dropshipper_id)
     now_dt = _utc(now) if now is not None else datetime.now(UTC)
 
@@ -318,6 +329,10 @@ async def resolve_effective_plan(
             in_grace_period=False,
             days_remaining=None,
             usage=usage,
+            order_hold_active=False,
+            order_hold_started_at=None,
+            subscription_expiry_policy=settings_row.subscription_expiry_policy,
+            subscription_grace_days=grace_days,
         )
 
     plan = sub.plan
@@ -329,62 +344,25 @@ async def resolve_effective_plan(
             in_grace_period=False,
             days_remaining=None,
             usage=usage,
+            order_hold_active=False,
+            order_hold_started_at=None,
+            subscription_expiry_policy=settings_row.subscription_expiry_policy,
+            subscription_grace_days=grace_days,
         )
 
     period_end = _utc(sub.current_period_end)
-    dirty = False
 
-    # Case A: Active period — emit 7 / 3 / 1-day renewal warnings once each
+    # Case A: Active period — delegate to shared lifecycle evaluator so nothing is sent twice
     if now_dt <= period_end:
         rem_sec = (period_end - now_dt).total_seconds()
         days_rem = max(1, int((rem_sec + 86399) // 86400))
-
-        if days_rem <= 1 and sub.warned_1d_at is None:
-            sub.warned_1d_at = now_dt
-            dirty = True
-            await notification_service.create_dropshipper_notification(
-                db,
-                dropshipper_id,
-                title=f"{plan.name} Plan Expires Tomorrow",
-                message=(
-                    f"Your {plan.name} plan expires in 1 day — renew to keep Pro features active."
-                ),
-                notif_type="dropshipper_subscription",
-                url="/dropshipper/billing",
-            )
-        elif 1 < days_rem <= 3 and sub.warned_3d_at is None:
-            sub.warned_3d_at = now_dt
-            dirty = True
-            await notification_service.create_dropshipper_notification(
-                db,
-                dropshipper_id,
-                title=f"{plan.name} Plan Expiring in {days_rem} Days",
-                message=(
-                    f"Your {plan.name} plan expires in {days_rem} days — "
-                    "renew to keep Pro features active."
-                ),
-                notif_type="dropshipper_subscription",
-                url="/dropshipper/billing",
-            )
-        elif 3 < days_rem <= 7 and sub.warned_7d_at is None:
-            sub.warned_7d_at = now_dt
-            dirty = True
-            await notification_service.create_dropshipper_notification(
-                db,
-                dropshipper_id,
-                title=f"{plan.name} Plan Expiring in {days_rem} Days",
-                message=(
-                    f"Your {plan.name} plan expires in {days_rem} days — "
-                    "renew to keep Pro features active."
-                ),
-                notif_type="dropshipper_subscription",
-                url="/dropshipper/billing",
-            )
-
+        res = await dropship_expiry_service.evaluate_subscription_lifecycle(
+            db, sub, settings_row, now=now_dt
+        )
+        dirty = res["reminders_sent"] > 0
         if sub.status != SubscriptionStatus.ACTIVE.value:
             sub.status = SubscriptionStatus.ACTIVE.value
             dirty = True
-
         if dirty:
             await db.commit()
             await db.refresh(sub)
@@ -395,6 +373,10 @@ async def resolve_effective_plan(
             in_grace_period=False,
             days_remaining=days_rem,
             usage=usage,
+            order_hold_active=False,
+            order_hold_started_at=None,
+            subscription_expiry_policy=settings_row.subscription_expiry_policy,
+            subscription_grace_days=grace_days,
         )
 
     # Case B: Past current_period_end — attempt atomic wallet auto-renew first
@@ -418,11 +400,14 @@ async def resolve_effective_plan(
                     new_end = now_dt + _period_delta(sub.billing_cycle)
                     sub.current_period_start = now_dt
                     sub.current_period_end = new_end
-                    sub.grace_ends_at = new_end + timedelta(days=GRACE_DAYS)
+                    sub.grace_ends_at = new_end + timedelta(days=grace_days)
                     sub.status = SubscriptionStatus.ACTIVE.value
                     sub.warned_7d_at = None
                     sub.warned_3d_at = None
                     sub.warned_1d_at = None
+                    await dropship_expiry_service.release_order_hold_if_active(
+                        db, sub, actor_type="system", reason="Auto-renewed from wallet"
+                    )
                 await notification_service.create_dropshipper_notification(
                     db,
                     dropshipper_id,
@@ -443,40 +428,46 @@ async def resolve_effective_plan(
                     in_grace_period=False,
                     days_remaining=new_days,
                     usage=usage,
+                    order_hold_active=False,
+                    order_hold_started_at=None,
+                    subscription_expiry_policy=settings_row.subscription_expiry_policy,
+                    subscription_grace_days=grace_days,
                 )
             except IntegrityError:
                 pass
 
-    # Case C: 3-Day Grace Period (features remain active with banner)
+    # Case C & D: Grace period or past grace -> evaluate unified lifecycle (notices + optional hold)
+    await dropship_expiry_service.evaluate_subscription_lifecycle(db, sub, settings_row, now=now_dt)
+    await db.commit()
+    await db.refresh(sub)
+
     grace_end = (
-        _utc(sub.grace_ends_at) if sub.grace_ends_at else period_end + timedelta(days=GRACE_DAYS)
+        _utc(sub.grace_ends_at) if sub.grace_ends_at else period_end + timedelta(days=grace_days)
     )
     if now_dt <= grace_end:
-        if sub.status != SubscriptionStatus.GRACE.value:
-            sub.status = SubscriptionStatus.GRACE.value
-            sub.grace_ends_at = grace_end
-            await db.commit()
-            await db.refresh(sub)
         return EffectivePlanResponse(
             plan=_to_plan_read(plan),
             subscription=_to_sub_read(sub),
             in_grace_period=True,
             days_remaining=0,
             usage=usage,
+            order_hold_active=False,
+            order_hold_started_at=None,
+            subscription_expiry_policy=settings_row.subscription_expiry_policy,
+            subscription_grace_days=grace_days,
         )
 
-    # Case D: Past Grace Period -> Soft Downgrade to Starter (Free)
-    if sub.status != SubscriptionStatus.EXPIRED.value:
-        sub.status = SubscriptionStatus.EXPIRED.value
-        await db.commit()
-        await db.refresh(sub)
-
+    hold_active = bool(sub.order_hold_active) and not settings_row.launch_free_mode
     return EffectivePlanResponse(
         plan=_to_plan_read(starter),
         subscription=_to_sub_read(sub),
         in_grace_period=False,
         days_remaining=0,
         usage=usage,
+        order_hold_active=hold_active,
+        order_hold_started_at=sub.order_hold_started_at if hold_active else None,
+        subscription_expiry_policy=settings_row.subscription_expiry_policy,
+        subscription_grace_days=grace_days,
     )
 
 
@@ -497,10 +488,17 @@ async def _activate_subscription(
     plan: DropshipperPlan,
     billing_cycle: str,
     auto_renew: bool,
+    actor_type: str = "partner",
+    actor_user_id: uuid.UUID | None = None,
 ) -> DropshipperSubscription:
+    from app.models.dropshipping import DropshippingSettings
+    from app.services import dropship_expiry_service
+
+    settings_row = await db.get(DropshippingSettings, 1)
+    grace_days = max(0, settings_row.subscription_grace_days if settings_row else GRACE_DAYS)
     now = datetime.now(UTC)
     period_end = now + _period_delta(billing_cycle)
-    grace_end = period_end + timedelta(days=GRACE_DAYS)
+    grace_end = period_end + timedelta(days=grace_days)
 
     sub = await db.scalar(
         select(DropshipperSubscription).where(
@@ -530,6 +528,13 @@ async def _activate_subscription(
         sub.warned_7d_at = None
         sub.warned_3d_at = None
         sub.warned_1d_at = None
+        await dropship_expiry_service.release_order_hold_if_active(
+            db,
+            sub,
+            actor_type=actor_type,
+            actor_user_id=actor_user_id,
+            reason="Subscription renewed or payment approved",
+        )
     await db.flush()
     return sub
 

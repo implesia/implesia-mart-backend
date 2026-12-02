@@ -318,9 +318,7 @@ async def create_partner_external_order(
 
     for ext, qty, price_override in items:
         if ext.stock < qty:
-            raise UnprocessableError(
-                f"Insufficient stock for {ext.title} (available: {ext.stock})"
-            )
+            raise UnprocessableError(f"Insufficient stock for {ext.title} (available: {ext.stock})")
         unit_price = price_override if price_override is not None else ext.price
         line_total = unit_price * qty
         subtotal += line_total
@@ -520,7 +518,16 @@ async def create_offline_order(
     idempotency_key: str,
     background: BackgroundTasks | None = None,
 ) -> DropshipOrderDetail:
-    from app.services import dropship_subscription_service
+    from app.core.exceptions import PermissionDeniedError
+    from app.services import dropship_expiry_service, dropship_subscription_service
+
+    on_hold, _ = await dropship_expiry_service.is_partner_on_order_hold(db, user.id)
+    if on_hold:
+        raise PermissionDeniedError(
+            "New orders are temporarily paused because your subscription expired past the grace "
+            "period. Renew your plan on the Billing page to resume.",
+            code="partner_orders_on_hold",
+        )
 
     eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
     max_off = eff.plan.max_monthly_offline_orders
