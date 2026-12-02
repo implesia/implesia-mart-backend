@@ -1,5 +1,11 @@
 # Daily Handoff & Cross-Device Sync — 2026-12-02
 
+## Phase 4B — Dropshipper Portal UX (`feat/p4b-portal-ux`)
+
+- Migration `0128_p4b_portal_ux.py` (`down_revision = "0127"`, single head `0128`): adds `dropshipping_settings.onboarding_help_video_url`, `dropshipper_profiles.onboarding_dismissed_at` / `onboarding_store_shared_at`, and `dropshipper_payout_account_change_requests`.
+- Mounted `/api/v1/dropshipper/onboarding*`, `/catalog/bulk-add`, `/orders/bulk-confirm`, `/billing/history`, and `/wallet/payout-account-change`.
+- Cross-repo: ship with frontend `feat/p4b-portal-ux`. No new env vars.
+
 ## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
 
 - Migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`): adds nullable `users.email_verified_at` and `user_auth_tokens` table (SHA-256 token hashes only).

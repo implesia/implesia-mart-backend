@@ -32,6 +32,7 @@ class DropshippingSettingsRead(BaseModel):
     rto_fixed_fee: int
     platform_fee_percent: int
     packaging_fee_flat: int
+    onboarding_help_video_url: str | None = None
     updated_at: datetime
 
 
@@ -50,6 +51,7 @@ class DropshippingSettingsUpdate(BaseModel):
     rto_fixed_fee: int | None = Field(default=None, ge=0, le=10_000)
     platform_fee_percent: int | None = Field(default=None, ge=0, le=100)
     packaging_fee_flat: int | None = Field(default=None, ge=0, le=10_000)
+    onboarding_help_video_url: str | None = Field(default=None, max_length=500)
 
 
 class DropshippingSettingsSummary(BaseModel):
@@ -63,6 +65,7 @@ class DropshippingSettingsSummary(BaseModel):
     rto_fixed_fee: int
     platform_fee_percent: int
     packaging_fee_flat: int
+    onboarding_help_video_url: str | None = None
 
 
 class PublicDropshippingSettingsRead(BaseModel):

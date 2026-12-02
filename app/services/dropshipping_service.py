@@ -179,6 +179,7 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         rto_fixed_fee=row.rto_fixed_fee,
         platform_fee_percent=row.platform_fee_percent,
         packaging_fee_flat=row.packaging_fee_flat,
+        onboarding_help_video_url=row.onboarding_help_video_url,
         updated_at=row.updated_at,
     )
 
@@ -195,6 +196,7 @@ def _settings_summary(row: DropshippingSettings) -> DropshippingSettingsSummary:
         rto_fixed_fee=row.rto_fixed_fee,
         platform_fee_percent=row.platform_fee_percent,
         packaging_fee_flat=row.packaging_fee_flat,
+        onboarding_help_video_url=row.onboarding_help_video_url,
     )
 
 

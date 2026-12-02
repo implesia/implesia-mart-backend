@@ -394,3 +394,10 @@ Code: `app/services/dropship_routing_service.py`, `app/services/dropshipper_stor
 - **Portal offline orders:** Go to Implesia when `send_to_implesia_now=true` and are labelled `DROPSHIP` (`partner-offline`). Retail (non-dropship) alerts are unchanged.
 - **Admin auto-forward lock:** Staff with `dropshipping:write` can lock auto-forward OFF for a partner (`reason` required, audited via `DROPSHIPPER_AUTO_FORWARD_LOCKED`). Locked partners cannot re-enable auto-forward (`403 auto_forward_locked`) and see the reason in Shop Settings.
 - **Activity attribution:** Order activity `detail` records `forwarded_by` (`auto` | `partner` | `admin`) and `forwarded_at`.
+
+## Phase 4B — Dropshipper Portal UX (`feat/p4b-portal-ux`, 2026-12-02)
+
+- Partner onboarding checklist computes 7 live steps (`add_email`, `verified_payout`, `first_product`, `set_prices`, `go_live`, `share_store_link`, `first_order`), persists `onboarding_dismissed_at` & `onboarding_store_shared_at`, and exposes optional admin-configured `onboarding_help_video_url`.
+- `POST /api/v1/dropshipper/catalog/bulk-add` adds eligible Implesia catalog items to the partner's store with suggested selling prices; `POST /api/v1/dropshipper/orders/bulk-confirm` forwards multiple `pending_partner` orders through `send_order_to_implesia`.
+- `GET /api/v1/dropshipper/billing/history` returns the partner's own manual & wallet subscription payments matching admin records.
+- `POST /api/v1/dropshipper/wallet/payout-account-change` allows one pending payout account change request per partner (blocks duplicate pending with `409`).

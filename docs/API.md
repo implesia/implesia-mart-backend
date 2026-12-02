@@ -1573,3 +1573,15 @@ Stable error codes: `kyc_storage_not_configured` (503), `nid_upload_not_allowed`
 | GET | `/api/v1/admin/orders` | staff (`orders:read`) | adds `channel` (`retail` \| `dropship`), `shop` (name or UUID), `partner_status` (`pending_partner` \| `sent_to_implesia` \| `self_fulfilled`) | `AdminOrderList` (`OrderRead` includes `channel`, `fulfillment_owner`, `partner_fulfillment_status`, `sent_to_implesia_at`, `forwarded_source`) |
 
 Stable error codes: `auto_forward_locked` (403), `wallet_limit_exceeded` (422), `active_order_limit_reached` (422), `insufficient_stock` (422).
+
+## Phase 4B — Dropshipper Portal UX (`/api/v1/dropshipper/*`)
+
+All endpoints require an authenticated, approved dropshipper.
+
+- `GET /api/v1/dropshipper/onboarding` — 7-step onboarding checklist + progress + `help_video_url`.
+- `POST /api/v1/dropshipper/onboarding/dismiss` — Dismiss checklist.
+- `POST /api/v1/dropshipper/onboarding/mark-shared` — Mark store link shared.
+- `POST /api/v1/dropshipper/catalog/bulk-add` — Bulk add Implesia catalog products to store.
+- `POST /api/v1/dropshipper/orders/bulk-confirm` — Bulk confirm & send `pending_partner` orders.
+- `GET /api/v1/dropshipper/billing/history` — Partner's payment & wallet subscription history.
+- `GET / POST /api/v1/dropshipper/wallet/payout-account-change` — List/submit payout account change requests.

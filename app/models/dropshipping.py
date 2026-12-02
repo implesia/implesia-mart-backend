@@ -149,6 +149,7 @@ class DropshippingSettings(TimestampMixin, Base):
     packaging_fee_flat: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
+    onboarding_help_video_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
 
 class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -265,6 +266,12 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     approved_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    onboarding_dismissed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    onboarding_store_shared_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
     user: Mapped[User] = relationship(foreign_keys=[user_id])
@@ -393,3 +400,40 @@ class DropshipperTopupRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DropshipperPayoutAccountChangeRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Partner request to change their verified payout account (reviewed by admin)."""
+
+    __tablename__ = "dropshipper_payout_account_change_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected')", name="payout_change_status_known"
+        ),
+        Index("ix_ds_payout_change_dropshipper", "dropshipper_id"),
+        Index("ix_ds_payout_change_status", "status"),
+    )
+
+    dropshipper_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    profile_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("dropshipper_profiles.id", ondelete="CASCADE"), nullable=False
+    )
+    payout_method: Mapped[str] = mapped_column(String(24), nullable=False)
+    payout_account_number: Mapped[str] = mapped_column(String(64), nullable=False)
+    payout_account_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    bank_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    bank_branch: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="pending", server_default="pending"
+    )
+    admin_note: Mapped[str] = mapped_column(
+        String(500), nullable=False, default="", server_default=""
+    )
+    processed_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
