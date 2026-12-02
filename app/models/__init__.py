@@ -54,6 +54,7 @@ from app.models.dropshipper_hybrid import (
 from app.models.dropshipper_store import (
     DropshipperStore,
     DropshipperStoreProduct,
+    DropshipperStoreSlugRedirect,
     StoreTemplateId,
 )
 from app.models.dropshipper_subscription import (
@@ -244,6 +245,7 @@ __all__ = [
     "HomeFaqItem",
     "DropshipperStore",
     "DropshipperStoreProduct",
+    "DropshipperStoreSlugRedirect",
     "DropshipperExternalProduct",
     "DropshipperIncompleteOrder",
     "DropshipperAdSpend",

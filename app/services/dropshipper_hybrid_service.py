@@ -716,9 +716,12 @@ async def upsert_public_incomplete_checkout(
     payload: PublicIncompleteCheckoutRequest,
 ) -> PublicIncompleteCheckoutResponse:
     store = await db.scalar(
-        select(DropshipperStore).where(
+        select(DropshipperStore)
+        .join(DropshipperProfile, DropshipperProfile.id == DropshipperStore.profile_id)
+        .where(
             DropshipperStore.slug == slug.strip().lower(),
             DropshipperStore.is_published.is_(True),
+            DropshipperProfile.status == DropshipperStatus.APPROVED.value,
         )
     )
     if store is None:
@@ -1097,6 +1100,7 @@ async def admin_partner_360_overview(
         store_slug=store.slug if store else None,
         store_url=f"/s/{store.slug}" if store else None,
         store_published=bool(store.is_published) if store else False,
+        store_published_at=store.published_at if store else None,
         implesia_orders_count=len(implesia_orders),
         external_orders_count=len(external_orders),
         wholesale_revenue_generated_bdt=wholesale_revenue,

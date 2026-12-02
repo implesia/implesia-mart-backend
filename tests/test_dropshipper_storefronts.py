@@ -207,6 +207,15 @@ async def test_store_xss_tracking_regex_reserved_slug_and_secret_masking(
     assert "meta_capi_token" not in seo_data
     assert "SUPERSECRETTOKEN" not in ok_seo.text
 
+    # Import at least one active product before publishing (readiness check)
+    xss_prod = await _create_dropship_product(client, auth_headers, title="XSS Test Shirt")
+    imp_xss = await client.post(
+        "/api/v1/dropshipper/store/products",
+        headers=ds_headers,
+        json={"items": [{"product_id": xss_prod["id"], "selling_price": 1000}]},
+    )
+    assert imp_xss.status_code == 201, imp_xss.text
+
     # Publish store with custom slug & template
     pub = await client.patch(
         "/api/v1/dropshipper/store",
@@ -249,12 +258,12 @@ async def test_public_store_live_stock_auto_hide_and_direct_checkout(
     product_id = product["id"]
     product_slug = product["slug"]
 
-    # Configure & publish store with Meta Pixel + CAPI token
+    # Configure store with Meta Pixel + CAPI token
     await client.get("/api/v1/dropshipper/store", headers=ds_headers)
     await client.patch(
         "/api/v1/dropshipper/store",
         headers=ds_headers,
-        json={"slug": "apex-hub", "is_published": True, "template_id": "flash_deal"},
+        json={"slug": "apex-hub", "template_id": "flash_deal"},
     )
     await client.patch(
         "/api/v1/dropshipper/store/seo-tracking",
@@ -292,6 +301,10 @@ async def test_public_store_live_stock_auto_hide_and_direct_checkout(
     assert imp.status_code == 201, imp.text
     assert imp.json()["total"] == 1
     assert imp.json()["items"][0]["estimated_profit"] == 500
+
+    # Publish store now that at least one active product is imported
+    pub_store = await client.post("/api/v1/dropshipper/store/publish", headers=ds_headers)
+    assert pub_store.status_code == 200, pub_store.text
 
     # Public products API NEVER leaks dropship_price, cost_price, or supplier_id
     pub_prods = await client.get("/api/v1/public/stores/apex-hub/products")

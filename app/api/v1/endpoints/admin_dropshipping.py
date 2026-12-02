@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from app.api.deps import DbSession, RequireSuperadmin, no_store, require_module_access
 from app.models.user import User
 from app.schemas.dropshipper_hybrid import AdminPartner360Overview
+from app.schemas.dropshipper_store import AdminStoreDiagnosticRead
 from app.schemas.dropshipping import (
     AdminDropshipperListResponse,
     AdminDropshipperPartnerRead,
@@ -30,6 +31,7 @@ from app.schemas.dropshipping import (
 from app.services import (
     dropship_wallet_service,
     dropshipper_hybrid_service,
+    dropshipper_store_service,
     dropshipping_service,
 )
 
@@ -45,6 +47,18 @@ async def get_dropshipping_overview(
     _actor: RequireDropshippingRead,
 ) -> AdminDropshippingOverview:
     return await dropshipping_service.admin_overview(db)
+
+
+@router.get("/store-diagnostic", response_model=AdminStoreDiagnosticRead)
+async def get_dropshipping_store_diagnostic(
+    db: DbSession,
+    _actor: RequireDropshippingRead,
+    slug: str | None = Query(default=None, max_length=80),
+    profile_id: uuid.UUID | None = Query(default=None),
+) -> AdminStoreDiagnosticRead:
+    return await dropshipper_store_service.admin_store_diagnostic(
+        db, slug=slug, profile_id=profile_id
+    )
 
 
 @router.get("/settings", response_model=DropshippingSettingsRead)

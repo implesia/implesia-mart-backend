@@ -3,9 +3,9 @@
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
 
-from app.api.deps import DbSession, RequireApprovedDropshipper, no_store
+from app.api.deps import CurrentUser, DbSession, RequireApprovedDropshipper, no_store
 from app.schemas.dropshipper_store import (
     DropshipperStoreMediaUploadResponse,
     DropshipperStoreProductImportRequest,
@@ -15,6 +15,10 @@ from app.schemas.dropshipper_store import (
     DropshipperStoreRead,
     DropshipperStoreSeoTrackingUpdate,
     DropshipperStoreUpdate,
+    PublicStorefrontRead,
+    PublicStoreProductListResponse,
+    PublicStoreProductRead,
+    StorePublishReadiness,
 )
 from app.services import dropshipper_store_service, image_storage
 
@@ -24,9 +28,71 @@ router = APIRouter(dependencies=[Depends(no_store)])
 @router.get("/store", response_model=DropshipperStoreRead)
 async def get_dropshipper_store(
     db: DbSession,
-    user: RequireApprovedDropshipper,
+    user: CurrentUser,
 ) -> DropshipperStoreRead:
     return await dropshipper_store_service.get_my_store(db, user)
+
+
+@router.get("/store/readiness", response_model=StorePublishReadiness)
+async def get_dropshipper_store_readiness(
+    db: DbSession,
+    user: CurrentUser,
+) -> StorePublishReadiness:
+    return await dropshipper_store_service.get_my_store_readiness(db, user)
+
+
+@router.post("/store/publish", response_model=DropshipperStoreRead)
+async def publish_dropshipper_store(
+    db: DbSession,
+    user: CurrentUser,
+) -> DropshipperStoreRead:
+    return await dropshipper_store_service.publish_my_store(db, user)
+
+
+@router.post("/store/unpublish", response_model=DropshipperStoreRead)
+async def unpublish_dropshipper_store(
+    db: DbSession,
+    user: CurrentUser,
+) -> DropshipperStoreRead:
+    return await dropshipper_store_service.unpublish_my_store(db, user)
+
+
+@router.get("/store/preview", response_model=PublicStorefrontRead)
+async def preview_dropshipper_store(
+    db: DbSession,
+    user: CurrentUser,
+) -> PublicStorefrontRead:
+    return await dropshipper_store_service.preview_my_store(db, user)
+
+
+@router.get("/store/preview/products", response_model=PublicStoreProductListResponse)
+async def preview_dropshipper_store_products(
+    db: DbSession,
+    user: CurrentUser,
+    q: str | None = Query(default=None, max_length=120),
+    category: str | None = Query(default=None, max_length=80),
+    featured: bool | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=24, ge=1, le=60),
+) -> PublicStoreProductListResponse:
+    return await dropshipper_store_service.preview_list_products(
+        db,
+        user,
+        q=q,
+        category=category,
+        featured=featured,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get("/store/preview/products/{product_slug}", response_model=PublicStoreProductRead)
+async def preview_dropshipper_store_product(
+    product_slug: str,
+    db: DbSession,
+    user: CurrentUser,
+) -> PublicStoreProductRead:
+    return await dropshipper_store_service.preview_get_product(db, user, product_slug)
 
 
 @router.patch("/store", response_model=DropshipperStoreRead)
