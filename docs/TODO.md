@@ -20,6 +20,11 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Inventory ledger & opening stock (`0093`), sales reports (`0094`), coupons (`0096`), orders desk (`0097`), order print/tracking (`0098`), storefront SEO (`0099`), customer auth/notifications/reviews (`0102`–`0104`), SaaS accounting & superadmin safe deletion (`0105`), dynamic RBAC (`0106`–`0108`), customer phone report & courier check cache (`0109`), real-time WebSocket + Redis Pub/Sub & Direct Communication Engine (`0110`), Web Push notifications (`0111`), Meta CAPI match quality, and Turnstile checkout verification.
 
+## Done (not live) — Phase 3A dropshipping notifications, badges & preferences (2026-12-02)
+
+- Additive migration `0127_dropship_notification_prefs.py` (`down_revision = "0126"`; renumber to `0128` if P2 merges first) adds `notification_preferences`, `payout_account_change_pending`, and `rto_alert_last_sent_at` on `dropshipper_profiles`.
+- Wired all admin dropshipping alerts (Telegram via `TELEGRAM_DROPSHIP_CHAT_IDS` fallback, `dropshipping:read` Web Push, `rt:staff:dropshipping`), sidebar queue badge counts (`GET /api/v1/admin/dropshipping/badges`), partner lifecycle/money/security notifications, and partner notification preferences (`GET`/`PATCH /api/v1/dropshipper/notification-preferences`). Ship with frontend `feat/p3a-notifications`.
+
 ## Done (not live) — Dropship order routing & single alert (2026-12-01)
 
 - Additive migration `0126_dropship_order_routing.py` (`down_revision = "0125"`) adds auto-forward lock columns on `dropshipper_profiles` and `implesia_alerted_at`/`forwarded_source` on `orders`.

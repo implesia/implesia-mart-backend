@@ -1,3 +1,14 @@
+# Daily Handoff & Cross-Device Sync — 2026-12-02
+
+## Phase 3A — Dropshipping Notifications, Sidebar Badges & Preferences (`feat/p3a-notifications`)
+
+- Migration `0127_dropship_notification_prefs.py` (`down_revision = "0126"`, single head `0127`; renumber to `0128` if `feat/p2-email-password-reset` merges first).
+- Central service: `app/services/dropship_notification_service.py` + `STAFF_DROPSHIPPING_CHANNEL` (`rt:staff:dropshipping`) + optional `TELEGRAM_DROPSHIP_CHAT_IDS` fallback to `TELEGRAM_CHAT_IDS`.
+- Full notification matrix documented in `docs/BUSINESS_LOGIC.md`. Order routing alerts (`dropship_routing_service.py`) and retail flows untouched.
+- Cross-repo: ship with frontend `feat/p3a-notifications`.
+
+---
+
 # Daily Handoff & Cross-Device Sync — 2026-12-01
 
 ## Dropship Order Routing (`feat/dropship-order-routing`)

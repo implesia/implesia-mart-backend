@@ -40,6 +40,14 @@ Generated from the FastAPI routers (`app/api/v1/router.py` and `app/api/v1/endpo
 | GET | `/metrics` | metrics token (setting `METRICS_TOKEN`) | Prometheus metrics |
 | GET, HEAD | `/media/{folder}/{name}` | public | With R2 configured, `307` to `MEDIA_PUBLIC_BASE_URL/{folder}/{name}`. Otherwise the file on disk. Stored values stay `/media/...`. |
 
+## Dropshipping Badges & Notification Preferences (Phase 3A)
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| GET | `/admin/dropshipping/badges` | `dropshipping:read` | Pending counts: `pending_applications`, `pending_payouts`, `pending_topups`, `pending_plan_payments`, `pending_account_changes`, `awaiting_partner_orders`, `total`. |
+| GET | `/dropshipper/notification-preferences` | signed-in partner | Returns per-category channel preferences (`order_updates`, `incomplete_checkouts`, `store_updates`, `money_payouts`, `account_security`). |
+| PATCH | `/dropshipper/notification-preferences` | signed-in partner | Updates toggleable categories (`in_app`, `push`); locked categories (`money_payouts`, `account_security`) always remain ON. |
+
 ## Realtime WebSocket & Tickets
 
 Short-lived single-use tickets authenticate WebSocket connections without putting JWTs in query strings or holding PostgreSQL sessions open inside the WebSocket loop.
