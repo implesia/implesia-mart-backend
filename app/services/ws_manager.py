@@ -34,6 +34,7 @@ from app.schemas.auth import WSTicketResponse
 from app.services import permission_service
 from app.services.realtime_hub import (
     STAFF_COMMUNICATION_CHANNEL,
+    STAFF_DROPSHIPPING_CHANNEL,
     STAFF_ORDERS_CHANNEL,
     conversation_channel,
     realtime_hub,
@@ -133,6 +134,8 @@ class WSConnectionManager:
             or permission_service.has_module_access(perms, "communication", "read")
         ):
             channels.append(STAFF_COMMUNICATION_CHANNEL)
+        if permission_service.has_module_access(perms, "dropshipping", "read"):
+            channels.append(STAFF_DROPSHIPPING_CHANNEL)
         return channels
 
     async def issue_staff_ticket(self, db: AsyncSession, user: User) -> WSTicketResponse:
@@ -227,7 +230,11 @@ class WSConnectionManager:
         staff_channels: set[str] = set()
         if scope == "admin":
             for ch in channel_list:
-                if ch in {STAFF_ORDERS_CHANNEL, STAFF_COMMUNICATION_CHANNEL}:
+                if ch in {
+                    STAFF_ORDERS_CHANNEL,
+                    STAFF_COMMUNICATION_CHANNEL,
+                    STAFF_DROPSHIPPING_CHANNEL,
+                }:
                     initial_channels.add(ch)
                     staff_channels.add(ch)
 

@@ -228,6 +228,7 @@ async def create_dropshipper_notification(
     order_number: str | None = None,
     url: str = "/dropshipper/wallet",
     commit: bool = False,
+    send_push: bool = True,
 ) -> CustomerNotification:
     """Create a live notification + WS + Web Push for a dropshipper partner."""
     lang = await resolve_user_language(db, user_id, fallback="bn")
@@ -279,7 +280,7 @@ async def create_dropshipper_notification(
         )
     from app.services import push_service
 
-    if push_service.is_configured():
+    if send_push and push_service.is_configured():
         with contextlib.suppress(Exception):
             push_service.schedule_push_to_users(
                 None,

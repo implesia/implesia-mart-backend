@@ -139,6 +139,12 @@ class Settings(BaseSettings):
     telegram_chat_fallback_delay_seconds: int = Field(default=120, ge=1, le=3600)
     # Unanswered-chat alerts only. Empty uses telegram_chat_ids. Same bot token.
     telegram_chat_fallback_chat_ids: CsvList = Field(default_factory=list)
+    # Dropshipping admin alerts only. Empty falls back to telegram_chat_ids.
+    telegram_dropship_chat_ids: CsvList = Field(default_factory=list)
+    # Partner RTO alert threshold (% of returned / (delivered + returned)) once
+    # a partner reaches at least partner_rto_alert_min_orders resolved orders.
+    partner_rto_alert_threshold_pct: int = Field(default=35, ge=5, le=100)
+    partner_rto_alert_min_orders: int = Field(default=5, ge=1, le=100)
     # Storefront origin, no path. The order link is {ADMIN_BASE_URL}/admin/orders/{id}.
     # The customer status link is {ADMIN_BASE_URL}/order-status?number={order number}.
     admin_base_url: str = ""
