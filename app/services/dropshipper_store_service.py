@@ -531,6 +531,21 @@ async def publish_my_store(db: AsyncSession, user: User) -> DropshipperStoreRead
     )
     await db.commit()
     await db.refresh(store)
+    if not was_published:
+        from app.services import dropship_notification_service
+
+        await dropship_notification_service.notify_admin_dropship_event(
+            db,
+            event_type="store_published",
+            title=f"Storefront Published: {profile.shop_name}",
+            body=f"{profile.shop_name} published their storefront at /s/{store.slug}.",
+            telegram_lines=[
+                f"Shop: {profile.shop_name} ({profile.shop_phone})",
+                f"Slug: /s/{store.slug}",
+            ],
+            admin_path=f"/admin/dropshipping/partners/{profile.id}",
+            entity_id=str(store.id),
+        )
     updated_readiness = await evaluate_publish_readiness(db, store, profile)
     return _store_to_read(store, readiness=updated_readiness)
 

@@ -16,6 +16,8 @@ from app.schemas.dropshipping import (
     DropshipperProfileRead,
     DropshipperProfileUpdate,
     DropshipperUploadResponse,
+    PartnerNotificationPreferencesRead,
+    PartnerNotificationPreferencesUpdate,
 )
 from app.services import dropshipping_service, private_kyc_storage
 
@@ -60,6 +62,23 @@ async def update_dropshipper_profile(
     user: CurrentUser,
 ) -> DropshipperProfileRead:
     return await dropshipping_service.update_profile(db, user, payload)
+
+
+@router.get("/notification-preferences", response_model=PartnerNotificationPreferencesRead)
+async def get_notification_preferences(
+    db: DbSession,
+    user: CurrentUser,
+) -> PartnerNotificationPreferencesRead:
+    return await dropshipping_service.get_notification_preferences(db, user)
+
+
+@router.patch("/notification-preferences", response_model=PartnerNotificationPreferencesRead)
+async def patch_notification_preferences(
+    payload: PartnerNotificationPreferencesUpdate,
+    db: DbSession,
+    user: CurrentUser,
+) -> PartnerNotificationPreferencesRead:
+    return await dropshipping_service.update_notification_preferences(db, user, payload)
 
 
 @router.post("/profile/upload", response_model=DropshipperUploadResponse)
