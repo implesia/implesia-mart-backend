@@ -101,6 +101,9 @@ class Settings(BaseSettings):
     rate_limit_cart_writes: str = "60/minute"
     rate_limit_inquiries: str = "10/hour"
     rate_limit_kyc_uploads: str = "20/hour"
+    rate_limit_password_reset_ip: str = "5/hour"
+    rate_limit_password_reset_identifier: str = "3/hour"
+    rate_limit_email_verify: str = "5/hour"
     max_image_bytes: int = 5 * 1024 * 1024
     max_kyc_image_bytes: int = 5 * 1024 * 1024
     max_video_bytes: int = 50 * 1024 * 1024
@@ -109,14 +112,17 @@ class Settings(BaseSettings):
     first_superuser_email: str = "admin@implesia.com"
     first_superuser_password: str = "change-me-too"
 
-    # Email
+    # Email (Gmail SMTP + App Password; ~500 emails/day limit on free Gmail).
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""
-    smtp_password: str = ""
+    smtp_password: SecretStr = SecretStr("")
     smtp_tls: bool = True
+    smtp_timeout_seconds: float = Field(default=10.0, ge=1.0, le=60.0)
     email_from: str = "no-reply@implesia.com"
     email_from_name: str = "Implesia Mart"
+    password_reset_token_ttl_minutes: int = Field(default=30, ge=5, le=120)
+    email_verification_token_ttl_minutes: int = Field(default=1440, ge=15, le=4320)
     order_notification_recipients: CsvList = Field(default_factory=list)
 
     # Cloudflare Turnstile. Empty outside production skips checkout verification.
