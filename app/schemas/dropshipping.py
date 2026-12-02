@@ -32,6 +32,16 @@ class DropshippingSettingsRead(BaseModel):
     rto_fixed_fee: int
     platform_fee_percent: int
     packaging_fee_flat: int
+    approval_review_time_bn: str = "২৪–৪৮ ঘণ্টার মধ্যে অ্যাডমিন যাচাই"
+    approval_review_time_en: str = "Admin review within 24–48 hours"
+    launch_mode_enabled: bool = False
+    launch_mode_note_bn: str = ""
+    launch_mode_note_en: str = ""
+    calc_example_title_bn: str = "ওয়্যারলেস ইয়ারবাডস / স্মার্টওয়াচ"
+    calc_example_title_en: str = "Wireless Earbuds / Smartwatch"
+    calc_example_retail_price: int = 1290
+    calc_example_profit_min: int = 220
+    calc_example_profit_max: int = 350
     updated_at: datetime
 
 
@@ -50,6 +60,16 @@ class DropshippingSettingsUpdate(BaseModel):
     rto_fixed_fee: int | None = Field(default=None, ge=0, le=10_000)
     platform_fee_percent: int | None = Field(default=None, ge=0, le=100)
     packaging_fee_flat: int | None = Field(default=None, ge=0, le=10_000)
+    approval_review_time_bn: str | None = Field(default=None, max_length=160)
+    approval_review_time_en: str | None = Field(default=None, max_length=160)
+    launch_mode_enabled: bool | None = None
+    launch_mode_note_bn: str | None = Field(default=None, max_length=300)
+    launch_mode_note_en: str | None = Field(default=None, max_length=300)
+    calc_example_title_bn: str | None = Field(default=None, max_length=160)
+    calc_example_title_en: str | None = Field(default=None, max_length=160)
+    calc_example_retail_price: int | None = Field(default=None, ge=0, le=500_000)
+    calc_example_profit_min: int | None = Field(default=None, ge=0, le=500_000)
+    calc_example_profit_max: int | None = Field(default=None, ge=0, le=500_000)
 
 
 class DropshippingSettingsSummary(BaseModel):
@@ -73,6 +93,20 @@ class PublicDropshippingSettingsRead(BaseModel):
     payout_unlock_days: int
     min_withdrawal_amount: int
     require_cod_reconciled: bool
+    rto_charge_mode: RtoChargeMode = RtoChargeMode.ORDER_SHIPPING
+    rto_fixed_fee: int = 130
+    approval_review_time_bn: str = "২৪–৪৮ ঘণ্টার মধ্যে অ্যাডমিন যাচাই"
+    approval_review_time_en: str = "Admin review within 24–48 hours"
+    launch_mode_enabled: bool = False
+    launch_mode_note_bn: str = ""
+    launch_mode_note_en: str = ""
+    calc_example_title_bn: str = "ওয়্যারলেস ইয়ারবাডস / স্মার্টওয়াচ"
+    calc_example_title_en: str = "Wireless Earbuds / Smartwatch"
+    calc_example_retail_price: int = 1290
+    calc_example_profit_min: int = 220
+    calc_example_profit_max: int = 350
+    active_catalog_count: int = 0
+    active_partners_count: int | None = None
     payout_methods: list[PayoutMethod] = Field(
         default_factory=lambda: [
             PayoutMethod.BKASH,
@@ -80,6 +114,23 @@ class PublicDropshippingSettingsRead(BaseModel):
             PayoutMethod.BANK,
         ]
     )
+
+
+class PublicCatalogPreviewItem(BaseModel):
+    """Strict public catalog preview: NEVER includes cost, wholesale, stock, or internal fields."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    title: str
+    image: str | None = None
+    retail_price: int
+    estimated_profit_min: int
+    estimated_profit_max: int
+
+
+class PublicCatalogPreviewResponse(BaseModel):
+    items: list[PublicCatalogPreviewItem]
 
 
 class DropshipperApplyRequest(BaseModel):

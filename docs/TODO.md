@@ -20,6 +20,11 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Inventory ledger & opening stock (`0093`), sales reports (`0094`), coupons (`0096`), orders desk (`0097`), order print/tracking (`0098`), storefront SEO (`0099`), customer auth/notifications/reviews (`0102`–`0104`), SaaS accounting & superadmin safe deletion (`0105`), dynamic RBAC (`0106`–`0108`), customer phone report & courier check cache (`0109`), real-time WebSocket + Redis Pub/Sub & Direct Communication Engine (`0110`), Web Push notifications (`0111`), Meta CAPI match quality, and Turnstile checkout verification.
 
+## Done (not live) — Phase 5A public dropshipping landing & safe catalog preview (`feat/p5a-landing`, 2026-12-02)
+
+- Additive migration `0128_p5a_landing.py` (`down_revision = "0127"`, single head `0128`) adds landing settings (`approval_review_time_bn/en`, `launch_mode_enabled`, `launch_mode_note_bn/en`, `calc_example_*`) on `dropshipping_settings` and `is_price_tbd` on `dropshipper_plans`.
+- Added rate-limited, cached `GET /api/v1/public/dropshipping/catalog-preview` (safe fields only, never cost/wholesale) and extended `GET /api/v1/public/dropshipping/settings` with live counts & policy text. Ship with frontend `feat/p5a-landing`.
+
 ## Done (not live) — Phase 2 email service, password reset & email verification (2026-12-02)
 
 - Additive migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`) adds `users.email_verified_at` and `user_auth_tokens`.

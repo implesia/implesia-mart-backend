@@ -27,6 +27,7 @@ class DropshipperPlanRead(BaseModel):
     allow_own_courier_api: bool
     hide_powered_by: bool
     is_active: bool
+    is_price_tbd: bool = False
     sort_order: int
 
 
@@ -50,6 +51,7 @@ class AdminDropshipperPlanUpdate(BaseModel):
     allow_own_courier_api: bool | None = None
     hide_powered_by: bool | None = None
     is_active: bool | None = None
+    is_price_tbd: bool | None = None
     sort_order: int | None = Field(default=None, ge=0, le=100)
 
 

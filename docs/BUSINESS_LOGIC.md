@@ -22,6 +22,14 @@ Code: `app/services/email_service.py`, `app/services/auth_token_service.py`, `ap
 - **Reset completion (`POST /api/v1/customer/auth/reset-password`)**: enforces existing password policy (6–72 chars), updates password hash, marks token used, revokes ALL active user sessions and refresh tokens (`refresh_token_service.revoke_user_sessions`), records `PASSWORD_RESET_COMPLETED` audit event, and sends a bilingual `password_changed` email with Asia/Dhaka timestamp.
 - **Email on file & verification**: registering with an email schedules a verification email; changing or clearing email via `PATCH /api/v1/customer/profile` resets `users.email_verified_at = NULL`; `POST /api/v1/dropshipper/apply` requires an email either already on `user.email` or supplied in the apply payload (`422 email_required_for_dropshipper`).
 
+## Public dropshipping landing & safe catalog preview (Phase 5A)
+
+Code: `app/services/dropshipping_service.py`, `app/api/v1/endpoints/dropshipper_billing.py`, `app/models/dropshipping.py`, `app/models/dropshipper_subscription.py`.
+
+- **`GET /api/v1/public/dropshipping/catalog-preview`**: rate-limited and cached 60s in Redis. Returns only published, dropship-enabled products with a strict `PublicCatalogPreviewItem` schema (`id`, `title`, `image`, `retail_price`, `estimated_profit_min`, `estimated_profit_max`). Exact wholesale (`dropship_price`), `cost_price`, stock, and internal fields are never returned; the estimated profit range is rounded into a ±15% band so exact wholesale cost cannot be reverse-engineered.
+- **`GET /api/v1/public/dropshipping/settings`**: exposes admin-configurable `approval_review_time_bn/en`, `launch_mode_enabled`, `launch_mode_note_bn/en`, `rto_charge_mode`/`rto_fixed_fee`, calculator example defaults, real `active_catalog_count`, and `active_partners_count` (only returned when `>= 10` approved partners, otherwise `null`).
+- **Launch mode & TBD prices**: `dropshipper_plans.is_price_tbd` lets admin mark upcoming paid plans as TBD while keeping Starter free.
+
 ## Errors contract
 
 - Default error body: `{"error": {"code", "message", "details"}}`.

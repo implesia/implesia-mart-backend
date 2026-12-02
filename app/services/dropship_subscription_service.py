@@ -150,6 +150,7 @@ def _to_plan_read(plan: DropshipperPlan) -> DropshipperPlanRead:
         allow_own_courier_api=plan.allow_own_courier_api,
         hide_powered_by=plan.hide_powered_by,
         is_active=plan.is_active,
+        is_price_tbd=bool(getattr(plan, "is_price_tbd", False)),
         sort_order=plan.sort_order,
     )
 

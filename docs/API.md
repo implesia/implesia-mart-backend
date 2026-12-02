@@ -1546,7 +1546,8 @@ Protected by dynamic RBAC module `orders` (`read` for GET routes; `write` for PO
 
 | Method | Path | Access | Request body / Headers | Response |
 | --- | --- | --- | --- | --- |
-| GET | `/api/v1/public/dropshipping/settings` | public (rate-limited, 60s Redis cache) | — | `PublicDropshippingSettingsRead` (`enabled`, `registration_fee`, `payout_unlock_days`, `min_withdrawal_amount`, `require_cod_reconciled`, `payout_methods`) |
+| GET | `/api/v1/public/dropshipping/settings` | public (rate-limited, 60s Redis cache) | — | `PublicDropshippingSettingsRead` (`enabled`, `registration_fee`, `payout_unlock_days`, `min_withdrawal_amount`, `require_cod_reconciled`, `rto_charge_mode`, `rto_fixed_fee`, `approval_review_time_bn/en`, `launch_mode_enabled`, `launch_mode_note_bn/en`, `calc_example_*`, `active_catalog_count`, `active_partners_count`, `payout_methods`) |
+| GET | `/api/v1/public/dropshipping/catalog-preview` | public (rate-limited, 60s Redis cache) | `limit` (1–12, default 6) | `PublicCatalogPreviewResponse` — ONLY `id`, `title`, `image`, `retail_price`, `estimated_profit_min`, `estimated_profit_max` (never cost/wholesale/stock) |
 | POST | `/api/v1/public/stores/{slug}/orders` | public (rate-limited + Turnstile fail-closed in production) | `PublicStoreOrderCreateRequest` (now accepts `turnstile_token`), `Idempotency-Key` header | `201 PublicStoreOrderCreateResponse` (`400 turnstile_failed` on missing/invalid token) |
 
 ## `dropshipper` & `admin/dropshipping` — Private KYC / NID Storage (Phase 0B)

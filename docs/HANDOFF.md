@@ -1,5 +1,12 @@
 # Daily Handoff & Cross-Device Sync — 2026-12-02
 
+## Phase 5A — Public Dropshipping Landing & Safe Catalog Preview (`feat/p5a-landing`)
+
+- Migration `0128_p5a_landing.py` (`down_revision = "0127"`, single head `0128`): adds landing review-time, launch-mode, and calculator-example columns on `dropshipping_settings` plus `dropshipper_plans.is_price_tbd`.
+- `GET /api/v1/public/dropshipping/catalog-preview`: rate-limited, 60s Redis-cached, exposes ONLY `id`, `title`, `image`, `retail_price`, `estimated_profit_min`, `estimated_profit_max` (never cost, wholesale, stock, or internal fields).
+- `GET /api/v1/public/dropshipping/settings`: includes live `active_catalog_count`, `active_partners_count` (only when `>= 10`), RTO summary, review-time text, and launch-mode flags.
+- Cross-repo: ship with frontend `feat/p5a-landing`. No new env vars required.
+
 ## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
 
 - Migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`): adds nullable `users.email_verified_at` and `user_auth_tokens` table (SHA-256 token hashes only).

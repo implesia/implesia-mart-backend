@@ -28,7 +28,10 @@ from app.schemas.dropshipper_subscription import (
     PlanPaymentRequestRead,
     SubscribeWalletRequest,
 )
-from app.schemas.dropshipping import PublicDropshippingSettingsRead
+from app.schemas.dropshipping import (
+    PublicCatalogPreviewResponse,
+    PublicDropshippingSettingsRead,
+)
 from app.services import dropship_subscription_service, dropshipping_service, public_cache
 
 RequireDropshippingRead = Annotated[User, Depends(require_module_access("dropshipping", "read"))]
@@ -61,6 +64,22 @@ async def get_public_dropshipping_settings(
     return await public_cache.cached_json_response(
         public_cache.DROPSHIPPING_SETTINGS_KEY,
         lambda: dropshipping_service.get_public_settings(db),
+    )
+
+
+@public_router.get("/catalog-preview", response_model=PublicCatalogPreviewResponse)
+@limiter.limit(settings.rate_limit_default)
+async def get_public_dropshipping_catalog_preview(
+    request: Request,
+    db: DbSession,
+    limit: int = Query(default=6, ge=1, le=12),
+) -> Response:
+    """Publicly safe catalog preview: title, image, retail price & estimated profit range."""
+    del request
+    cache_key = f"{public_cache.DROPSHIPPING_CATALOG_PREVIEW_KEY}:{limit}"
+    return await public_cache.cached_json_response(
+        cache_key,
+        lambda: dropshipping_service.list_public_catalog_preview(db, limit=limit),
     )
 
 

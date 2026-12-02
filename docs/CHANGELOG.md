@@ -2,6 +2,14 @@
 
 Newest first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 5A — Public Dropshipping Landing Settings, Launch Mode / TBD Plans & Safe Catalog Preview (`feat/p5a-landing`, 2026-12-02). Done (not live).** Additive migration `0128_p5a_landing.py` (`down_revision = "0127"`, single Alembic head `0128`).
+  - Added additive columns on `dropshipping_settings` (`approval_review_time_bn/en`, `launch_mode_enabled`, `launch_mode_note_bn/en`, `calc_example_title_bn/en`, `calc_example_retail_price`, `calc_example_profit_min`, `calc_example_profit_max`) and `dropshipper_plans.is_price_tbd`.
+  - Extended `GET /api/v1/public/dropshipping/settings` with the admin-configurable review time, launch mode, RTO policy summary, calculator example, and real counts (`active_catalog_count`, plus `active_partners_count` only when `>= 10`).
+  - Added rate-limited, 60s Redis-cached `GET /api/v1/public/dropshipping/catalog-preview` (`PublicCatalogPreviewItem`) exposing ONLY `id`, `title`, `image`, `retail_price`, `estimated_profit_min`, and `estimated_profit_max` (rounded profit range; never `cost_price`, `dropship_price`, stock, or internal fields).
+  - Updated `DropshippingSettingsRead`/`Update` and `DropshipperPlanRead`/`AdminDropshipperPlanUpdate`, plus unit tests in `tests/test_p5a_landing.py`.
+  - Files touched: `alembic/versions/0128_p5a_landing.py`, `app/models/dropshipping.py`, `app/models/dropshipper_subscription.py`, `app/schemas/dropshipping.py`, `app/schemas/dropshipper_subscription.py`, `app/services/public_cache.py`, `app/services/dropshipping_service.py`, `app/services/dropship_subscription_service.py`, `app/api/v1/endpoints/dropshipper_billing.py`, `tests/test_p5a_landing.py`, `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`, `docs/BUSINESS_LOGIC.md`, `docs/API.md`, `docs/TODO.md`, `docs/HANDOFF.md`.
+  - Frontend (`implesia-mart`): `feat/p5a-landing` Bangla-first `/dropshipping` landing page with বাংলা/EN toggle, earnings calculator, live catalog preview, launch mode / TBD plans, payout timeline, FAQ JSON-LD, hreflang, and sitemap entry.
+
 - **Pin the single Alembic head assertion to `0127` (2026-12-02).** `test_alembic_0126_single_head_and_upgrade_downgrade` now expects the single head `['0127']`. The `0126` upgrade, downgrade, ancestor, and `down_revision` checks are unchanged. No API or frontend change.
   - Files: `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`.
 
