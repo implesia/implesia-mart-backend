@@ -2,6 +2,9 @@
 
 Newest first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Pin the single Alembic head assertion to `0127` (2026-12-02).** `test_alembic_0126_single_head_and_upgrade_downgrade` now expects the single head `['0127']`. The `0126` upgrade, downgrade, ancestor, and `down_revision` checks are unchanged. No API or frontend change.
+  - Files: `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`.
+
 - **Phase 2 — Reusable Async Email Service, Password Reset & Email Verification (2026-12-02). Done (not live).** Additive migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single Alembic head `0127`).
   - Added nullable `users.email_verified_at` and new table `user_auth_tokens` (stores only SHA-256 hash of 32+ byte random tokens, bound to `user_id`, `purpose` (`password_reset` | `email_verification`), `target_email`, `expires_at`, `used_at`, `revoked_at`, `requested_ip`).
   - Added `app/services/email_service.py`: async SMTP sender (`aiosmtplib`) using existing `SMTP_*` / `EMAIL_FROM*` config (`SMTP_PASSWORD` upgraded to `SecretStr`), timeouts (`SMTP_TIMEOUT_SECONDS`), background sending, secret-free error logs, and a central bilingual (`bn`/`en`) text + HTML template registry (`password_reset`, `password_changed`, `email_verification`; future steps register plan reminders here). Unconfigured `SMTP_HOST` skips safely (and prints the link to console in `local` environment only). Gmail SMTP daily limit (~500 emails/day on standard Gmail) documented in `.env.example` and docs.
