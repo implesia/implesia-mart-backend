@@ -1538,3 +1538,17 @@ Protected by dynamic RBAC module `orders` (`read` for GET routes; `write` for PO
 | --- | --- | --- | --- | --- |
 | GET | `/api/v1/public/dropshipping/settings` | public (rate-limited, 60s Redis cache) | — | `PublicDropshippingSettingsRead` (`enabled`, `registration_fee`, `payout_unlock_days`, `min_withdrawal_amount`, `require_cod_reconciled`, `payout_methods`) |
 | POST | `/api/v1/public/stores/{slug}/orders` | public (rate-limited + Turnstile fail-closed in production) | `PublicStoreOrderCreateRequest` (now accepts `turnstile_token`), `Idempotency-Key` header | `201 PublicStoreOrderCreateResponse` (`400 turnstile_failed` on missing/invalid token) |
+
+## `dropshipper` & `admin/dropshipping` — Private KYC / NID Storage (Phase 0B)
+
+All private KYC endpoints return `Cache-Control: no-store`. Raw storage keys and legacy `nid_front_url`/`nid_back_url` columns are never exposed.
+
+| Method | Path | Access | Request body / Query | Response |
+| --- | --- | --- | --- | --- |
+| POST | `/api/v1/dropshipper/profile/upload` | signed-in user (rate-limited `RATE_LIMIT_KYC_UPLOADS`) | multipart `file`, form `field` (`shop_logo` \| `nid_front` \| `nid_back`) | `DropshipperUploadResponse` (`field`, `url` (`null` for NIDs), `upload_token`, `preview_url`, `expires_at`) |
+| POST | `/api/v1/dropshipper/apply` | signed-in user | `DropshipperApplyRequest` (`nid_front_token`, `nid_back_token`; extra fields rejected 422) | `DropshipperProfileRead` (`has_nid_front`, `has_nid_back`, `has_legacy_unmigrated_nid`) |
+| GET | `/api/v1/dropshipper/me/nid-urls` | signed-in owner | — | `DropshipperNidSignedUrlsRead` (`nid_front_url`, `nid_back_url`, `expires_at`, `expires_in_seconds <= 600`, `has_legacy_unmigrated_nid`) |
+| GET | `/api/v1/admin/dropshipping/partners/{profile_id}/nid-urls` | staff (`dropshipping:read`) | — | `DropshipperNidSignedUrlsRead` (`expires_in_seconds <= 600`) |
+| GET | `/api/v1/dropshipper/kyc-files/signed` | signed HMAC token (dev/test only; 404 in prod or when R2 is active) | `token` query param | image bytes (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`) |
+
+Stable error codes: `kyc_storage_not_configured` (503), `nid_upload_not_allowed` (403), `invalid_kyc_file_type` (422), `kyc_file_too_large` (422), `invalid_kyc_token` (422), `kyc_link_expired` (403).

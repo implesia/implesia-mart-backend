@@ -1,5 +1,13 @@
 # Daily Handoff & Cross-Device Sync — 2026-12-01
 
+## Phase 0B — Private NID / KYC storage (`feat/p0b-private-kyc`)
+
+- Migration `0125` (`down_revision = "0124"`, single head `0125`) adds nullable `nid_front_key` and `nid_back_key` on `dropshipper_profiles`. Legacy `nid_front_url`/`nid_back_url` columns remain intact for safe rollback but are never written or returned.
+- NID photos go only to `S3_PRIVATE_BUCKET` (optional `KYC_S3_*` credentials fall back to `S3_*`) or local non-public `PRIVATE_MEDIA_ROOT` outside `MEDIA_ROOT` in dev/test. Production refuses NID uploads with `503 kyc_storage_not_configured` if unconfigured.
+- Signed URLs (strictly `<= 600s`) are served only via `GET /api/v1/admin/dropshipping/partners/{profile_id}/nid-urls` (`dropshipping:read`) and `GET /api/v1/dropshipper/me/nid-urls` (owner-only).
+- Migration script: `uv run python -m scripts.migrate_public_nid_to_private` (dry-run default) and `--apply` (verifies every copy before updating DB keys; never deletes public originals; outputs `public_originals_for_later_deletion`).
+- Cross-repo: frontend branch `feat/p0b-private-kyc` consumes `nid_front_token`/`nid_back_token` and the signed URL endpoints. Ship both branches together.
+
 ## Phase 0A-2: Partner storefront Turnstile, white-label isolation & public settings (`feat/p0a-checkout-copy`)
 
 - No Alembic migration of its own. After the storefront publish merge, the single head is `0124` (`down_revision = "0123"`).
