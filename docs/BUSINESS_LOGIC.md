@@ -11,6 +11,17 @@ Rules enforced by the API, per feature. Code locations are given so the rule can
 - Users and audit events need `superadmin`.
 - Shoppers may browse and check out as guests (guest carts use the `X-Cart-Token` header) or sign in with a `customer` role account (`Authorization: Bearer …`) for persistent account carts, order history, notifications, and verified product reviews.
 
+## Email service, password reset & email verification
+
+Code: `app/services/email_service.py`, `app/services/auth_token_service.py`, `app/models/auth_token.py`, `app/api/v1/endpoints/customer_auth.py`.
+
+- **Reusable async SMTP sender**: uses `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` (`SecretStr`), `SMTP_TLS`, `SMTP_TIMEOUT_SECONDS`, `EMAIL_FROM`, `EMAIL_FROM_NAME`. Sends in FastAPI background tasks and never logs SMTP credentials or raw tokens. When `SMTP_HOST` is unset, sending is skipped safely; only `ENVIRONMENT=local` prints the reset/verify link to the console. All templates live in `email_service.EMAIL_TEMPLATES` with bilingual (`bn` default, `en` opt-in) plain-text + HTML renderers.
+- **Gmail daily sending limit**: standard Gmail SMTP + App Password accounts are limited to ~500 emails/day (Google Workspace ~2,000/day). Move to a dedicated transactional SMTP provider before daily volume approaches ~400/day.
+- **Forgot password (`POST /api/v1/customer/auth/forgot-password`)**: accepts email or phone + Turnstile token; rate-limited per IP (`RATE_LIMIT_PASSWORD_RESET_IP`, default `5/hour`) and per normalized identifier (`RATE_LIMIT_PASSWORD_RESET_IDENTIFIER`, default `3/hour`). Always returns the exact same generic 200 response with a timing floor so account existence and email presence cannot be enumerated. Staff/admin accounts (`STAFF_ROLES`) are strictly out of scope (no token created, no email sent).
+- **Single-use hashed tokens (`user_auth_tokens`)**: tokens have ≥32 random bytes (`secrets.token_urlsafe(32)`), only the SHA-256 hex digest is stored, expiry defaults to `PASSWORD_RESET_TOKEN_TTL_MINUTES` (30 min) for reset and `EMAIL_VERIFICATION_TOKEN_TTL_MINUTES` (1440 min) for verification, issuing a new token revokes all older unused tokens of the same `(user_id, purpose)`, and using a token marks `used_at` (single use).
+- **Reset completion (`POST /api/v1/customer/auth/reset-password`)**: enforces existing password policy (6–72 chars), updates password hash, marks token used, revokes ALL active user sessions and refresh tokens (`refresh_token_service.revoke_user_sessions`), records `PASSWORD_RESET_COMPLETED` audit event, and sends a bilingual `password_changed` email with Asia/Dhaka timestamp.
+- **Email on file & verification**: registering with an email schedules a verification email; changing or clearing email via `PATCH /api/v1/customer/profile` resets `users.email_verified_at = NULL`; `POST /api/v1/dropshipper/apply` requires an email either already on `user.email` or supplied in the apply payload (`422 email_required_for_dropshipper`).
+
 ## Errors contract
 
 - Default error body: `{"error": {"code", "message", "details"}}`.

@@ -1,3 +1,15 @@
+# Daily Handoff & Cross-Device Sync — 2026-12-02
+
+## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
+
+- Migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`): adds nullable `users.email_verified_at` and `user_auth_tokens` table (SHA-256 token hashes only).
+- `app/services/email_service.py`: async `aiosmtplib` sender with central bilingual (`bn`/`en`) text + HTML template registry (`password_reset`, `password_changed`, `email_verification`; future steps add plan reminders here). Unconfigured `SMTP_HOST` skips safely (`ENVIRONMENT=local` prints console link only). Gmail SMTP limit: ~500 emails/day.
+- `app/services/auth_token_service.py` + `app/api/v1/endpoints/customer_auth.py`: forgot-password (generic 200, timing floor, Turnstile, IP + identifier rate limits, staff excluded), reset-password (single-use, full session revocation, `password_changed` email), and email verification.
+- Dropshipper apply (`POST /api/v1/dropshipper/apply`) requires email on account or in payload (`422 email_required_for_dropshipper`).
+- Cross-repo: ship with frontend `feat/p2-email-password-reset`.
+
+---
+
 # Daily Handoff & Cross-Device Sync — 2026-12-01
 
 ## Dropship Order Routing (`feat/dropship-order-routing`)

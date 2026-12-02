@@ -42,6 +42,9 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     email: Mapped[str | None] = mapped_column(String(320), unique=True, index=True, nullable=True)
+    email_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     phone: Mapped[str | None] = mapped_column(String(20), nullable=True)
     district: Mapped[str | None] = mapped_column(String(80), nullable=True)
     area: Mapped[str | None] = mapped_column(String(120), nullable=True)

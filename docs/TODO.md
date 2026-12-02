@@ -20,6 +20,11 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Inventory ledger & opening stock (`0093`), sales reports (`0094`), coupons (`0096`), orders desk (`0097`), order print/tracking (`0098`), storefront SEO (`0099`), customer auth/notifications/reviews (`0102`–`0104`), SaaS accounting & superadmin safe deletion (`0105`), dynamic RBAC (`0106`–`0108`), customer phone report & courier check cache (`0109`), real-time WebSocket + Redis Pub/Sub & Direct Communication Engine (`0110`), Web Push notifications (`0111`), Meta CAPI match quality, and Turnstile checkout verification.
 
+## Done (not live) — Phase 2 email service, password reset & email verification (2026-12-02)
+
+- Additive migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`) adds `users.email_verified_at` and `user_auth_tokens`.
+- Reusable async SMTP email service (`app/services/email_service.py`) with bilingual `bn`/`en` template registry, forgot/reset password with Turnstile + rate limits + full session revocation, email verification, and required email for dropshipper applications. Note Gmail SMTP ~500/day limit. Ship with frontend `feat/p2-email-password-reset`.
+
 ## Done (not live) — Dropship order routing & single alert (2026-12-01)
 
 - Additive migration `0126_dropship_order_routing.py` (`down_revision = "0125"`) adds auto-forward lock columns on `dropshipper_profiles` and `implesia_alerted_at`/`forwarded_source` on `orders`.

@@ -40,6 +40,16 @@ Generated from the FastAPI routers (`app/api/v1/router.py` and `app/api/v1/endpo
 | GET | `/metrics` | metrics token (setting `METRICS_TOKEN`) | Prometheus metrics |
 | GET, HEAD | `/media/{folder}/{name}` | public | With R2 configured, `307` to `MEDIA_PUBLIC_BASE_URL/{folder}/{name}`. Otherwise the file on disk. Stored values stay `/media/...`. |
 
+## Customer Password Reset & Email Verification (`/api/v1/customer/...`)
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| POST | `/customer/auth/forgot-password` | public | Body `{identifier, turnstile_token?}`. Rate-limited per IP + per identifier; Turnstile verified. Always returns identical generic `200 {message}`. Staff accounts out of scope. |
+| GET | `/customer/auth/reset-password/validate` | public | Query `?token=...`. Returns `{valid, expires_at}` without consuming token. |
+| POST | `/customer/auth/reset-password` | public | Body `{token, new_password}`. Single-use; revokes all user sessions & refresh tokens; sends bilingual `password_changed` email. |
+| POST | `/customer/email/send-verification` | signed-in customer | Rate-limited. Sends one-time verification link (`{sent, already_verified, message}`). `422 email_required` if no email on profile. |
+| POST | `/customer/auth/verify-email` | public | Body `{token}`. Consumes one-time link and sets `users.email_verified_at`. |
+
 ## Realtime WebSocket & Tickets
 
 Short-lived single-use tickets authenticate WebSocket connections without putting JWTs in query strings or holding PostgreSQL sessions open inside the WebSocket loop.

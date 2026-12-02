@@ -50,6 +50,7 @@ class CustomerProfileRead(BaseModel):
     full_name: str
     phone: str | None = None
     email: str | None = None
+    email_verified_at: datetime | None = None
     district: str | None = None
     area: str | None = None
     address: str | None = None
@@ -98,6 +99,43 @@ class CustomerProfileUpdate(BaseModel):
 class CustomerPasswordChangeRequest(BaseModel):
     current_password: str = Field(min_length=1, max_length=72)
     new_password: str = Field(min_length=6, max_length=72)
+
+
+class ForgotPasswordRequest(BaseModel):
+    identifier: str = Field(min_length=3, max_length=320)
+    turnstile_token: str | None = Field(default=None, max_length=2048)
+
+    @field_validator("identifier")
+    @classmethod
+    def _clean_identifier(cls, v: str) -> str:
+        cleaned = v.strip()
+        if len(cleaned) < 3:
+            raise ValueError("Enter a valid phone number or email address")
+        return cleaned
+
+
+class ForgotPasswordResponse(BaseModel):
+    message: str
+
+
+class ResetTokenValidationResponse(BaseModel):
+    valid: bool
+    expires_at: datetime | None = None
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=256)
+    new_password: str = Field(min_length=6, max_length=72)
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=256)
+
+
+class EmailVerificationSendResponse(BaseModel):
+    sent: bool
+    already_verified: bool = False
+    message: str
 
 
 class CustomerOrderItemSummary(BaseModel):
@@ -165,6 +203,7 @@ class CustomerDashboardStats(BaseModel):
     customer_name: str
     phone: str | None = None
     email: str | None = None
+    email_verified_at: datetime | None = None
 
 
 class NotificationRead(BaseModel):
