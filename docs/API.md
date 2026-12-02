@@ -1546,7 +1546,7 @@ Protected by dynamic RBAC module `orders` (`read` for GET routes; `write` for PO
 
 | Method | Path | Access | Request body / Headers | Response |
 | --- | --- | --- | --- | --- |
-| GET | `/api/v1/public/dropshipping/settings` | public (rate-limited, 60s Redis cache) | — | `PublicDropshippingSettingsRead` (`enabled`, `registration_fee`, `payout_unlock_days`, `min_withdrawal_amount`, `require_cod_reconciled`, `payout_methods`) |
+| GET | `/api/v1/public/dropshipping/settings` | public (rate-limited, 60s Redis cache) | — | `PublicDropshippingSettingsRead` (`enabled`, `registration_fee`, `payout_unlock_days`, `min_withdrawal_amount`, `require_cod_reconciled`, `show_home_dual_strip`, `approval_review_time_bn/en`, `payout_methods`) |
 | POST | `/api/v1/public/stores/{slug}/orders` | public (rate-limited + Turnstile fail-closed in production) | `PublicStoreOrderCreateRequest` (now accepts `turnstile_token`), `Idempotency-Key` header | `201 PublicStoreOrderCreateResponse` (`400 turnstile_failed` on missing/invalid token) |
 
 ## `dropshipper` & `admin/dropshipping` — Private KYC / NID Storage (Phase 0B)

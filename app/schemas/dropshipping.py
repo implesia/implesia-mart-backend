@@ -32,6 +32,9 @@ class DropshippingSettingsRead(BaseModel):
     rto_fixed_fee: int
     platform_fee_percent: int
     packaging_fee_flat: int
+    show_home_dual_strip: bool = True
+    approval_review_time_bn: str = "২৪–৪৮ ঘণ্টার মধ্যে অ্যাডমিন যাচাই"
+    approval_review_time_en: str = "Admin review within 24–48 hours"
     updated_at: datetime
 
 
@@ -50,6 +53,9 @@ class DropshippingSettingsUpdate(BaseModel):
     rto_fixed_fee: int | None = Field(default=None, ge=0, le=10_000)
     platform_fee_percent: int | None = Field(default=None, ge=0, le=100)
     packaging_fee_flat: int | None = Field(default=None, ge=0, le=10_000)
+    show_home_dual_strip: bool | None = None
+    approval_review_time_bn: str | None = Field(default=None, max_length=160)
+    approval_review_time_en: str | None = Field(default=None, max_length=160)
 
 
 class DropshippingSettingsSummary(BaseModel):
@@ -63,6 +69,9 @@ class DropshippingSettingsSummary(BaseModel):
     rto_fixed_fee: int
     platform_fee_percent: int
     packaging_fee_flat: int
+    show_home_dual_strip: bool = True
+    approval_review_time_bn: str = "২৪–৪৮ ঘণ্টার মধ্যে অ্যাডমিন যাচাই"
+    approval_review_time_en: str = "Admin review within 24–48 hours"
 
 
 class PublicDropshippingSettingsRead(BaseModel):
@@ -73,6 +82,9 @@ class PublicDropshippingSettingsRead(BaseModel):
     payout_unlock_days: int
     min_withdrawal_amount: int
     require_cod_reconciled: bool
+    show_home_dual_strip: bool = True
+    approval_review_time_bn: str = "২৪–৪৮ ঘণ্টার মধ্যে অ্যাডমিন যাচাই"
+    approval_review_time_en: str = "Admin review within 24–48 hours"
     payout_methods: list[PayoutMethod] = Field(
         default_factory=lambda: [
             PayoutMethod.BKASH,

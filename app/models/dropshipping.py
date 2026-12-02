@@ -149,6 +149,21 @@ class DropshippingSettings(TimestampMixin, Base):
     packaging_fee_flat: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
+    show_home_dual_strip: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    approval_review_time_bn: Mapped[str] = mapped_column(
+        String(160),
+        nullable=False,
+        default="২৪–৪৮ ঘণ্টার মধ্যে অ্যাডমিন যাচাই",
+        server_default="২৪–৪৮ ঘণ্টার মধ্যে অ্যাডমিন যাচাই",
+    )
+    approval_review_time_en: Mapped[str] = mapped_column(
+        String(160),
+        nullable=False,
+        default="Admin review within 24–48 hours",
+        server_default="Admin review within 24–48 hours",
+    )
 
 
 class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):

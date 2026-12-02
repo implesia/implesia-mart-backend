@@ -20,6 +20,10 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Inventory ledger & opening stock (`0093`), sales reports (`0094`), coupons (`0096`), orders desk (`0097`), order print/tracking (`0098`), storefront SEO (`0099`), customer auth/notifications/reviews (`0102`–`0104`), SaaS accounting & superadmin safe deletion (`0105`), dynamic RBAC (`0106`–`0108`), customer phone report & courier check cache (`0109`), real-time WebSocket + Redis Pub/Sub & Direct Communication Engine (`0110`), Web Push notifications (`0111`), Meta CAPI match quality, and Turnstile checkout verification.
 
+## Done (not live) — Phase 5B home dual strip toggle & review time (`feat/p5b-nav-signup`, 2026-12-02)
+
+- Additive migration `0128_p5b_nav_signup.py` (`down_revision = "0127"`, single head `0128`) adds `show_home_dual_strip`, `approval_review_time_bn`, and `approval_review_time_en` on `dropshipping_settings`. Ship with frontend `feat/p5b-nav-signup`.
+
 ## Done (not live) — Phase 2 email service, password reset & email verification (2026-12-02)
 
 - Additive migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`) adds `users.email_verified_at` and `user_auth_tokens`.

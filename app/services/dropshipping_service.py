@@ -179,6 +179,9 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         rto_fixed_fee=row.rto_fixed_fee,
         platform_fee_percent=row.platform_fee_percent,
         packaging_fee_flat=row.packaging_fee_flat,
+        show_home_dual_strip=row.show_home_dual_strip,
+        approval_review_time_bn=row.approval_review_time_bn,
+        approval_review_time_en=row.approval_review_time_en,
         updated_at=row.updated_at,
     )
 
@@ -195,6 +198,9 @@ def _settings_summary(row: DropshippingSettings) -> DropshippingSettingsSummary:
         rto_fixed_fee=row.rto_fixed_fee,
         platform_fee_percent=row.platform_fee_percent,
         packaging_fee_flat=row.packaging_fee_flat,
+        show_home_dual_strip=row.show_home_dual_strip,
+        approval_review_time_bn=row.approval_review_time_bn,
+        approval_review_time_en=row.approval_review_time_en,
     )
 
 
@@ -221,6 +227,9 @@ async def get_public_settings(db: AsyncSession) -> PublicDropshippingSettingsRea
         payout_unlock_days=row.payout_unlock_days,
         min_withdrawal_amount=row.min_withdrawal_amount,
         require_cod_reconciled=row.require_cod_reconciled,
+        show_home_dual_strip=row.show_home_dual_strip,
+        approval_review_time_bn=row.approval_review_time_bn,
+        approval_review_time_en=row.approval_review_time_en,
     )
 
 

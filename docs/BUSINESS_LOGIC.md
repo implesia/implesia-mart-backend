@@ -22,6 +22,13 @@ Code: `app/services/email_service.py`, `app/services/auth_token_service.py`, `ap
 - **Reset completion (`POST /api/v1/customer/auth/reset-password`)**: enforces existing password policy (6–72 chars), updates password hash, marks token used, revokes ALL active user sessions and refresh tokens (`refresh_token_service.revoke_user_sessions`), records `PASSWORD_RESET_COMPLETED` audit event, and sends a bilingual `password_changed` email with Asia/Dhaka timestamp.
 - **Email on file & verification**: registering with an email schedules a verification email; changing or clearing email via `PATCH /api/v1/customer/profile` resets `users.email_verified_at = NULL`; `POST /api/v1/dropshipper/apply` requires an email either already on `user.email` or supplied in the apply payload (`422 email_required_for_dropshipper`).
 
+## Storefront dropshipping entry & apply review time (Phase 5B)
+
+Code: `app/models/dropshipping.py`, `app/schemas/dropshipping.py`, `app/services/dropshipping_service.py`.
+
+- `dropshipping_settings.show_home_dual_strip` (default `true`) controls whether the storefront home page displays the two-part retail/dropshipping strip below the hero. Admin updates are audited and invalidate `pub:dropshipping:settings`.
+- `dropshipping_settings.approval_review_time_bn` and `approval_review_time_en` are returned in public and partner settings so the apply pending screen displays live admin-configured review expectations.
+
 ## Errors contract
 
 - Default error body: `{"error": {"code", "message", "details"}}`.

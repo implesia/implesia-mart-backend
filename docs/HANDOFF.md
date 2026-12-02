@@ -1,5 +1,11 @@
 # Daily Handoff & Cross-Device Sync — 2026-12-02
 
+## Phase 5B — Home Dual Strip Toggle & Review Time (`feat/p5b-nav-signup`)
+
+- Migration `0128_p5b_nav_signup.py` (`down_revision = "0127"`, single head `0128`): adds `show_home_dual_strip` (default `true`) and `approval_review_time_bn/en` on `dropshipping_settings`.
+- Exposed on admin settings read/update (audited + invalidates `pub:dropshipping:settings`), partner settings summary, and public settings.
+- Cross-repo: ship with frontend `feat/p5b-nav-signup`. No new env vars required.
+
 ## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
 
 - Migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`): adds nullable `users.email_verified_at` and `user_auth_tokens` table (SHA-256 token hashes only).

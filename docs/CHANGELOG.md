@@ -2,6 +2,13 @@
 
 Newest first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 5B — Home Dual Strip Admin Toggle & Pending Review Time (`feat/p5b-nav-signup`, 2026-12-02). Done (not live).** Additive migration `0128_p5b_nav_signup.py` (`down_revision = "0127"`, single Alembic head `0128`).
+  - Added additive columns on `dropshipping_settings`: `show_home_dual_strip` (default `true`), `approval_review_time_bn`, and `approval_review_time_en`.
+  - Exposed all three fields in `DropshippingSettingsRead`, `DropshippingSettingsUpdate` (audited + invalidates public cache), `DropshippingSettingsSummary`, and `PublicDropshippingSettingsRead`.
+  - Added unit test in `tests/test_p5b_nav_signup.py`.
+  - Files touched: `alembic/versions/0128_p5b_nav_signup.py`, `app/models/dropshipping.py`, `app/schemas/dropshipping.py`, `app/services/dropshipping_service.py`, `tests/test_p5b_nav_signup.py`, `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`, `docs/BUSINESS_LOGIC.md`, `docs/API.md`, `docs/TODO.md`, `docs/HANDOFF.md`.
+  - Frontend (`implesia-mart`): `feat/p5b-nav-signup` — non-duplicating built-in "ড্রপশিপিং" nav/footer links (CMS untouched), admin-toggleable home two-part strip below hero, dual-path Register + Login context banner, and 3-step Apply wizard with draft save & pending next-steps screen.
+
 - **Pin the single Alembic head assertion to `0127` (2026-12-02).** `test_alembic_0126_single_head_and_upgrade_downgrade` now expects the single head `['0127']`. The `0126` upgrade, downgrade, ancestor, and `down_revision` checks are unchanged. No API or frontend change.
   - Files: `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`.
 
