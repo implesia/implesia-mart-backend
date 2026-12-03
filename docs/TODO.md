@@ -36,6 +36,10 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Additive migration `0132_dropship_inventory_reports.py` (`down_revision = "0131"`, single head `0132`) adds low-stock notification/lead-day settings and `dropship_catalog_import_batches`.
 - Added `/api/v1/admin/dropshipping/inventory/*` (demand vs stock, per-partner products, held awaiting-partner orders, `.xlsx` exports, validated catalog import + one-click undo) and strict out-of-stock storefront guard. Ship with frontend `feat/dropship-inventory-reports`.
+## Done (not live) — Phase 4B Dropshipper Portal UX (2026-12-02)
+
+- Additive migration `0133_p4b_portal_ux.py` (`down_revision = "0132"`, single head `0133`) adds onboarding checklist fields, help video URL setting, and payout account change requests.
+- Added `/api/v1/dropshipper/onboarding*`, `/catalog/bulk-add`, `/orders/bulk-confirm`, `/billing/history`, and `/wallet/payout-account-change`. Ship with frontend `feat/p4b-portal-ux`.
 
 ## Done (not live) — Phase 2 email service, password reset & email verification (2026-12-02)
 

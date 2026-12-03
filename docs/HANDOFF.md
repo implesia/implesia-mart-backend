@@ -25,6 +25,11 @@
 - Mounted `/api/v1/admin/dropshipping/inventory/*` (demand vs stock, per-partner products, held awaiting-partner orders, `.xlsx` exports, and validated catalog Excel template/preview/confirm/undo).
 - Partner storefront checkout (`public_create_order`) now rejects out-of-stock Implesia items (`409 out_of_stock`).
 - Cross-repo: ship with frontend `feat/dropship-inventory-reports`. No new env vars.
+## Phase 4B — Dropshipper Portal UX (`feat/p4b-portal-ux`)
+
+- Migration `0133_p4b_portal_ux.py` (`down_revision = "0132"`, single head `0133`): adds `dropshipping_settings.onboarding_help_video_url`, `dropshipper_profiles.onboarding_dismissed_at` / `onboarding_store_shared_at`, and `dropshipper_payout_account_change_requests`.
+- Mounted `/api/v1/dropshipper/onboarding*`, `/catalog/bulk-add`, `/orders/bulk-confirm`, `/billing/history`, and `/wallet/payout-account-change`.
+- Cross-repo: ship with frontend `feat/p4b-portal-ux`. No new env vars.
 
 ## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
 

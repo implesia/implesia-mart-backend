@@ -75,6 +75,7 @@ from app.models.dropshipper_subscription import (
 from app.models.dropshipping import (
     DropshipCatalogImportBatch,
     DropshipperAdminNote,
+    DropshipperPayoutAccountChangeRequest,
     DropshipperPayoutRequest,
     DropshipperProfile,
     DropshipperStatus,
@@ -240,6 +241,7 @@ __all__ = [
     "DropshipperWalletTransaction",
     "DropshipperAccountEvent",
     "DropshipperAdminNote",
+    "DropshipperPayoutAccountChangeRequest",
     "DropshipperPayoutRequest",
     "DropshipperSubscriptionPeriod",
     "DropshipperTopupRequest",

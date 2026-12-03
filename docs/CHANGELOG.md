@@ -44,6 +44,17 @@ New entries first. Every task adds an entry: date, what changed, files touched, 
   - Files touched: `alembic/versions/0132_dropship_inventory_reports.py`, `app/models/dropshipping.py`, `app/models/__init__.py`, `app/schemas/dropshipping.py`, `app/schemas/dropship_inventory.py`, `app/services/dropshipping_service.py`, `app/services/dropshipper_store_service.py`, `app/services/dropship_inventory_report_service.py`, `app/api/v1/endpoints/admin_dropship_inventory.py`, `app/api/v1/router.py`, `tests/test_dropship_inventory_reports.py`, `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`, `docs/BUSINESS_LOGIC.md`, `docs/API.md`, `docs/TODO.md`, `docs/HANDOFF.md`.
   - Frontend (`implesia-mart`): Admin `/admin/dropshipping/inventory` page with tabs for Demand vs Stock, Partner Products, Stock Held by Awaiting-Partner Orders, and Dropship Catalog Excel Import (template + preview + confirm + one-click undo), plus `.xlsx` downloads and low-stock notification setting.
 
+- **Phase 4B — Dropshipper Portal UX Backend (`feat/p4b-portal-ux`, 2026-12-02). Done (not live).** Additive migration `0133_p4b_portal_ux.py` (`down_revision = "0132"`, single head `0133`).
+  - Added `dropshipping_settings.onboarding_help_video_url`, `dropshipper_profiles.onboarding_dismissed_at` / `onboarding_store_shared_at`, and table `dropshipper_payout_account_change_requests`.
+  - Added partner-owned endpoints (`app/api/v1/endpoints/dropshipper_portal_ux.py`, `app/services/dropshipper_portal_ux_service.py`):
+    - `GET /api/v1/dropshipper/onboarding`, `POST /onboarding/dismiss`, `POST /onboarding/mark-shared` (7-step live checklist + admin-configured help video URL).
+    - `POST /api/v1/dropshipper/catalog/bulk-add` (bulk add catalog items with suggested selling prices).
+    - `POST /api/v1/dropshipper/orders/bulk-confirm` (bulk confirm & send `pending_partner` orders to Implesia).
+    - `GET /api/v1/dropshipper/billing/history` (unified partner payment & wallet subscription history matching admin).
+    - `GET / POST /api/v1/dropshipper/wallet/payout-account-change` (partner payout account change requests).
+  - Files touched: `alembic/versions/0133_p4b_portal_ux.py`, `app/models/dropshipping.py`, `app/models/__init__.py`, `app/schemas/dropshipping.py`, `app/schemas/dropshipper_portal_ux.py`, `app/services/dropshipping_service.py`, `app/services/dropshipper_portal_ux_service.py`, `app/api/v1/endpoints/dropshipper_portal_ux.py`, `app/api/v1/router.py`, `tests/test_p4b_portal_ux.py`, `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`, `docs/BUSINESS_LOGIC.md`, `docs/API.md`, `docs/TODO.md`, `docs/HANDOFF.md`.
+  - Frontend (`implesia-mart`): simplified two-group portal sidebar (`মূল` + collapsible `আরও টুলস`), Dashboard onboarding checklist + help video, Catalog bulk add + share kit, Orders bulk confirm + auto-forward indicator, Billing payment history, and Wallet visual timeline + payout account change request.
+
 - **Pin the single Alembic head assertion to `0127` (2026-12-02).** `test_alembic_0126_single_head_and_upgrade_downgrade` now expects the single head `['0127']`. The `0126` upgrade, downgrade, ancestor, and `down_revision` checks are unchanged. No API or frontend change.
   - Files: `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`.
 

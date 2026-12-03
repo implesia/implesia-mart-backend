@@ -200,6 +200,7 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         notify_partners_on_low_stock=bool(row.notify_partners_on_low_stock),
         low_stock_threshold=int(row.low_stock_threshold),
         default_reorder_lead_days=int(row.default_reorder_lead_days),
+        onboarding_help_video_url=row.onboarding_help_video_url,
         updated_at=row.updated_at,
     )
 
@@ -225,6 +226,7 @@ def _settings_summary(row: DropshippingSettings) -> DropshippingSettingsSummary:
         launch_free_mode=row.launch_free_mode,
         launch_notice_days=row.launch_notice_days,
         launch_free_ends_at=row.launch_free_ends_at,
+        onboarding_help_video_url=row.onboarding_help_video_url,
     )
 
 

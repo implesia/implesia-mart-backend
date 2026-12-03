@@ -1631,3 +1631,14 @@ All endpoints require RBAC `dropshipping:read` (GET) or `dropshipping:write` (PO
 - `POST /catalog-import/confirm` — Apply validated rows atomically and store undo snapshot.
 - `GET /catalog-import/batches` — List recent confirmed import batches.
 - `POST /catalog-import/batches/{batch_id}/undo` — One-click undo restoring previous values.
+## Phase 4B — Dropshipper Portal UX (`/api/v1/dropshipper/*`)
+
+All endpoints require an authenticated, approved dropshipper.
+
+- `GET /api/v1/dropshipper/onboarding` — 7-step onboarding checklist + progress + `help_video_url`.
+- `POST /api/v1/dropshipper/onboarding/dismiss` — Dismiss checklist.
+- `POST /api/v1/dropshipper/onboarding/mark-shared` — Mark store link shared.
+- `POST /api/v1/dropshipper/catalog/bulk-add` — Bulk add Implesia catalog products to store.
+- `POST /api/v1/dropshipper/orders/bulk-confirm` — Bulk confirm & send `pending_partner` orders.
+- `GET /api/v1/dropshipper/billing/history` — Partner's payment & wallet subscription history.
+- `GET / POST /api/v1/dropshipper/wallet/payout-account-change` — List/submit payout account change requests.

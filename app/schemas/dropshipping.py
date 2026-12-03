@@ -45,6 +45,7 @@ class DropshippingSettingsRead(BaseModel):
     notify_partners_on_low_stock: bool = False
     low_stock_threshold: int = 5
     default_reorder_lead_days: int = 7
+    onboarding_help_video_url: str | None = None
     updated_at: datetime
 
 
@@ -73,6 +74,7 @@ class DropshippingSettingsUpdate(BaseModel):
     notify_partners_on_low_stock: bool | None = None
     low_stock_threshold: int | None = Field(default=None, ge=0, le=1000)
     default_reorder_lead_days: int | None = Field(default=None, ge=1, le=90)
+    onboarding_help_video_url: str | None = Field(default=None, max_length=500)
 
 
 class DropshippingSettingsSummary(BaseModel):
@@ -93,6 +95,7 @@ class DropshippingSettingsSummary(BaseModel):
     launch_free_mode: bool = False
     launch_notice_days: int = 14
     launch_free_ends_at: datetime | None = None
+    onboarding_help_video_url: str | None = None
 
 
 class PublicDropshippingSettingsRead(BaseModel):
