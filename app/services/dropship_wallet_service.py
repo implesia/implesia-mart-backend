@@ -262,9 +262,13 @@ async def on_dropship_order_delivered(db: AsyncSession, order: Order) -> bool:
         msg += " Congratulations — you have been promoted to Trusted Seller tier!"
         msg_bn += " অভিনন্দন — আপনি Trusted Seller হিসেবে উন্নীত হয়েছেন!"
 
-    await notification_service.create_dropshipper_notification(
+    from app.services import dropship_notification_service
+
+    await dropship_notification_service.notify_partner_event(
         db,
-        order.dropshipper_id,
+        profile=profile,
+        user_id=order.dropshipper_id,
+        category="money_payouts",
         title=f"Profit Credited: ৳{profit}",
         message=msg,
         title_bn=f"প্রফিট যোগ হয়েছে: ৳{profit}",
@@ -273,6 +277,7 @@ async def on_dropship_order_delivered(db: AsyncSession, order: Order) -> bool:
         order_id=order.id,
         order_number=order.number,
         url="/dropshipper/wallet",
+        is_money_event=True,
         commit=False,
     )
     return True
@@ -342,9 +347,13 @@ async def on_dropship_order_returned(db: AsyncSession, order: Order) -> bool:
     await db.flush()
 
     if rto_inserted:
-        await notification_service.create_dropshipper_notification(
+        from app.services import dropship_notification_service
+
+        await dropship_notification_service.notify_partner_event(
             db,
-            order.dropshipper_id,
+            profile=profile,
+            user_id=order.dropshipper_id,
+            category="money_payouts",
             title=f"RTO Fee Deducted: ৳{rto_fee}",
             message=(
                 f"Order #{order.number} was returned. ৳{rto_fee} RTO fee has been deducted "
@@ -359,7 +368,17 @@ async def on_dropship_order_returned(db: AsyncSession, order: Order) -> bool:
             order_id=order.id,
             order_number=order.number,
             url="/dropshipper/wallet",
+            is_money_event=True,
             commit=False,
+        )
+        await dropship_notification_service.maybe_notify_wallet_below_limit(
+            db,
+            profile=profile,
+            max_negative_limit=abs(int(settings.negative_wallet_limit)),
+        )
+        await dropship_notification_service.maybe_alert_admin_partner_rto(
+            db,
+            profile=profile,
         )
     return rto_inserted
 
@@ -581,6 +600,46 @@ async def create_payout_request(
 
     await db.commit()
     await db.refresh(payout)
+
+    from app.services import dropship_notification_service
+
+    await dropship_notification_service.notify_admin_dropship_event(
+        db,
+        event_type="payout_requested",
+        title=f"Payout Request: ৳{payout.amount} ({profile.shop_name})",
+        body=(
+            f"{profile.shop_name} requested ৳{payout.amount} via "
+            f"{payout.payout_method.upper()} ({payout.payout_account_number})."
+        ),
+        telegram_lines=[
+            f"Shop: {profile.shop_name} ({profile.shop_phone})",
+            f"Amount: ৳{payout.amount}",
+            f"Method: {payout.payout_method.upper()} ({payout.payout_account_number})",
+        ],
+        admin_path="/admin/dropshipping/payouts",
+        entity_id=str(payout.id),
+    )
+    await dropship_notification_service.notify_partner_event(
+        db,
+        profile=profile,
+        user_id=user.id,
+        category="money_payouts",
+        title=f"Payout Requested: ৳{payout.amount}",
+        message=(
+            f"Your withdrawal request of ৳{payout.amount} to "
+            f"{payout.payout_method.upper()} ({payout.payout_account_number}) is pending review."
+        ),
+        title_bn=f"পেআউট অনুরোধ জমা হয়েছে: ৳{payout.amount}",
+        message_bn=(
+            f"আপনার ৳{payout.amount} উত্তোলনের অনুরোধ "
+            f"({payout.payout_method.upper()} - {payout.payout_account_number}) "
+            "পর্যালোচনার অপেক্ষায় আছে।"
+        ),
+        notif_type="dropshipper_payout",
+        url="/dropshipper/wallet",
+        is_money_event=True,
+        commit=True,
+    )
     return _payout_to_read(payout)
 
 
@@ -635,6 +694,25 @@ async def create_topup_request(
     db.add(topup)
     await db.commit()
     await db.refresh(topup)
+
+    from app.services import dropship_notification_service
+
+    await dropship_notification_service.notify_admin_dropship_event(
+        db,
+        event_type="topup_requested",
+        title=f"Wallet Top-Up Request: ৳{topup.amount} ({profile.shop_name})",
+        body=(
+            f"{profile.shop_name} submitted a ৳{topup.amount} top-up via "
+            f"{topup.payment_method} (TrxID: {topup.transaction_id})."
+        ),
+        telegram_lines=[
+            f"Shop: {profile.shop_name} ({profile.shop_phone})",
+            f"Amount: ৳{topup.amount} via {topup.payment_method}",
+            f"Sender: {topup.sender_number} · TrxID: {topup.transaction_id}",
+        ],
+        admin_path="/admin/dropshipping/topups",
+        entity_id=str(topup.id),
+    )
     return _topup_to_read(topup)
 
 
@@ -771,9 +849,13 @@ async def admin_mark_payout_paid(
             "transaction_id": payout.transaction_id,
         },
     )
-    await notification_service.create_dropshipper_notification(
+    from app.services import dropship_notification_service
+
+    await dropship_notification_service.notify_partner_event(
         db,
-        payout.dropshipper_id,
+        profile=profile,
+        user_id=payout.dropshipper_id,
+        category="money_payouts",
         title=f"Payout Paid: ৳{payout.amount}",
         message=(
             f"Your withdrawal of ৳{payout.amount} has been sent to "
@@ -786,6 +868,7 @@ async def admin_mark_payout_paid(
         ),
         notif_type="dropshipper_payout",
         url="/dropshipper/wallet",
+        is_money_event=True,
         commit=False,
     )
     await db.commit()
@@ -846,9 +929,13 @@ async def admin_reject_payout(
             "reason": payout.admin_note,
         },
     )
-    await notification_service.create_dropshipper_notification(
+    from app.services import dropship_notification_service
+
+    await dropship_notification_service.notify_partner_event(
         db,
-        payout.dropshipper_id,
+        profile=profile,
+        user_id=payout.dropshipper_id,
+        category="money_payouts",
         title=f"Payout Rejected: ৳{payout.amount}",
         message=(
             f"Your withdrawal of ৳{payout.amount} was rejected ({payout.admin_note}) "
@@ -861,6 +948,7 @@ async def admin_reject_payout(
         ),
         notif_type="dropshipper_payout",
         url="/dropshipper/wallet",
+        is_money_event=True,
         commit=False,
     )
     await db.commit()
@@ -966,9 +1054,13 @@ async def admin_approve_topup(
             "transaction_id": topup.transaction_id,
         },
     )
-    await notification_service.create_dropshipper_notification(
+    from app.services import dropship_notification_service
+
+    await dropship_notification_service.notify_partner_event(
         db,
-        topup.dropshipper_id,
+        profile=profile,
+        user_id=topup.dropshipper_id,
+        category="money_payouts",
         title=f"Wallet Top-Up Approved: ৳{topup.amount}",
         message=(
             f"Your top-up of ৳{topup.amount} (TrxID: {topup.transaction_id}) has been "
@@ -981,6 +1073,7 @@ async def admin_approve_topup(
         ),
         notif_type="dropshipper_topup",
         url="/dropshipper/wallet",
+        is_money_event=True,
         commit=False,
     )
     await db.commit()
@@ -1020,15 +1113,23 @@ async def admin_reject_topup(
             "reason": topup.admin_note,
         },
     )
-    await notification_service.create_dropshipper_notification(
+    from app.services import dropship_notification_service
+
+    partner_profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == topup.dropshipper_id)
+    )
+    await dropship_notification_service.notify_partner_event(
         db,
-        topup.dropshipper_id,
+        profile=partner_profile,
+        user_id=topup.dropshipper_id,
+        category="money_payouts",
         title=f"Wallet Top-Up Rejected: ৳{topup.amount}",
         message=f"Your top-up of ৳{topup.amount} was rejected: {topup.admin_note}.",
         title_bn=f"ওয়ালেট টপ-আপ বাতিল: ৳{topup.amount}",
         message_bn=f"আপনার ৳{topup.amount} টপ-আপ বাতিল করা হয়েছে: {topup.admin_note}।",
         notif_type="dropshipper_topup",
         url="/dropshipper/wallet",
+        is_money_event=True,
         commit=False,
     )
     await db.commit()

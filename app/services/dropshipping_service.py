@@ -47,11 +47,15 @@ from app.schemas.dropshipping import (
     DropshippingSettingsRead,
     DropshippingSettingsSummary,
     DropshippingSettingsUpdate,
+    PartnerNotificationPreferencesRead,
+    PartnerNotificationPreferencesUpdate,
+    PartnerNotificationPrefItem,
     PublicDropshippingSettingsRead,
 )
 from app.services import (
     audit_service,
     category_service,
+    dropship_notification_service,
     image_storage,
     notification_service,
     permission_service,
@@ -361,6 +365,7 @@ async def apply_dropshipper(
         existing.bank_branch = payload.bank_branch
         await db.commit()
         await db.refresh(existing)
+        await _notify_application_submitted(db, existing, is_reapply=True)
         return _profile_read(existing)
 
     nid_front_key = (
@@ -405,7 +410,49 @@ async def apply_dropshipper(
     db.add(profile)
     await db.commit()
     await db.refresh(profile)
+    await _notify_application_submitted(db, profile, is_reapply=False)
     return _profile_read(profile)
+
+
+async def _notify_application_submitted(
+    db: AsyncSession,
+    profile: DropshipperProfile,
+    *,
+    is_reapply: bool,
+) -> None:
+    label = "Re-application" if is_reapply else "New dropshipper application"
+    await dropship_notification_service.notify_admin_dropship_event(
+        db,
+        event_type="application_submitted",
+        title=f"{label}: {profile.shop_name}",
+        body=f"{profile.shop_name} ({profile.shop_phone}) submitted a partner application.",
+        telegram_lines=[
+            f"Shop: {profile.shop_name}",
+            f"Phone: {profile.shop_phone}",
+            f"Type: {'Re-application' if is_reapply else 'New application'}",
+        ],
+        admin_path=f"/admin/dropshipping/partners/{profile.id}",
+        entity_id=str(profile.id),
+    )
+    await dropship_notification_service.notify_partner_event(
+        db,
+        profile=profile,
+        user_id=profile.user_id,
+        category="account_security",
+        title="Dropshipper application received",
+        message=(
+            f"We received your partner application for {profile.shop_name}. "
+            "Our team will review it shortly."
+        ),
+        title_bn="ড্রপশিপার আবেদন গ্রহণ করা হয়েছে",
+        message_bn=(
+            f"{profile.shop_name}-এর জন্য আপনার পার্টনার আবেদন সফলভাবে জমা হয়েছে। "
+            "আমাদের টিম শীঘ্রই এটি যাচাই করবে।"
+        ),
+        notif_type="dropshipper_application",
+        url="/dropshipper/apply",
+        commit=True,
+    )
 
 
 async def upload_partner_asset(
@@ -573,14 +620,118 @@ async def update_profile(
             f"Auto-forward is locked by admin.{reason_suffix}",
             code="auto_forward_locked",
         )
+    payout_fields = {
+        "payout_method",
+        "payout_account_number",
+        "payout_account_name",
+        "bank_name",
+        "bank_branch",
+    }
+    payout_changed = False
     for key, value in updates.items():
         if key == "payout_method" and value is not None:
-            setattr(profile, key, value.value if isinstance(value, PayoutMethod) else str(value))
+            new_val = value.value if isinstance(value, PayoutMethod) else str(value)
+            if new_val != profile.payout_method:
+                payout_changed = True
+            setattr(profile, key, new_val)
         else:
+            if key in payout_fields and getattr(profile, key) != value:
+                payout_changed = True
             setattr(profile, key, value)
+    if payout_changed:
+        profile.payout_account_change_pending = True
     await db.commit()
     await db.refresh(profile)
+
+    if payout_changed:
+        await dropship_notification_service.notify_admin_dropship_event(
+            db,
+            event_type="payout_account_changed",
+            title=f"Payout account changed: {profile.shop_name}",
+            body=(
+                f"{profile.shop_name} updated payout details to "
+                f"{profile.payout_method.upper()} ({profile.payout_account_number})."
+            ),
+            telegram_lines=[
+                f"Shop: {profile.shop_name} ({profile.shop_phone})",
+                f"Method: {profile.payout_method.upper()}",
+                f"Account: {profile.payout_account_number}",
+            ],
+            admin_path=f"/admin/dropshipping/partners/{profile.id}",
+            entity_id=str(profile.id),
+        )
+        await dropship_notification_service.notify_partner_event(
+            db,
+            profile=profile,
+            user_id=profile.user_id,
+            category="account_security",
+            title="Payout account updated",
+            message=(
+                f"Your payout account was updated to {profile.payout_method.upper()} "
+                f"({profile.payout_account_number}). If you did not make this change, "
+                "contact Implesia support immediately."
+            ),
+            title_bn="পেআউট অ্যাকাউন্ট আপডেট হয়েছে",
+            message_bn=(
+                f"আপনার পেআউট অ্যাকাউন্ট {profile.payout_method.upper()} "
+                f"({profile.payout_account_number})-এ আপডেট করা হয়েছে। "
+                "আপনি এটি না করে থাকলে এখনই ইমপ্লেসিয়া সাপোর্টে যোগাযোগ করুন।"
+            ),
+            notif_type="dropshipper_account_change",
+            url="/dropshipper/settings",
+            commit=True,
+        )
     return _profile_read(profile)
+
+
+async def get_notification_preferences(
+    db: AsyncSession,
+    user: User,
+) -> PartnerNotificationPreferencesRead:
+    profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
+    )
+    if profile is None:
+        raise NotFoundError("Dropshipper profile not found")
+    items = dropship_notification_service.preferences_response_payload(
+        profile.notification_preferences
+    )
+    return PartnerNotificationPreferencesRead(
+        items=[PartnerNotificationPrefItem(**item) for item in items]
+    )
+
+
+async def update_notification_preferences(
+    db: AsyncSession,
+    user: User,
+    payload: PartnerNotificationPreferencesUpdate,
+) -> PartnerNotificationPreferencesRead:
+    profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
+    )
+    if profile is None:
+        raise NotFoundError("Dropshipper profile not found")
+    current = dropship_notification_service.resolve_partner_preferences(
+        profile.notification_preferences
+    )
+    for item in payload.items:
+        if item.category in dropship_notification_service.LOCKED_CATEGORIES:
+            continue
+        if item.in_app is not None:
+            current[item.category]["in_app"] = item.in_app
+        if item.push is not None:
+            current[item.category]["push"] = item.push
+    # Always re-enforce locked categories before persisting.
+    normalized = dropship_notification_service.resolve_partner_preferences(current)
+    profile.notification_preferences = normalized
+    await db.commit()
+    await db.refresh(profile)
+    items = dropship_notification_service.preferences_response_payload(
+        profile.notification_preferences
+    )
+    return PartnerNotificationPreferencesRead(
+        items=[PartnerNotificationPrefItem(**item) for item in items]
+    )
 
 
 def _extract_catalog_media(product: Product) -> list[DropshipperCatalogMediaItem]:

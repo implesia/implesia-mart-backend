@@ -739,6 +739,37 @@ async def upsert_public_incomplete_checkout(
     db.add(row)
     await db.commit()
     await db.refresh(row)
+
+    # Task 3: incomplete-checkout alert ONLY if the partner's effective plan allows it.
+    from app.services import dropship_notification_service, dropship_subscription_service
+
+    effective = await dropship_subscription_service.resolve_effective_plan(
+        db, store.dropshipper_id
+    )
+    if effective.plan.allow_incomplete_recovery:
+        profile = await db.scalar(
+            select(DropshipperProfile).where(DropshipperProfile.user_id == store.dropshipper_id)
+        )
+        cust_label = row.customer_name or row.phone
+        await dropship_notification_service.notify_partner_event(
+            db,
+            profile=profile,
+            user_id=store.dropshipper_id,
+            category="incomplete_checkouts",
+            title=f"Incomplete checkout captured: {cust_label}",
+            message=(
+                f"{cust_label} ({row.phone}) started checkout (~৳{int(row.estimated_total)}) "
+                "on your storefront without completing the order."
+            ),
+            title_bn=f"অসম্পূর্ণ চেকআউট: {cust_label}",
+            message_bn=(
+                f"{cust_label} ({row.phone}) আপনার স্টোরফ্রন্টে (~৳{int(row.estimated_total)}) "
+                "চেকআউট শুরু করে অর্ডার সম্পন্ন করেননি।"
+            ),
+            notif_type="dropshipper_incomplete",
+            url="/dropshipper/orders/incomplete",
+            commit=True,
+        )
     return PublicIncompleteCheckoutResponse(id=row.id, status=row.status)
 
 

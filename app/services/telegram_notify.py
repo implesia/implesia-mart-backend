@@ -582,3 +582,73 @@ def schedule_unanswered_chat_fallback(
     )
     _fallback_tasks.add(task)
     task.add_done_callback(_fallback_tasks.discard)
+
+
+def dropship_chat_ids() -> list[str]:
+    """Chat IDs for dropshipping admin alerts; falls back to TELEGRAM_CHAT_IDS."""
+    return list(settings.telegram_dropship_chat_ids or settings.telegram_chat_ids)
+
+
+def dropship_enabled() -> bool:
+    """True when bot token and at least one dropship (or fallback) chat ID exist."""
+    token = settings.telegram_bot_token.get_secret_value().strip()
+    return bool(token and dropship_chat_ids())
+
+
+async def send_dropship_admin_alert(
+    *,
+    event_key: str,
+    title: str,
+    lines: list[str],
+    admin_path: str | None = None,
+) -> bool:
+    """Send a formatted HTML dropshipping admin alert to Telegram."""
+    if not dropship_enabled():
+        return False
+    body_lines = [f"<b>{escape_html(title)}</b>", *(escape_html(line) for line in lines if line)]
+    base = settings.admin_base_url.strip().rstrip("/")
+    if base and admin_path:
+        path = admin_path if admin_path.startswith("/") else f"/{admin_path}"
+        body_lines.append(f'<a href="{_escape_attr(f"{base}{path}")}">Open in Admin</a>')
+    await send_message(
+        event_key,
+        "\n".join(body_lines),
+        chat_ids=dropship_chat_ids(),
+    )
+    return True
+
+
+def schedule_dropship_admin_alert(
+    background: BackgroundTasks | None,
+    *,
+    event_key: str,
+    title: str,
+    lines: list[str],
+    admin_path: str | None = None,
+) -> None:
+    """Queue a dropshipping admin Telegram alert via BackgroundTasks or event loop."""
+    if not dropship_enabled():
+        return
+    if background is not None:
+        background.add_task(
+            send_dropship_admin_alert,
+            event_key=event_key,
+            title=title,
+            lines=lines,
+            admin_path=admin_path,
+        )
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(
+        send_dropship_admin_alert(
+            event_key=event_key,
+            title=title,
+            lines=lines,
+            admin_path=admin_path,
+        )
+    )
+    _fallback_tasks.add(task)
+    task.add_done_callback(_fallback_tasks.discard)

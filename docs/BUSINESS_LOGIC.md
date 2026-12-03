@@ -21,6 +21,33 @@ Code: `app/services/email_service.py`, `app/services/auth_token_service.py`, `ap
 - **Single-use hashed tokens (`user_auth_tokens`)**: tokens have ≥32 random bytes (`secrets.token_urlsafe(32)`), only the SHA-256 hex digest is stored, expiry defaults to `PASSWORD_RESET_TOKEN_TTL_MINUTES` (30 min) for reset and `EMAIL_VERIFICATION_TOKEN_TTL_MINUTES` (1440 min) for verification, issuing a new token revokes all older unused tokens of the same `(user_id, purpose)`, and using a token marks `used_at` (single use).
 - **Reset completion (`POST /api/v1/customer/auth/reset-password`)**: enforces existing password policy (6–72 chars), updates password hash, marks token used, revokes ALL active user sessions and refresh tokens (`refresh_token_service.revoke_user_sessions`), records `PASSWORD_RESET_COMPLETED` audit event, and sends a bilingual `password_changed` email with Asia/Dhaka timestamp.
 - **Email on file & verification**: registering with an email schedules a verification email; changing or clearing email via `PATCH /api/v1/customer/profile` resets `users.email_verified_at = NULL`; `POST /api/v1/dropshipper/apply` requires an email either already on `user.email` or supplied in the apply payload (`422 email_required_for_dropshipper`).
+## Dropshipping notification matrix (Phase 3A)
+
+Code: `app/services/dropship_notification_service.py`, `app/services/dropship_routing_service.py`, `app/services/telegram_notify.py`, `app/services/ws_manager.py`.
+
+Admin Telegram alerts use `TELEGRAM_DROPSHIP_CHAT_IDS` (falling back to `TELEGRAM_CHAT_IDS`). Staff Web Push targets users with `dropshipping:read` RBAC. Staff realtime events publish to `rt:staff:dropshipping` (`dropshipping.alert`). Partner notifications use the partner's preferred language (`bn` default, `en` opt-in). Order routing alerts remain owned by `dropship_routing_service.py` and are unchanged. Retail alerts remain unchanged.
+
+| Event / Trigger | Audience | Channels | Preference Category | Notes |
+| --- | --- | --- | --- | --- |
+| New storefront order (auto-forward ON & guards pass) | Implesia Admin + Partner | Admin: 1 Telegram (`DROPSHIP`, `auto-forwarded`) + Staff Push + `rt:staff:orders`; Partner: In-app + Realtime + Push | Order routing (`dropship_routing_service`) | Atomic claim via `orders.implesia_alerted_at`. |
+| New storefront order (OFF / locked / guard failed) | Partner only (0 Implesia alerts) | Partner: In-app + Realtime + Push (deep link Confirm & Send) | Order routing (`dropship_routing_service`) | Excluded from Implesia new-order/packing queues. |
+| Partner confirms & sends order / Offline order | Implesia Admin | 1 Telegram (`DROPSHIP`, `partner-confirmed` / `partner-offline`) + Staff Push + `rt:staff:orders` | Order routing (`dropship_routing_service`) | Atomic claim prevents duplicates. |
+| Application / re-application submitted | Admin + Partner | Admin: Telegram + `dropshipping:read` Push + `rt:staff:dropshipping`; Partner: In-app + Realtime + Push | `account_security` (locked ON) | Increments `pending_applications` badge. |
+| Partner approved / rejected / suspended / reactivated | Partner | In-app + Realtime + Push | `account_security` (locked ON) | Handled in `dropshipping_service`. |
+| Order status (`confirmed`, `packed`, `shipped`, `cancelled`) | Partner | In-app + Realtime + Push | `order_updates` (toggleable) | Retail orders unaffected; white-label guard active. |
+| Order `delivered` (profit credited) | Partner | In-app + Realtime + Push + Money Email (if SMTP) | `money_payouts` (locked ON) | Single fire from `on_dropship_order_delivered`. |
+| Order `returned` (RTO deducted) | Partner | In-app + Realtime + Push + Money Email (if SMTP) | `money_payouts` (locked ON) | Single fire from `on_dropship_order_returned`. |
+| Wallet below negative limit | Partner | In-app + Realtime + Push + Money Email (if SMTP) | `money_payouts` (locked ON) | Fires when `available_balance < negative_wallet_limit`. |
+| Partner RTO above threshold | Admin | Telegram + `dropshipping:read` Push + `rt:staff:dropshipping` | Admin alert | Default `>= 35%` over `>= 5` resolved orders; 24h cooldown (`rto_alert_last_sent_at`). |
+| Payout requested | Admin + Partner | Admin: Telegram + Push + Realtime; Partner: In-app + Realtime + Push + Money Email | `money_payouts` (locked ON) | Increments `pending_payouts` badge. |
+| Payout paid / rejected | Partner | In-app + Realtime + Push + Money Email (if SMTP) | `money_payouts` (locked ON) | — |
+| Top-up requested | Admin | Telegram + `dropshipping:read` Push + `rt:staff:dropshipping` | Admin alert | Increments `pending_topups` badge. |
+| Top-up approved / rejected | Partner | In-app + Realtime + Push + Money Email (if SMTP) | `money_payouts` (locked ON) | — |
+| Plan payment submitted | Admin | Telegram + `dropshipping:read` Push + `rt:staff:dropshipping` | Admin alert | Increments `pending_plan_payments` badge. |
+| Plan payment approved / rejected | Partner | In-app + Realtime + Push + Money Email (if SMTP) | `money_payouts` (locked ON) | — |
+| Payout account changed | Admin + Partner | Admin: Telegram + Push + Realtime; Partner: In-app + Realtime + Push | `account_security` (locked ON) | Sets `payout_account_change_pending=true` (`pending_account_changes` badge). |
+| Storefront published | Admin | Telegram + `dropshipping:read` Push + `rt:staff:dropshipping` | Admin alert | Fires on first publish (`not was_published`). |
+| Incomplete storefront checkout | Partner | In-app + Realtime + Push | `incomplete_checkouts` (toggleable) | Only fires on new capture AND only if `effective.plan.allow_incomplete_recovery` is true. |
 
 ## Errors contract
 

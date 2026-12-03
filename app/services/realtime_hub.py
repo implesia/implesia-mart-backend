@@ -27,6 +27,7 @@ logger = get_logger(__name__)
 RT_CHANNEL_PATTERN = "rt:*"
 STAFF_ORDERS_CHANNEL = "rt:staff:orders"
 STAFF_COMMUNICATION_CHANNEL = "rt:staff:communication"
+STAFF_DROPSHIPPING_CHANNEL = "rt:staff:dropshipping"
 
 ChannelDispatcher = Callable[[str, dict[str, Any]], Awaitable[None]]
 

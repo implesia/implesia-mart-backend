@@ -1650,4 +1650,14 @@ async def update_order(
         await notification_service.create_order_status_notification(
             db, loaded, status_changed_to, language=payload.notification_language
         )
+    if (
+        status_changed_to is not None
+        and loaded.dropshipper_id is not None
+        and status_changed_to.lower() in {"confirmed", "packed", "shipped", "cancelled"}
+    ):
+        from app.services import dropship_notification_service
+
+        await dropship_notification_service.notify_partner_order_status(
+            db, loaded, status_changed_to, commit=True
+        )
     return await present(db, loaded, with_activity=True)

@@ -670,3 +670,51 @@ class AdminWalletAdjustRequest(BaseModel):
         if value == 0:
             raise ValueError("Adjustment amount cannot be zero")
         return value
+
+
+class AdminDropshippingBadgesRead(BaseModel):
+    pending_applications: int
+    pending_payouts: int
+    pending_topups: int
+    pending_plan_payments: int
+    pending_account_changes: int
+    awaiting_partner_orders: int
+    total: int
+
+
+class PartnerNotificationPrefItem(BaseModel):
+    category: Literal[
+        "order_updates",
+        "incomplete_checkouts",
+        "store_updates",
+        "money_payouts",
+        "account_security",
+    ]
+    in_app: bool
+    push: bool
+    email: bool
+    locked: bool
+
+
+class PartnerNotificationPreferencesRead(BaseModel):
+    items: list[PartnerNotificationPrefItem]
+
+
+class PartnerNotificationPrefPatchItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: Literal[
+        "order_updates",
+        "incomplete_checkouts",
+        "store_updates",
+        "money_payouts",
+        "account_security",
+    ]
+    in_app: bool | None = None
+    push: bool | None = None
+
+
+class PartnerNotificationPreferencesUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[PartnerNotificationPrefPatchItem] = Field(min_length=1, max_length=10)

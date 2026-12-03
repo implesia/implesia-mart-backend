@@ -7,6 +7,12 @@
 - `app/services/auth_token_service.py` + `app/api/v1/endpoints/customer_auth.py`: forgot-password (generic 200, timing floor, Turnstile, IP + identifier rate limits, staff excluded), reset-password (single-use, full session revocation, `password_changed` email), and email verification.
 - Dropshipper apply (`POST /api/v1/dropshipper/apply`) requires email on account or in payload (`422 email_required_for_dropshipper`).
 - Cross-repo: ship with frontend `feat/p2-email-password-reset`.
+## Phase 3A — Dropshipping Notifications, Sidebar Badges & Preferences (`feat/p3a-notifications`)
+
+- Migration `0128_dropship_notification_prefs.py` (`down_revision = "0126"`, single head `0127`; renumber to `0128` if `feat/p2-email-password-reset` merges first).
+- Central service: `app/services/dropship_notification_service.py` + `STAFF_DROPSHIPPING_CHANNEL` (`rt:staff:dropshipping`) + optional `TELEGRAM_DROPSHIP_CHAT_IDS` fallback to `TELEGRAM_CHAT_IDS`.
+- Full notification matrix documented in `docs/BUSINESS_LOGIC.md`. Order routing alerts (`dropship_routing_service.py`) and retail flows untouched.
+- Cross-repo: ship with frontend `feat/p3a-notifications`.
 
 ---
 

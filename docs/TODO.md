@@ -24,6 +24,10 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Additive migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`) adds `users.email_verified_at` and `user_auth_tokens`.
 - Reusable async SMTP email service (`app/services/email_service.py`) with bilingual `bn`/`en` template registry, forgot/reset password with Turnstile + rate limits + full session revocation, email verification, and required email for dropshipper applications. Note Gmail SMTP ~500/day limit. Ship with frontend `feat/p2-email-password-reset`.
+## Done (not live) — Phase 3A dropshipping notifications, badges & preferences (2026-12-02)
+
+- Additive migration `0128_dropship_notification_prefs.py` (`down_revision = "0126"`; renumber to `0128` if P2 merges first) adds `notification_preferences`, `payout_account_change_pending`, and `rto_alert_last_sent_at` on `dropshipper_profiles`.
+- Wired all admin dropshipping alerts (Telegram via `TELEGRAM_DROPSHIP_CHAT_IDS` fallback, `dropshipping:read` Web Push, `rt:staff:dropshipping`), sidebar queue badge counts (`GET /api/v1/admin/dropshipping/badges`), partner lifecycle/money/security notifications, and partner notification preferences (`GET`/`PATCH /api/v1/dropshipper/notification-preferences`). Ship with frontend `feat/p3a-notifications`.
 
 ## Done (not live) — Dropship order routing & single alert (2026-12-01)
 

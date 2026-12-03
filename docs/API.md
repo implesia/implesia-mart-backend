@@ -49,6 +49,13 @@ Generated from the FastAPI routers (`app/api/v1/router.py` and `app/api/v1/endpo
 | POST | `/customer/auth/reset-password` | public | Body `{token, new_password}`. Single-use; revokes all user sessions & refresh tokens; sends bilingual `password_changed` email. |
 | POST | `/customer/email/send-verification` | signed-in customer | Rate-limited. Sends one-time verification link (`{sent, already_verified, message}`). `422 email_required` if no email on profile. |
 | POST | `/customer/auth/verify-email` | public | Body `{token}`. Consumes one-time link and sets `users.email_verified_at`. |
+## Dropshipping Badges & Notification Preferences (Phase 3A)
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| GET | `/admin/dropshipping/badges` | `dropshipping:read` | Pending counts: `pending_applications`, `pending_payouts`, `pending_topups`, `pending_plan_payments`, `pending_account_changes`, `awaiting_partner_orders`, `total`. |
+| GET | `/dropshipper/notification-preferences` | signed-in partner | Returns per-category channel preferences (`order_updates`, `incomplete_checkouts`, `store_updates`, `money_payouts`, `account_security`). |
+| PATCH | `/dropshipper/notification-preferences` | signed-in partner | Updates toggleable categories (`in_app`, `push`); locked categories (`money_payouts`, `account_security`) always remain ON. |
 
 ## Realtime WebSocket & Tickets
 

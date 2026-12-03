@@ -607,6 +607,15 @@ async def bulk_status(
                 target,
                 language=payload.notification_language,
             )
+    if target.lower() in {"confirmed", "packed", "shipped", "cancelled"}:
+        from app.services import dropship_notification_service
+
+        for order_id in changed_ids:
+            loaded_order = await order_service._load(db, order_id)
+            if loaded_order.dropshipper_id is not None:
+                await dropship_notification_service.notify_partner_order_status(
+                    db, loaded_order, target, commit=True
+                )
     return BulkStatusResult(results=results)
 
 

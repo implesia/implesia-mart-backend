@@ -620,6 +620,29 @@ async def create_manual_payment_request(
             .where(DropshipperPlanPaymentRequest.id == req.id)
         )
     ).scalar_one()
+    from app.services import dropship_notification_service
+
+    profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
+    )
+    shop_label = profile.shop_name if profile else user.full_name
+    await dropship_notification_service.notify_admin_dropship_event(
+        db,
+        event_type="plan_payment_submitted",
+        title=f"Plan Payment Submitted: ৳{loaded.amount} ({loaded.plan.name})",
+        body=(
+            f"{shop_label} submitted ৳{loaded.amount} for {loaded.plan.name} "
+            f"({loaded.billing_cycle}, TrxID: {loaded.transaction_id})."
+        ),
+        telegram_lines=[
+            f"Shop: {shop_label}",
+            f"Plan: {loaded.plan.name} ({loaded.billing_cycle})",
+            f"Amount: ৳{loaded.amount} via {loaded.payment_method}",
+            f"TrxID: {loaded.transaction_id}",
+        ],
+        admin_path="/admin/dropshipping/plans",
+        entity_id=str(loaded.id),
+    )
     return _to_payment_read(loaded)
 
 
@@ -700,16 +723,30 @@ async def admin_approve_plan_payment(
         billing_cycle=req.billing_cycle,
         auto_renew=True,
     )
-    await notification_service.create_dropshipper_notification(
+    from app.services import dropship_notification_service
+
+    partner_profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == req.dropshipper_id)
+    )
+    await dropship_notification_service.notify_partner_event(
         db,
-        req.dropshipper_id,
+        profile=partner_profile,
+        user_id=req.dropshipper_id,
+        category="money_payouts",
         title=f"{req.plan.name} Plan Payment Approved",
         message=(
             f"Your ৳{req.amount} payment (TrxID: {req.transaction_id}) was approved. "
             f"Your {req.plan.name} ({req.billing_cycle}) plan is now active!"
         ),
+        title_bn=f"{req.plan.name} প্ল্যান পেমেন্ট অনুমোদিত হয়েছে",
+        message_bn=(
+            f"আপনার ৳{req.amount} পেমেন্ট (TrxID: {req.transaction_id}) অনুমোদিত হয়েছে। "
+            f"আপনার {req.plan.name} ({req.billing_cycle}) প্ল্যান এখন সক্রিয়!"
+        ),
         notif_type="dropshipper_subscription",
         url="/dropshipper/billing",
+        is_money_event=True,
+        commit=False,
     )
     await audit_service.record(
         db,
@@ -758,13 +795,26 @@ async def admin_reject_plan_payment(
     req.processed_by = actor.id
     req.processed_at = datetime.now(UTC)
 
-    await notification_service.create_dropshipper_notification(
+    from app.services import dropship_notification_service
+
+    partner_profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == req.dropshipper_id)
+    )
+    await dropship_notification_service.notify_partner_event(
         db,
-        req.dropshipper_id,
+        profile=partner_profile,
+        user_id=req.dropshipper_id,
+        category="money_payouts",
         title="Plan Payment Rejected",
         message=f"Your plan payment (TrxID: {req.transaction_id}) was rejected: {req.admin_note}.",
+        title_bn="প্ল্যান পেমেন্ট বাতিল হয়েছে",
+        message_bn=(
+            f"আপনার প্ল্যান পেমেন্ট (TrxID: {req.transaction_id}) বাতিল করা হয়েছে: {req.admin_note}।"
+        ),
         notif_type="dropshipper_subscription",
         url="/dropshipper/billing",
+        is_money_event=True,
+        commit=False,
     )
     await audit_service.record(
         db,

@@ -15,6 +15,7 @@ from app.schemas.dropshipping import (
     AdminDropshipperPartnerRead,
     AdminDropshipperPayoutListResponse,
     AdminDropshipperTopupListResponse,
+    AdminDropshippingBadgesRead,
     AdminDropshippingOverview,
     AdminPayoutMarkPaidRequest,
     AdminPayoutRejectRequest,
@@ -31,6 +32,7 @@ from app.schemas.dropshipping import (
     DropshippingSettingsUpdate,
 )
 from app.services import (
+    dropship_notification_service,
     dropship_wallet_service,
     dropshipper_hybrid_service,
     dropshipper_store_service,
@@ -41,6 +43,15 @@ router = APIRouter(dependencies=[Depends(no_store)])
 
 RequireDropshippingRead = Annotated[User, Depends(require_module_access("dropshipping", "read"))]
 RequireDropshippingWrite = Annotated[User, Depends(require_module_access("dropshipping", "write"))]
+
+
+@router.get("/badges", response_model=AdminDropshippingBadgesRead)
+async def get_dropshipping_badges(
+    db: DbSession,
+    _actor: RequireDropshippingRead,
+) -> AdminDropshippingBadgesRead:
+    counts = await dropship_notification_service.get_admin_dropshipping_badges(db)
+    return AdminDropshippingBadgesRead(**counts)
 
 
 @router.get("/overview", response_model=AdminDropshippingOverview)
