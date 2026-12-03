@@ -189,6 +189,48 @@ class DropshippingSettings(TimestampMixin, Base):
         Integer, nullable=False, default=7, server_default="7"
     )
     onboarding_help_video_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    approval_review_time_bn: Mapped[str] = mapped_column(
+        String(160),
+        nullable=False,
+        default="২৪–৪৮ ঘণ্টার মধ্যে অ্যাডমিন যাচাই",
+        server_default="২৪–৪৮ ঘণ্টার মধ্যে অ্যাডমিন যাচাই",
+    )
+    approval_review_time_en: Mapped[str] = mapped_column(
+        String(160),
+        nullable=False,
+        default="Admin review within 24–48 hours",
+        server_default="Admin review within 24–48 hours",
+    )
+    launch_mode_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    launch_mode_note_bn: Mapped[str] = mapped_column(
+        String(300), nullable=False, default="", server_default=""
+    )
+    launch_mode_note_en: Mapped[str] = mapped_column(
+        String(300), nullable=False, default="", server_default=""
+    )
+    calc_example_title_bn: Mapped[str] = mapped_column(
+        String(160),
+        nullable=False,
+        default="ওয়্যারলেস ইয়ারবাডস / স্মার্টওয়াচ",
+        server_default="ওয়্যারলেস ইয়ারবাডস / স্মার্টওয়াচ",
+    )
+    calc_example_title_en: Mapped[str] = mapped_column(
+        String(160),
+        nullable=False,
+        default="Wireless Earbuds / Smartwatch",
+        server_default="Wireless Earbuds / Smartwatch",
+    )
+    calc_example_retail_price: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1290, server_default="1290"
+    )
+    calc_example_profit_min: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=220, server_default="220"
+    )
+    calc_example_profit_max: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=350, server_default="350"
+    )
 
 
 class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):

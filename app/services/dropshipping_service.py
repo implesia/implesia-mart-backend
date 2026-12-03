@@ -51,6 +51,8 @@ from app.schemas.dropshipping import (
     PartnerNotificationPreferencesRead,
     PartnerNotificationPreferencesUpdate,
     PartnerNotificationPrefItem,
+    PublicCatalogPreviewItem,
+    PublicCatalogPreviewResponse,
     PublicDropshippingSettingsRead,
 )
 from app.services import (
@@ -201,6 +203,16 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         low_stock_threshold=int(row.low_stock_threshold),
         default_reorder_lead_days=int(row.default_reorder_lead_days),
         onboarding_help_video_url=row.onboarding_help_video_url,
+        approval_review_time_bn=row.approval_review_time_bn,
+        approval_review_time_en=row.approval_review_time_en,
+        launch_mode_enabled=row.launch_mode_enabled,
+        launch_mode_note_bn=row.launch_mode_note_bn,
+        launch_mode_note_en=row.launch_mode_note_en,
+        calc_example_title_bn=row.calc_example_title_bn,
+        calc_example_title_en=row.calc_example_title_en,
+        calc_example_retail_price=row.calc_example_retail_price,
+        calc_example_profit_min=row.calc_example_profit_min,
+        calc_example_profit_max=row.calc_example_profit_max,
         updated_at=row.updated_at,
     )
 
@@ -230,6 +242,16 @@ def _settings_summary(row: DropshippingSettings) -> DropshippingSettingsSummary:
     )
 
 
+def safe_estimated_profit_range(retail_price: int, dropship_price: int) -> tuple[int, int]:
+    """Return a safe rounded estimated profit range without exposing exact wholesale cost."""
+    raw = max(0, int(retail_price) - int(dropship_price))
+    if raw <= 0:
+        return (0, 0)
+    low = max(10, (int(raw * 0.85) // 10) * 10) if raw >= 20 else raw
+    high = max(low, ((int(raw * 1.15) + 9) // 10) * 10) if raw >= 20 else raw
+    return (low, high)
+
+
 async def get_settings_row(db: AsyncSession) -> DropshippingSettings:
     row = await db.get(DropshippingSettings, 1)
     if row is None:
@@ -247,6 +269,24 @@ async def get_settings(db: AsyncSession) -> DropshippingSettingsRead:
 async def get_public_settings(db: AsyncSession) -> PublicDropshippingSettingsRead:
     """Return publicly safe dropshipping settings for the public landing page."""
     row = await get_settings_row(db)
+    active_catalog_count = int(
+        await db.scalar(
+            select(func.count(Product.id)).where(
+                Product.published.is_(True),
+                Product.allow_dropshipping.is_(True),
+                Product.dropship_price.is_not(None),
+            )
+        )
+        or 0
+    )
+    approved_partners = int(
+        await db.scalar(
+            select(func.count(DropshipperProfile.id)).where(
+                DropshipperProfile.status == DropshipperStatus.APPROVED.value
+            )
+        )
+        or 0
+    )
     return PublicDropshippingSettingsRead(
         enabled=row.enabled,
         registration_fee=row.registration_fee,
@@ -255,7 +295,61 @@ async def get_public_settings(db: AsyncSession) -> PublicDropshippingSettingsRea
         require_cod_reconciled=row.require_cod_reconciled,
         launch_free_mode=row.launch_free_mode,
         launch_free_ends_at=row.launch_free_ends_at,
+        rto_charge_mode=RtoChargeMode(row.rto_charge_mode),
+        rto_fixed_fee=row.rto_fixed_fee,
+        approval_review_time_bn=row.approval_review_time_bn,
+        approval_review_time_en=row.approval_review_time_en,
+        launch_mode_enabled=row.launch_mode_enabled,
+        launch_mode_note_bn=row.launch_mode_note_bn,
+        launch_mode_note_en=row.launch_mode_note_en,
+        calc_example_title_bn=row.calc_example_title_bn,
+        calc_example_title_en=row.calc_example_title_en,
+        calc_example_retail_price=row.calc_example_retail_price,
+        calc_example_profit_min=row.calc_example_profit_min,
+        calc_example_profit_max=row.calc_example_profit_max,
+        active_catalog_count=active_catalog_count,
+        active_partners_count=approved_partners if approved_partners >= 10 else None,
     )
+
+
+async def list_public_catalog_preview(
+    db: AsyncSession,
+    *,
+    limit: int = 6,
+) -> PublicCatalogPreviewResponse:
+    """Publicly safe catalog preview: title, image, retail price & estimated profit range only."""
+    safe_limit = max(1, min(int(limit), 12))
+    products = list(
+        (
+            await db.scalars(
+                select(Product)
+                .where(
+                    Product.published.is_(True),
+                    Product.allow_dropshipping.is_(True),
+                    Product.dropship_price.is_not(None),
+                    Product.price > 0,
+                )
+                .order_by(Product.sort_order.asc(), Product.created_at.desc())
+                .limit(safe_limit)
+            )
+        ).all()
+    )
+    items: list[PublicCatalogPreviewItem] = []
+    for p in products:
+        if p.dropship_price is None:
+            continue
+        est_min, est_max = safe_estimated_profit_range(p.price, p.dropship_price)
+        items.append(
+            PublicCatalogPreviewItem(
+                id=p.id,
+                title=p.title,
+                image=p.image_src or None,
+                retail_price=p.price,
+                estimated_profit_min=est_min,
+                estimated_profit_max=est_max,
+            )
+        )
+    return PublicCatalogPreviewResponse(items=items)
 
 
 async def update_settings(

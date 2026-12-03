@@ -36,6 +36,7 @@ class DropshipperPlanRead(BaseModel):
     is_public: bool = True
     highlight_badge: str | None = None
     is_active: bool
+    is_price_tbd: bool = False
     sort_order: int
 
 
@@ -73,6 +74,7 @@ class AdminDropshipperPlanUpdate(BaseModel):
     is_public: bool | None = None
     highlight_badge: str | None = Field(default=None, max_length=60)
     is_active: bool | None = None
+    is_price_tbd: bool | None = None
     sort_order: int | None = Field(default=None, ge=0, le=100)
 
 

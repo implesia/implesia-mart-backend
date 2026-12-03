@@ -27,6 +27,7 @@ SITE_PAYMENT_KEY = "pub:site:payment"
 SITE_SETTINGS_KEY = "pub:site:settings"
 DROPSHIPPING_PLANS_KEY = "pub:dropshipping:plans"
 DROPSHIPPING_SETTINGS_KEY = "pub:dropshipping:settings"
+DROPSHIPPING_CATALOG_PREVIEW_KEY = "pub:dropshipping:catalog-preview"
 
 
 def product_id_key(product_id: uuid.UUID | str) -> str:

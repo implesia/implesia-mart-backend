@@ -40,6 +40,10 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Additive migration `0133_p4b_portal_ux.py` (`down_revision = "0132"`, single head `0133`) adds onboarding checklist fields, help video URL setting, and payout account change requests.
 - Added `/api/v1/dropshipper/onboarding*`, `/catalog/bulk-add`, `/orders/bulk-confirm`, `/billing/history`, and `/wallet/payout-account-change`. Ship with frontend `feat/p4b-portal-ux`.
+## Done (not live) — Phase 5A public dropshipping landing & safe catalog preview (`feat/p5a-landing`, 2026-12-02)
+
+- Additive migration `0134_p5a_landing.py` (`down_revision = "0133"`, single head `0134`) adds landing settings (`approval_review_time_bn/en`, `launch_mode_enabled`, `launch_mode_note_bn/en`, `calc_example_*`) on `dropshipping_settings` and `is_price_tbd` on `dropshipper_plans`.
+- Added rate-limited, cached `GET /api/v1/public/dropshipping/catalog-preview` (safe fields only, never cost/wholesale) and extended `GET /api/v1/public/dropshipping/settings` with live counts & policy text. Ship with frontend `feat/p5a-landing`.
 
 ## Done (not live) — Phase 2 email service, password reset & email verification (2026-12-02)
 

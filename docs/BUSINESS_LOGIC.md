@@ -49,6 +49,14 @@ Admin Telegram alerts use `TELEGRAM_DROPSHIP_CHAT_IDS` (falling back to `TELEGRA
 | Storefront published | Admin | Telegram + `dropshipping:read` Push + `rt:staff:dropshipping` | Admin alert | Fires on first publish (`not was_published`). |
 | Incomplete storefront checkout | Partner | In-app + Realtime + Push | `incomplete_checkouts` (toggleable) | Only fires on new capture AND only if `effective.plan.allow_incomplete_recovery` is true. |
 
+## Public dropshipping landing & safe catalog preview (Phase 5A)
+
+Code: `app/services/dropshipping_service.py`, `app/api/v1/endpoints/dropshipper_billing.py`, `app/models/dropshipping.py`, `app/models/dropshipper_subscription.py`.
+
+- **`GET /api/v1/public/dropshipping/catalog-preview`**: rate-limited and cached 60s in Redis. Returns only published, dropship-enabled products with a strict `PublicCatalogPreviewItem` schema (`id`, `title`, `image`, `retail_price`, `estimated_profit_min`, `estimated_profit_max`). Exact wholesale (`dropship_price`), `cost_price`, stock, and internal fields are never returned; the estimated profit range is rounded into a ±15% band so exact wholesale cost cannot be reverse-engineered.
+- **`GET /api/v1/public/dropshipping/settings`**: exposes admin-configurable `approval_review_time_bn/en`, `launch_mode_enabled`, `launch_mode_note_bn/en`, `rto_charge_mode`/`rto_fixed_fee`, calculator example defaults, real `active_catalog_count`, and `active_partners_count` (only returned when `>= 10` approved partners, otherwise `null`).
+- **Launch mode & TBD prices**: `dropshipper_plans.is_price_tbd` lets admin mark upcoming paid plans as TBD while keeping Starter free.
+
 ## Errors contract
 
 - Default error body: `{"error": {"code", "message", "details"}}`.

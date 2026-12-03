@@ -238,6 +238,7 @@ def _to_plan_read(plan: DropshipperPlan) -> DropshipperPlanRead:
         is_public=plan.is_public,
         highlight_badge=plan.highlight_badge,
         is_active=plan.is_active,
+        is_price_tbd=bool(getattr(plan, "is_price_tbd", False)),
         sort_order=plan.sort_order,
     )
 
