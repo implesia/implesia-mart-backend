@@ -521,6 +521,19 @@ async def publish_my_store(db: AsyncSession, user: User) -> DropshipperStoreRead
             "published_at": store.published_at.isoformat(),
         },
     )
+    if not was_published:
+        from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
+        from app.services import dropship_history_service
+
+        await dropship_history_service.record_account_event(
+            db,
+            dropshipper_id=user.id,
+            event_type=AccountEventType.STORE_PUBLISHED,
+            actor_type=AccountEventActorType.PARTNER,
+            actor_user_id=user.id,
+            status="published",
+            metadata={"store_id": str(store.id), "slug": store.slug},
+        )
     await db.commit()
     await db.refresh(store)
     if not was_published:
@@ -575,6 +588,19 @@ async def unpublish_my_store(db: AsyncSession, user: User) -> DropshipperStoreRe
             "previous_published_at": previous_published_at,
         },
     )
+    if was_published:
+        from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
+        from app.services import dropship_history_service
+
+        await dropship_history_service.record_account_event(
+            db,
+            dropshipper_id=user.id,
+            event_type=AccountEventType.STORE_UNPUBLISHED,
+            actor_type=AccountEventActorType.PARTNER,
+            actor_user_id=user.id,
+            status="unpublished",
+            metadata={"store_id": str(store.id), "slug": store.slug},
+        )
     await db.commit()
     await db.refresh(store)
     updated_readiness = await evaluate_publish_readiness(db, store, profile)
@@ -618,7 +644,17 @@ async def update_my_store(
             metadata={"old_slug": old_slug, "new_slug": payload.slug},
         )
 
-    if payload.template_id is not None:
+    if payload.template_id is not None and payload.template_id.value != store.template_id:
+        if payload.template_id != StoreTemplateId.MODERN_TECH:
+            from app.services import dropship_subscription_service
+
+            eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
+            if eff.plan.max_templates is not None and eff.plan.max_templates <= 1:
+                raise PermissionDeniedError(
+                    "Additional storefront templates require a paid plan. "
+                    "Upgrade on the Billing page.",
+                    code="plan_feature_locked",
+                )
         store.template_id = payload.template_id.value
     if payload.theme_config is not None:
         store.theme_config = payload.theme_config.model_dump()
@@ -650,6 +686,18 @@ async def update_my_store(
                 target_id=str(store.id),
                 metadata={"slug": store.slug, "published_at": now.isoformat()},
             )
+            from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
+            from app.services import dropship_history_service
+
+            await dropship_history_service.record_account_event(
+                db,
+                dropshipper_id=user.id,
+                event_type=AccountEventType.STORE_PUBLISHED,
+                actor_type=AccountEventActorType.PARTNER,
+                actor_user_id=user.id,
+                status="published",
+                metadata={"store_id": str(store.id), "slug": store.slug},
+            )
         elif not payload.is_published and store.is_published:
             previous_published_at = store.published_at.isoformat() if store.published_at else None
             store.is_published = False
@@ -664,6 +712,18 @@ async def update_my_store(
                     "slug": store.slug,
                     "previous_published_at": previous_published_at,
                 },
+            )
+            from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
+            from app.services import dropship_history_service
+
+            await dropship_history_service.record_account_event(
+                db,
+                dropshipper_id=user.id,
+                event_type=AccountEventType.STORE_UNPUBLISHED,
+                actor_type=AccountEventActorType.PARTNER,
+                actor_user_id=user.id,
+                status="unpublished",
+                metadata={"store_id": str(store.id), "slug": store.slug},
             )
 
     await db.commit()

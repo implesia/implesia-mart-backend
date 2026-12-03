@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -15,40 +15,63 @@ class DropshipperPlanRead(BaseModel):
     id: uuid.UUID
     slug: str
     name: str
+    name_bn: str = ""
     description: str
-    monthly_price: int
-    yearly_price: int
+    description_bn: str = ""
+    monthly_price: int | None
+    yearly_price: int | None
+    monthly_price_tbd: bool = False
+    yearly_price_tbd: bool = False
     max_external_products: int | None
     max_monthly_offline_orders: int | None
+    max_templates: int | None = 1
     allow_landing_funnel: bool
     allow_incomplete_recovery: bool
     allow_capi_and_gtm: bool
+    allow_ad_profit_analytics: bool = False
     allow_custom_domain: bool
     allow_own_courier_api: bool
+    allow_priority_support: bool = False
     hide_powered_by: bool
+    is_public: bool = True
+    highlight_badge: str | None = None
     is_active: bool
     sort_order: int
 
 
 class DropshipperPlanListResponse(BaseModel):
     items: list[DropshipperPlanRead]
+    launch_free_mode: bool = False
+    launch_free_active: bool = False
+    launch_free_ends_at: datetime | None = None
+    launch_notice_days: int = 14
+    subscription_grace_days: int = 3
 
 
 class AdminDropshipperPlanUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=2, max_length=80)
+    name_bn: str | None = Field(default=None, max_length=80)
     description: str | None = Field(default=None, max_length=400)
+    description_bn: str | None = Field(default=None, max_length=400)
     monthly_price: int | None = Field(default=None, ge=0, le=1_000_000)
     yearly_price: int | None = Field(default=None, ge=0, le=10_000_000)
+    monthly_price_tbd: bool | None = None
+    yearly_price_tbd: bool | None = None
     max_external_products: int | None = Field(default=None, ge=0, le=100_000)
     max_monthly_offline_orders: int | None = Field(default=None, ge=0, le=1_000_000)
+    max_templates: int | None = Field(default=None, ge=1, le=100)
     allow_landing_funnel: bool | None = None
     allow_incomplete_recovery: bool | None = None
     allow_capi_and_gtm: bool | None = None
+    allow_ad_profit_analytics: bool | None = None
     allow_custom_domain: bool | None = None
     allow_own_courier_api: bool | None = None
+    allow_priority_support: bool | None = None
     hide_powered_by: bool | None = None
+    is_public: bool | None = None
+    highlight_badge: str | None = Field(default=None, max_length=60)
     is_active: bool | None = None
     sort_order: int | None = Field(default=None, ge=0, le=100)
 
@@ -85,6 +108,9 @@ class EffectivePlanResponse(BaseModel):
     order_hold_active: bool = False
     order_hold_started_at: datetime | None = None
     subscription_expiry_policy: str = "downgrade_to_free"
+    launch_free_mode: bool = False
+    launch_free_active: bool = False
+    launch_free_ends_at: datetime | None = None
     subscription_grace_days: int = 3
 
 
@@ -148,3 +174,64 @@ class AutoRenewUpdateRequest(BaseModel):
 class PublicStorePlanFeatures(BaseModel):
     allow_landing_funnel: bool = False
     hide_powered_by: bool = False
+
+
+class DropshipperSubscriptionPeriodRead(BaseModel):
+    id: uuid.UUID
+    dropshipper_id: uuid.UUID
+    plan_id: uuid.UUID
+    plan_slug: str
+    plan_name: str
+    plan_name_bn: str = ""
+    billing_cycle: str
+    period_start: datetime
+    period_end: datetime | None
+    amount: int
+    payment_method: str
+    payment_reference: str | None
+    status: str
+    approved_by: uuid.UUID | None
+    approved_by_name: str | None = None
+    reason: str | None
+    created_at: datetime
+
+
+class DropshipperAccountEventRead(BaseModel):
+    id: uuid.UUID
+    dropshipper_id: uuid.UUID
+    event_type: str
+    actor_type: str
+    actor_user_id: uuid.UUID | None
+    actor_name: str | None = None
+    occurred_at: datetime
+    plan_id: uuid.UUID | None
+    plan_slug: str | None = None
+    plan_name: str | None = None
+    amount: int | None
+    method: str | None
+    reference: str | None
+    status: str | None
+    reason: str | None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class PartnerHistoryResponse(BaseModel):
+    periods: list[DropshipperSubscriptionPeriodRead]
+    events: list[DropshipperAccountEventRead]
+
+
+class AdminGrantSubscriptionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    plan_id: uuid.UUID
+    billing_cycle: Literal["monthly", "yearly"] = "monthly"
+    duration_days: int = Field(default=30, ge=1, le=3650)
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _clean_reason(cls, value: str) -> str:
+        cleaned = clean_line(value, 500)
+        if len(cleaned) < 3:
+            raise ValueError("Reason must be at least 3 characters")
+        return cleaned

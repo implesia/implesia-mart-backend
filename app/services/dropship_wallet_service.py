@@ -18,6 +18,7 @@ from app.core.exceptions import (
 )
 from app.models.audit_event import AuditAction
 from app.models.courier import CourierShipment
+from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
 from app.models.dropshipping import (
     DropshipperPayoutRequest,
     DropshipperProfile,
@@ -57,7 +58,12 @@ from app.schemas.dropshipping import (
     DropshipperWalletTransactionListResponse,
     DropshipperWalletTransactionRead,
 )
-from app.services import audit_service, dropshipping_service, notification_service
+from app.services import (
+    audit_service,
+    dropship_history_service,
+    dropshipping_service,
+    notification_service,
+)
 
 ACTIVE_DROPSHIP_ORDER_STATUSES = ("new", "confirmed", "packed", "shipped")
 
@@ -96,27 +102,21 @@ async def _get_settings(db: AsyncSession) -> DropshippingSettings:
     return row
 
 
-async def _lock_profile_by_user(
-    db: AsyncSession, user_id: uuid.UUID
-) -> DropshipperProfile | None:
+async def _lock_profile_by_user(db: AsyncSession, user_id: uuid.UUID) -> DropshipperProfile | None:
     stmt = select(DropshipperProfile).where(DropshipperProfile.user_id == user_id)
     if not _is_sqlite(db):
         stmt = stmt.with_for_update()
     return (await db.execute(stmt)).scalar_one_or_none()
 
 
-async def _lock_profile_by_id(
-    db: AsyncSession, profile_id: uuid.UUID
-) -> DropshipperProfile | None:
+async def _lock_profile_by_id(db: AsyncSession, profile_id: uuid.UUID) -> DropshipperProfile | None:
     stmt = select(DropshipperProfile).where(DropshipperProfile.id == profile_id)
     if not _is_sqlite(db):
         stmt = stmt.with_for_update()
     return (await db.execute(stmt)).scalar_one_or_none()
 
 
-async def _insert_ledger_tx(
-    db: AsyncSession, tx: DropshipperWalletTransaction
-) -> bool:
+async def _insert_ledger_tx(db: AsyncSession, tx: DropshipperWalletTransaction) -> bool:
     """Insert a wallet ledger row idempotently. Returns False if idempotency_key already exists."""
     existing = await db.scalar(
         select(DropshipperWalletTransaction.id).where(
@@ -546,9 +546,7 @@ async def create_payout_request(
         raise PermissionDeniedError("Only approved dropshippers can request payouts")
 
     if payload.amount < settings.min_withdrawal_amount:
-        raise UnprocessableError(
-            f"Minimum withdrawal amount is ৳{settings.min_withdrawal_amount}"
-        )
+        raise UnprocessableError(f"Minimum withdrawal amount is ৳{settings.min_withdrawal_amount}")
     if profile.available_balance < payload.amount:
         raise UnprocessableError(
             f"Insufficient available balance (৳{profile.available_balance} available)"
@@ -598,6 +596,17 @@ async def create_payout_request(
     profile.available_balance -= payload.amount
     profile.locked_withdrawal_balance += payload.amount
 
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=AccountEventType.PAYOUT_REQUESTED,
+        actor_type=AccountEventActorType.PARTNER,
+        actor_user_id=user.id,
+        amount=payload.amount,
+        method=method,
+        status=PayoutRequestStatus.PENDING.value,
+        metadata={"payout_id": str(payout.id)},
+    )
     await db.commit()
     await db.refresh(payout)
 
@@ -692,6 +701,19 @@ async def create_topup_request(
         status=TopupRequestStatus.PENDING.value,
     )
     db.add(topup)
+    await db.flush()
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=AccountEventType.TOPUP_SUBMITTED,
+        actor_type=AccountEventActorType.PARTNER,
+        actor_user_id=user.id,
+        amount=payload.amount,
+        method=payload.payment_method,
+        reference=payload.transaction_id,
+        status=TopupRequestStatus.PENDING.value,
+        metadata={"topup_id": str(topup.id)},
+    )
     await db.commit()
     await db.refresh(topup)
 
@@ -759,9 +781,7 @@ async def admin_list_payouts(
     if status:
         conds.append(DropshipperPayoutRequest.status == status)
 
-    total = int(
-        await db.scalar(select(func.count(DropshipperPayoutRequest.id)).where(*conds)) or 0
-    )
+    total = int(await db.scalar(select(func.count(DropshipperPayoutRequest.id)).where(*conds)) or 0)
     rows = (
         await db.execute(
             select(DropshipperPayoutRequest, DropshipperProfile, User)
@@ -871,6 +891,19 @@ async def admin_mark_payout_paid(
         is_money_event=True,
         commit=False,
     )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=payout.dropshipper_id,
+        event_type=AccountEventType.PAYOUT_PAID,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        amount=payout.amount,
+        method=payout.payout_method,
+        reference=payout.transaction_id,
+        status=PayoutRequestStatus.PAID.value,
+        reason=payout.admin_note or None,
+        metadata={"payout_id": str(payout.id)},
+    )
     await db.commit()
     await db.refresh(payout)
     return _payout_to_read(payout)
@@ -951,6 +984,18 @@ async def admin_reject_payout(
         is_money_event=True,
         commit=False,
     )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=payout.dropshipper_id,
+        event_type=AccountEventType.PAYOUT_REJECTED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        amount=payout.amount,
+        method=payout.payout_method,
+        status=PayoutRequestStatus.REJECTED.value,
+        reason=payout.admin_note or None,
+        metadata={"payout_id": str(payout.id)},
+    )
     await db.commit()
     await db.refresh(payout)
     return _payout_to_read(payout)
@@ -967,9 +1012,7 @@ async def admin_list_topups(
     if status:
         conds.append(DropshipperTopupRequest.status == status)
 
-    total = int(
-        await db.scalar(select(func.count(DropshipperTopupRequest.id)).where(*conds)) or 0
-    )
+    total = int(await db.scalar(select(func.count(DropshipperTopupRequest.id)).where(*conds)) or 0)
     rows = (
         await db.execute(
             select(DropshipperTopupRequest, DropshipperProfile, User)
@@ -1076,6 +1119,19 @@ async def admin_approve_topup(
         is_money_event=True,
         commit=False,
     )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=topup.dropshipper_id,
+        event_type=AccountEventType.TOPUP_APPROVED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        amount=topup.amount,
+        method=topup.payment_method,
+        reference=topup.transaction_id,
+        status=TopupRequestStatus.APPROVED.value,
+        reason=topup.admin_note or None,
+        metadata={"topup_id": str(topup.id)},
+    )
     await db.commit()
     await db.refresh(topup)
     return _topup_to_read(topup)
@@ -1132,6 +1188,19 @@ async def admin_reject_topup(
         is_money_event=True,
         commit=False,
     )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=topup.dropshipper_id,
+        event_type=AccountEventType.TOPUP_REJECTED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        amount=topup.amount,
+        method=topup.payment_method,
+        reference=topup.transaction_id,
+        status=TopupRequestStatus.REJECTED.value,
+        reason=topup.admin_note or None,
+        metadata={"topup_id": str(topup.id)},
+    )
     await db.commit()
     await db.refresh(topup)
     return _topup_to_read(topup)
@@ -1187,6 +1256,17 @@ async def admin_adjust_wallet(
         notif_type="dropshipper_wallet",
         url="/dropshipper/wallet",
         commit=False,
+    )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=profile.user_id,
+        event_type=AccountEventType.WALLET_ADJUSTED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        amount=payload.amount,
+        status="adjusted",
+        reason=payload.reason.strip(),
+        metadata={"new_available_balance": profile.available_balance},
     )
     await db.commit()
     await db.refresh(profile)

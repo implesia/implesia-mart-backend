@@ -7,6 +7,13 @@
 - Unified `dropship_expiry_service.evaluate_subscription_lifecycle` shared by hourly job and lazy resolution; supports `downgrade_to_free` and `hold_new_orders` (never holds in launch mode, never blocks in-flight orders or withdrawals, releases on renewal).
 - Pending-partner 24h reminder + 48h auto-cancel through `order_service.update_order` (restores stock + coupon), plus 21:00 Asia/Dhaka nightly Telegram summary.
 - Cross-repo: ship with frontend `feat/p3b-scheduler-expiry`. No new env vars required.
+## Phase 4A — Subscription History, Dynamic Plans & Launch Free Mode (`feat/p4a-plans-history`)
+
+- Migration `0130_plans_history_launch_mode.py` (`down_revision = "0129"`, single head `0130`): adds append-only `dropshipper_subscription_periods` and `dropshipper_account_events`, additive plan columns (`name_bn`, `description_bn`, `monthly_price_tbd`, `yearly_price_tbd`, `max_templates`, `allow_ad_profit_analytics`, `allow_priority_support`, `is_public`, `highlight_badge`), and settings (`subscription_grace_days`, `launch_free_mode`, `launch_notice_days`, `launch_free_ends_at`).
+- Central `app/services/dropship_history_service.py` records all account/subscription/wallet events and strips secret/NID metadata keys.
+- Idempotent backfill script: `uv run python scripts/backfill_dropship_history.py` (`--dry-run` default, `--apply` to persist).
+- Launch Mode ("Free for all"): hides paid plans when ON, unlocks all features for approved partners, and starts a configurable `launch_notice_days` (default 14d) countdown when turned OFF before soft-downgrading without data loss.
+- Cross-repo: ship with frontend `feat/p4a-plans-history`. No new env vars required.
 
 ## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
 

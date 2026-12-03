@@ -24,6 +24,10 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Additive migration `0129_scheduler_expiry_hold.py` (`down_revision = "0128"`, single head `0129`) adds `scheduled_job_configs`, `scheduled_job_runs`, `dropshipper_account_events`, expiry/hold columns on `dropshipper_subscriptions`, policy/timeout columns on `dropshipping_settings`, and `orders.partner_reminded_24h_at`.
 - In-process `BackgroundScheduler` with Redis distributed locks, unified bilingual expiry reminders (hourly + lazy `resolve_effective_plan`), configurable `downgrade_to_free` / `hold_new_orders` policy, 24h awaiting-partner reminder + 48h auto-cancel, nightly 21:00 Asia/Dhaka Telegram summary, and `/api/v1/admin/scheduler/jobs` API. Ship with frontend `feat/p3b-scheduler-expiry`.
+## Done (not live) — Phase 4A subscription history, dynamic plans & launch free mode (2026-12-02)
+
+- Additive migration `0130_plans_history_launch_mode.py` (`down_revision = "0129"`, single head `0130`) adds `dropshipper_subscription_periods`, `dropshipper_account_events`, plan config columns (`name_bn`, `description_bn`, `max_templates`, `allow_ad_profit_analytics`, `allow_priority_support`, `is_public`, `highlight_badge`, `monthly_price_tbd`, `yearly_price_tbd`), and settings (`subscription_grace_days`, `launch_free_mode`, `launch_notice_days`, `launch_free_ends_at`).
+- After running `alembic upgrade head` (with a fresh backup), run `uv run python scripts/backfill_dropship_history.py` (`--dry-run` first, then `--apply`) to populate historical periods and account events. Ship with frontend `feat/p4a-plans-history`.
 
 ## Done (not live) — Phase 2 email service, password reset & email verification (2026-12-02)
 

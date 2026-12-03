@@ -40,6 +40,8 @@ class DropshippingSettingsRead(BaseModel):
     pending_partner_remind_hours: int = 24
     pending_partner_autocancel_hours: int = 48
     launch_free_mode: bool = False
+    launch_notice_days: int = 14
+    launch_free_ends_at: datetime | None = None
     updated_at: datetime
 
 
@@ -64,6 +66,7 @@ class DropshippingSettingsUpdate(BaseModel):
     pending_partner_remind_hours: int | None = Field(default=None, ge=1, le=168)
     pending_partner_autocancel_hours: int | None = Field(default=None, ge=2, le=336)
     launch_free_mode: bool | None = None
+    launch_notice_days: int | None = Field(default=None, ge=1, le=90)
 
 
 class DropshippingSettingsSummary(BaseModel):
@@ -82,6 +85,8 @@ class DropshippingSettingsSummary(BaseModel):
         "downgrade_to_free"
     )
     launch_free_mode: bool = False
+    launch_notice_days: int = 14
+    launch_free_ends_at: datetime | None = None
 
 
 class PublicDropshippingSettingsRead(BaseModel):
@@ -92,6 +97,8 @@ class PublicDropshippingSettingsRead(BaseModel):
     payout_unlock_days: int
     min_withdrawal_amount: int
     require_cod_reconciled: bool
+    launch_free_mode: bool = False
+    launch_free_ends_at: datetime | None = None
     payout_methods: list[PayoutMethod] = Field(
         default_factory=lambda: [
             PayoutMethod.BKASH,

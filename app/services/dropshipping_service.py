@@ -3,7 +3,7 @@
 import math
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import UploadFile
@@ -19,6 +19,7 @@ from app.core.exceptions import (
 from app.core.logging import get_logger
 from app.models.audit_event import AuditAction
 from app.models.dropshipper_store import DropshipperStore
+from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
 from app.models.dropshipping import (
     DropshipperProfile,
     DropshipperStatus,
@@ -55,6 +56,7 @@ from app.schemas.dropshipping import (
 from app.services import (
     audit_service,
     category_service,
+    dropship_history_service,
     dropship_notification_service,
     image_storage,
     notification_service,
@@ -193,6 +195,8 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         pending_partner_remind_hours=row.pending_partner_remind_hours,
         pending_partner_autocancel_hours=row.pending_partner_autocancel_hours,
         launch_free_mode=row.launch_free_mode,
+        launch_notice_days=row.launch_notice_days,
+        launch_free_ends_at=row.launch_free_ends_at,
         updated_at=row.updated_at,
     )
 
@@ -216,6 +220,8 @@ def _settings_summary(row: DropshippingSettings) -> DropshippingSettingsSummary:
             else "downgrade_to_free"
         ),
         launch_free_mode=row.launch_free_mode,
+        launch_notice_days=row.launch_notice_days,
+        launch_free_ends_at=row.launch_free_ends_at,
     )
 
 
@@ -242,6 +248,8 @@ async def get_public_settings(db: AsyncSession) -> PublicDropshippingSettingsRea
         payout_unlock_days=row.payout_unlock_days,
         min_withdrawal_amount=row.min_withdrawal_amount,
         require_cod_reconciled=row.require_cod_reconciled,
+        launch_free_mode=row.launch_free_mode,
+        launch_free_ends_at=row.launch_free_ends_at,
     )
 
 
@@ -251,19 +259,41 @@ async def update_settings(
     actor: User,
 ) -> DropshippingSettingsRead:
     row = await get_settings_row(db)
+    prev_launch_free = row.launch_free_mode
     changes: dict[str, object] = {}
-    for field_name, value in payload.model_dump(exclude_unset=True).items():
+    launch_changed = False
+
+    data = payload.model_dump(exclude_unset=True)
+    for field_name, value in data.items():
         if value is None:
             continue
         stored_val = value.value if isinstance(value, RtoChargeMode) else value
         if getattr(row, field_name) != stored_val:
             setattr(row, field_name, stored_val)
             changes[field_name] = stored_val
+            if field_name in ("launch_free_mode", "launch_notice_days"):
+                launch_changed = True
+
+    if "launch_free_mode" in changes:
+        if row.launch_free_mode:
+            # Turning Launch Free Mode ON clears any previous countdown
+            row.launch_free_ends_at = None
+            changes["launch_free_ends_at"] = None
+        elif prev_launch_free and not row.launch_free_mode:
+            # Turning Launch Free Mode OFF starts the notice period countdown
+            ends_at = datetime.now(UTC) + timedelta(days=max(1, row.launch_notice_days))
+            row.launch_free_ends_at = ends_at
+            changes["launch_free_ends_at"] = ends_at.isoformat()
+
     if changes:
         await audit_service.record(
             db,
             actor_id=actor.id,
-            action=AuditAction.DROPSHIPPING_SETTINGS_UPDATED,
+            action=(
+                AuditAction.DROPSHIPPER_LAUNCH_MODE_UPDATED
+                if launch_changed
+                else AuditAction.DROPSHIPPING_SETTINGS_UPDATED
+            ),
             target_type="dropshipping_settings",
             target_id="1",
             metadata=changes,
@@ -271,6 +301,8 @@ async def update_settings(
         await db.commit()
         await db.refresh(row)
         await public_cache.invalidate_dropshipping_settings()
+        if launch_changed or "subscription_grace_days" in changes:
+            await public_cache.invalidate_dropshipping_plans()
     return _settings_read(row)
 
 
@@ -380,6 +412,15 @@ async def apply_dropshipper(
         existing.payout_account_name = payload.payout_account_name
         existing.bank_name = payload.bank_name
         existing.bank_branch = payload.bank_branch
+        await dropship_history_service.record_account_event(
+            db,
+            dropshipper_id=user.id,
+            event_type=AccountEventType.APPLICATION_SUBMITTED,
+            actor_type=AccountEventActorType.PARTNER,
+            actor_user_id=user.id,
+            status=DropshipperStatus.PENDING.value,
+            metadata={"shop_name": existing.shop_name, "reapplied": True},
+        )
         await db.commit()
         await db.refresh(existing)
         await _notify_application_submitted(db, existing, is_reapply=True)
@@ -425,6 +466,16 @@ async def apply_dropshipper(
         bank_branch=payload.bank_branch,
     )
     db.add(profile)
+    await db.flush()
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=AccountEventType.APPLICATION_SUBMITTED,
+        actor_type=AccountEventActorType.PARTNER,
+        actor_user_id=user.id,
+        status=DropshipperStatus.PENDING.value,
+        metadata={"shop_name": profile.shop_name, "reapplied": False},
+    )
     await db.commit()
     await db.refresh(profile)
     await _notify_application_submitted(db, profile, is_reapply=False)
@@ -645,6 +696,7 @@ async def update_profile(
         "bank_branch",
     }
     payout_changed = False
+    prev_auto_forward = profile.auto_forward_orders
     for key, value in updates.items():
         if key == "payout_method" and value is not None:
             new_val = value.value if isinstance(value, PayoutMethod) else str(value)
@@ -657,6 +709,30 @@ async def update_profile(
             setattr(profile, key, value)
     if payout_changed:
         profile.payout_account_change_pending = True
+
+    if "auto_forward_orders" in updates and profile.auto_forward_orders != prev_auto_forward:
+        await dropship_history_service.record_account_event(
+            db,
+            dropshipper_id=user.id,
+            event_type=AccountEventType.AUTO_FORWARD_SWITCHED,
+            actor_type=AccountEventActorType.PARTNER,
+            actor_user_id=user.id,
+            status="enabled" if profile.auto_forward_orders else "disabled",
+            metadata={"auto_forward_orders": profile.auto_forward_orders},
+        )
+
+    if payout_changed:
+        await dropship_history_service.record_account_event(
+            db,
+            dropshipper_id=user.id,
+            event_type=AccountEventType.PAYOUT_ACCOUNT_CHANGE_REQUESTED,
+            actor_type=AccountEventActorType.PARTNER,
+            actor_user_id=user.id,
+            method=profile.payout_method,
+            status="updated",
+            metadata={"payout_method": profile.payout_method},
+        )
+
     await db.commit()
     await db.refresh(profile)
 
@@ -1152,6 +1228,15 @@ async def admin_approve_partner(
             "role_upgraded": role_upgraded,
         },
     )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=AccountEventType.APPLICATION_APPROVED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        status=DropshipperStatus.APPROVED.value,
+        metadata={"shop_name": profile.shop_name, "shop_slug": profile.shop_slug},
+    )
     await db.commit()
     await db.refresh(profile)
     await db.refresh(user)
@@ -1192,6 +1277,15 @@ async def admin_reject_partner(
         target_id=str(profile.id),
         metadata={"user_id": str(user.id), "reason": cleaned},
     )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=AccountEventType.APPLICATION_REJECTED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        status=DropshipperStatus.REJECTED.value,
+        reason=cleaned,
+    )
     await db.commit()
     await db.refresh(profile)
 
@@ -1228,6 +1322,15 @@ async def admin_suspend_partner(
         target_type="dropshipper_profile",
         target_id=str(profile.id),
         metadata={"user_id": str(user.id), "reason": cleaned},
+    )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=AccountEventType.ACCOUNT_SUSPENDED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        status=DropshipperStatus.SUSPENDED.value,
+        reason=cleaned or None,
     )
     await db.commit()
     await db.refresh(profile)
@@ -1268,6 +1371,14 @@ async def admin_reactivate_partner(
         target_type="dropshipper_profile",
         target_id=str(profile.id),
         metadata={"user_id": str(user.id), "shop_name": profile.shop_name},
+    )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=AccountEventType.ACCOUNT_REACTIVATED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        status=DropshipperStatus.APPROVED.value,
     )
     await db.commit()
     await db.refresh(profile)
@@ -1328,6 +1439,16 @@ async def admin_set_auto_forward_lock(
             "locked": locked,
             "reason": cleaned,
         },
+    )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=AccountEventType.AUTO_FORWARD_LOCKED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        status="locked" if locked else "unlocked",
+        reason=cleaned or None,
+        metadata={"locked": locked},
     )
     await db.commit()
     await db.refresh(profile)
