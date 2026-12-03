@@ -32,6 +32,7 @@ from app.api.v1.endpoints import (
     dropshipper_hybrid,
     dropshipper_orders,
     dropshipper_store,
+    feeds,
     inquiries,
     orders,
     products,
@@ -192,6 +193,7 @@ api_router.include_router(
     dependencies=_AUDITED,
 )
 api_router.include_router(products.router, prefix="/products", tags=["products"])
+api_router.include_router(feeds.router, prefix="/feeds", tags=["feeds"])
 api_router.include_router(search.router, prefix="/search", tags=["search"])
 api_router.include_router(categories.public_router, prefix="/categories", tags=["categories"])
 api_router.include_router(

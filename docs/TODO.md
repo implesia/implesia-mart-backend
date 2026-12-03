@@ -20,6 +20,11 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Inventory ledger & opening stock (`0093`), sales reports (`0094`), coupons (`0096`), orders desk (`0097`), order print/tracking (`0098`), storefront SEO (`0099`), customer auth/notifications/reviews (`0102`–`0104`), SaaS accounting & superadmin safe deletion (`0105`), dynamic RBAC (`0106`–`0108`), customer phone report & courier check cache (`0109`), real-time WebSocket + Redis Pub/Sub & Direct Communication Engine (`0110`), Web Push notifications (`0111`), Meta CAPI match quality, and Turnstile checkout verification.
 
+## Done (not live) — Phase 6B customer self-service, product XML feed & consolidated docs (2026-12-02)
+
+- Additive migration `0128_p6b_customer_feed.py` (`down_revision = "0127"`, single head `0128`) adds `customer_return_requests`.
+- Customer self-cancel (`status == "new"` via canonical `order_service.update_order`), return/replacement requests within `RETURN_WINDOW_DAYS` (default 3) with private photo storage + Telegram alert + admin queue (no automatic refund), "আবার কিনুন" reorder at live prices, and public cached XML product feed (`GET /api/v1/feeds/products.xml`). Ship with frontend `feat/p6b-customer-feed`.
+
 ## Done (not live) — Phase 2 email service, password reset & email verification (2026-12-02)
 
 - Additive migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`) adds `users.email_verified_at` and `user_auth_tokens`.

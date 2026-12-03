@@ -115,6 +115,11 @@ from app.models.privacy.usage import PrivacyUsage, PrivacyUsageBadge, PrivacyUsa
 from app.models.product import Product, ProductSlugRedirect, ProductVariant
 from app.models.push_subscription import PushSubscription
 from app.models.refresh_token import RefreshToken
+from app.models.return_request import (
+    CustomerReturnRequest,
+    ReturnRequestStatus,
+    ReturnRequestType,
+)
 from app.models.review import ProductReview
 from app.models.role import Role
 from app.models.role_permission import RolePermission
@@ -299,6 +304,9 @@ __all__ = [
     "StoreTemplateId",
     "PushSubscription",
     "RefreshToken",
+    "CustomerReturnRequest",
+    "ReturnRequestStatus",
+    "ReturnRequestType",
     "ShippingBlock",
     "ShippingBlockCard",
     "ShippingBlockNote",

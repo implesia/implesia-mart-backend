@@ -67,8 +67,10 @@ _KYC_SIGNATURES: tuple[tuple[bytes, str], ...] = (
     (b"\x89PNG\r\n\x1a\n", ".png"),
 )
 _PRIVATE_KEY_RE = re.compile(
-    r"^kyc/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/"
-    r"(nid_front|nid_back)/[0-9a-f]{32}\.(jpg|png|webp)$"
+    r"^(?:kyc/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/"
+    r"(?:nid_front|nid_back)|"
+    r"returns/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/"
+    r"evidence)/[0-9a-f]{32}\.(jpg|png|webp)$"
 )
 
 
@@ -316,6 +318,70 @@ def verify_upload_token(
         raise UnprocessableError(
             "Uploaded KYC document could not be found. Please upload again.",
             code="invalid_kyc_token",
+        )
+    return key
+
+
+def store_return_photo(data: bytes, *, user_id: uuid.UUID) -> str:
+    """Persist validated return-evidence photo bytes into private storage (NEVER public)."""
+    suffix = sniff_kyc_image(data)
+    content_type = _KYC_CONTENT_TYPES[suffix]
+    key = f"returns/{user_id}/evidence/{uuid.uuid4().hex}{suffix}"
+
+    if settings.private_object_storage_enabled:
+        try:
+            _kyc_s3().put_object(
+                Bucket=settings.s3_private_bucket.strip(),
+                Key=key,
+                Body=data,
+                ContentType=content_type,
+                CacheControl="private, no-store",
+            )
+        except (BotoCoreError, ClientError):
+            logger.error("return_private_upload_failed")
+            raise RuntimeError("Could not store private return photo") from None
+        return key
+
+    if settings.is_production:
+        logger.error("return_private_storage_not_configured")
+        raise KycStorageUnavailableError(
+            "Private photo storage is not configured. Contact support."
+        )
+
+    target = _local_path_for_key(key)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return key
+
+
+def create_return_upload_token(
+    key: str,
+    *,
+    user_id: uuid.UUID,
+    expires_in: int = UPLOAD_TOKEN_TTL_SECONDS,
+) -> str:
+    """Mint an opaque HMAC-signed receipt token for a private return-evidence photo."""
+    if not is_valid_private_key(key) or not key.startswith(f"returns/{user_id}/evidence/"):
+        raise ValueError("Invalid private return photo key")
+    exp = int(time.time()) + max(60, min(expires_in, UPLOAD_TOKEN_TTL_SECONDS))
+    return _sign_token("return-upload", {"k": key, "u": str(user_id), "exp": exp})
+
+
+def verify_return_upload_token(token: str, *, user_id: uuid.UUID) -> str:
+    """Validate a return-photo upload token belongs to ``user_id`` and exists privately."""
+    data = _verify_token("return-upload", token)
+    key = data.get("k")
+    if (
+        not isinstance(key, str)
+        or data.get("u") != str(user_id)
+        or not is_valid_private_key(key)
+        or not key.startswith(f"returns/{user_id}/evidence/")
+    ):
+        raise UnprocessableError("Invalid return photo token", code="invalid_return_photo_token")
+    if not verify_private_object(key):
+        raise UnprocessableError(
+            "Uploaded return photo could not be found. Please upload again.",
+            code="invalid_return_photo_token",
         )
     return key
 

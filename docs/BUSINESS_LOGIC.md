@@ -394,3 +394,33 @@ Code: `app/services/dropship_routing_service.py`, `app/services/dropshipper_stor
 - **Portal offline orders:** Go to Implesia when `send_to_implesia_now=true` and are labelled `DROPSHIP` (`partner-offline`). Retail (non-dropship) alerts are unchanged.
 - **Admin auto-forward lock:** Staff with `dropshipping:write` can lock auto-forward OFF for a partner (`reason` required, audited via `DROPSHIPPER_AUTO_FORWARD_LOCKED`). Locked partners cannot re-enable auto-forward (`403 auto_forward_locked`) and see the reason in Shop Settings.
 - **Activity attribution:** Order activity `detail` records `forwarded_by` (`auto` | `partner` | `admin`) and `forwarded_at`.
+
+## Consolidated Dropshipping Rules Reference (Phases 0–6)
+
+Single-place reference for all active dropshipping rules across order routing, plans, reminders, holds, payouts, and reports:
+
+- **Order Routing & Auto Order Transfer (`auto_forward_orders`):**
+  - Switch ON + shared guards pass → immediate `sent_to_implesia` (`status = "new"`, `forwarded_source = "auto"`), 1 DROPSHIP Telegram/push/realtime alert (`auto-forwarded`), partner info alert.
+  - Switch ON + guard fails → held as `pending_partner`, 0 Implesia alerts, partner alerted with exact reason (`wallet_limit_exceeded`, `active_order_limit_reached`, `insufficient_stock`, `plan_hold`).
+  - Switch OFF or Admin-locked OFF (`auto_forward_locked = true`) → `pending_partner`, 0 Implesia alerts, excluded from `/admin/orders/new`, `/ready-to-pack`, and `/print-data`; manual Confirm & Send runs the same shared guard and fires 1 `partner-confirmed` alert.
+  - Portal offline orders route to Implesia when `send_to_implesia_now = true` (`partner-offline`). Retail orders are never affected.
+- **Plans, Billing & History:**
+  - Partners subscribe to Free or Paid tiers (monthly/yearly) via `dropshipper_plans` and `dropshipper_subscriptions`. Manual payment verification (`dropshipper_plan_payment_requests`) activates/extends the subscription and writes immutable billing history entries.
+- **Expiry Reminders & Hold:**
+  - Scheduled job sends bilingual (`bn`/`en`) email + in-app reminders before plan expiry (e.g. 7d / 3d / 1d).
+  - Expired paid plans transition to `hold` / `expired`: storefront publishing and auto-forwarding are blocked (`plan_hold`) until renewed or downgraded; existing delivered orders and wallet balances stay intact.
+- **Wallet, Payouts & COD Reconciliation:**
+  - Wholesale cost and delivery/RTO charges settle in `dropshipper_wallet_transactions`; profits unlock after `payout_unlock_days` (and `require_cod_reconciled` when enabled).
+  - Payout requests enforce `min_withdrawal_amount` and supported `payout_methods`; admin approval records `transaction_id` and audit events.
+- **Reports & Analytics:**
+  - Dropshipper & admin reports aggregate delivered revenue, wholesale cost, net profit, RTO rate, ad spend ROI, and stock/inventory snapshots without leaking Implesia retail cost prices to partners.
+
+## Customer Self-Service & Product Feed (Phase 6B)
+
+Code: `app/models/return_request.py`, `app/schemas/customer_self_service.py`, `app/services/customer_self_service.py`, `app/services/product_feed_service.py`, `app/api/v1/endpoints/customer_orders.py`, `app/api/v1/endpoints/admin_orders.py`, `app/api/v1/endpoints/feeds.py`. Schema: additive migration `0128_p6b_customer_feed.py` (`down_revision = "0127"`).
+
+- **Self-Cancel (`POST /api/v1/customer/orders/{order_number}/cancel`):** Allowed ONLY for the order owner while `status == "new"` (other statuses return `409 order_cannot_self_cancel`). Reason is required (3–400 chars), appended to `order.notes`, and routed through `order_service.update_order` so stock restoration, coupon rollback, activity logging, and Telegram cancel alerts execute via the single canonical cancel path.
+- **Return / Replacement Requests (`POST /api/v1/customer/orders/{order_number}/return`):** Allowed ONLY for the order owner on `delivered` orders within `RETURN_WINDOW_DAYS` (default `3`, configurable `1..30`) of `delivered_at` (expired window returns `422 return_window_expired`; duplicate active request returns `409 return_request_exists`). Evidence photos (`POST /api/v1/customer/returns/upload-photo`) are stored exclusively in private storage (`private_kyc_storage` under `returns/{user_id}/evidence/...` — NEVER public `/media`) and served only via short-lived signed URLs (`<= 600s`). Submission queues an admin Telegram alert and places the request in Admin Returns Queue (`GET /api/v1/admin/orders/returns`, `PATCH /api/v1/admin/orders/returns/{id}`). **No automatic refunds are ever issued.**
+- **Reorder ("আবার কিনুন") (`POST /api/v1/customer/orders/{order_number}/reorder`):** Inspects each line item on a past order owned by the user, verifies the live product (and active variant) is published and in stock, adds purchasable items to the user's cart via `cart_service.add_item` at **current live prices** (never historical order prices), and returns a summary of `added_count`, `skipped_count`, and per-item outcomes.
+- **Product XML Feed (`GET /api/v1/feeds/products.xml`):** Public, rate-limited, 60s Redis-cached (`pub:products:feed:xml`) RSS 2.0 + Google Shopping (`g:`) XML feed compatible with Meta Commerce Manager and Google Merchant Center. Includes only `published = true`, `status = "available"`, `price > 0`, and in-stock (`quantity IS NULL OR quantity > 0`) products with HTML-stripped clean titles/descriptions, `BDT` prices, and `g:sale_price` (with `g:price` set to `compare_at_price`) when discounted.
+
