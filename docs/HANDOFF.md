@@ -14,6 +14,11 @@
 - Idempotent backfill script: `uv run python scripts/backfill_dropship_history.py` (`--dry-run` default, `--apply` to persist).
 - Launch Mode ("Free for all"): hides paid plans when ON, unlocks all features for approved partners, and starts a configurable `launch_notice_days` (default 14d) countdown when turned OFF before soft-downgrading without data loss.
 - Cross-repo: ship with frontend `feat/p4a-plans-history`. No new env vars required.
+## Admin Dropshipper Console (`feat/admin-dropshipper-console`)
+
+- Migration `0131_admin_dropshipper_console.py` (`down_revision = "0130"`, single head `0131`): adds `dropshipper_admin_notes`, `dropshipper_subscription_periods`, `dropshipper_account_events`, and `dropshipper_subscriptions.order_hold_active`.
+- Mounted `/api/v1/admin/dropshipping/console/*` behind RBAC `dropshipping:read`/`write` with audited writes (`grant-plan`, `notes`) and formula-safe `.xlsx` exports across partners, orders, subscriptions, events, wallet adjustments, partner performance, and inventory demand.
+- Cross-repo: ship with frontend `feat/admin-dropshipper-console`. No new env vars.
 
 ## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
 

@@ -1601,3 +1601,21 @@ Stable error code: `partner_orders_on_hold` (403).
 | PATCH | `/api/v1/admin/dropshipping/settings` | staff (`dropshipping:write`) | adds `subscription_grace_days`, `launch_free_mode`, `launch_notice_days` | `DropshippingSettingsRead` (includes `launch_free_ends_at`) |
 
 Stable error codes: `plan_price_tbd` (422), `plan_feature_locked` (403).
+## Admin Dropshipper Console (`/api/v1/admin/dropshipping/console/*`)
+
+All endpoints require staff RBAC `dropshipping:read` (GET) or `dropshipping:write` (POST, audited).
+
+- `GET /console/overview` — Full dropshipper console KPIs.
+- `GET /console/subscriptions/overview` — Subscription KPIs, MRR estimate, and monthly revenue.
+- `GET /console/subscriptions` & `/export.xlsx` — Paginated, sortable, filterable (`plan`, `status`, `expiring_in_days`, `date_from`, `date_to`, `q`) subscriptions directory.
+- `GET /console/partners/export.xlsx` — Filterable partner list `.xlsx` export.
+- `GET /console/partners/{profile_id}/orders` & `/export.xlsx` — Date-range order counts, rates, source split, and paginated order list.
+- `GET /console/partners/{profile_id}/subscription` — Active subscription & full period/payment history.
+- `POST /console/partners/{profile_id}/grant-plan` — Grant/extend a partner's plan with reason + audit.
+- `GET /console/partners/{profile_id}/wallet` — Balances, ledger, payouts, top-ups, and payout-account change events.
+- `GET /console/partners/{profile_id}/events` — Partner account event timeline.
+- `GET / POST /console/partners/{profile_id}/notes` — Internal admin notes (audited).
+- `GET /console/events` & `/export.xlsx` — Global filterable account event log.
+- `GET /console/wallet-adjustments` & `/export.xlsx` — Paginated admin wallet adjustments.
+- `GET /console/reports/performance` & `/export.xlsx` — Partner performance report (sortable, filterable).
+- `GET /console/reports/inventory-demand` & `/export.xlsx` — Dropship catalog inventory demand report.

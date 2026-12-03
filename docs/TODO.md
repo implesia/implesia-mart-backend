@@ -28,6 +28,10 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Additive migration `0130_plans_history_launch_mode.py` (`down_revision = "0129"`, single head `0130`) adds `dropshipper_subscription_periods`, `dropshipper_account_events`, plan config columns (`name_bn`, `description_bn`, `max_templates`, `allow_ad_profit_analytics`, `allow_priority_support`, `is_public`, `highlight_badge`, `monthly_price_tbd`, `yearly_price_tbd`), and settings (`subscription_grace_days`, `launch_free_mode`, `launch_notice_days`, `launch_free_ends_at`).
 - After running `alembic upgrade head` (with a fresh backup), run `uv run python scripts/backfill_dropship_history.py` (`--dry-run` first, then `--apply`) to populate historical periods and account events. Ship with frontend `feat/p4a-plans-history`.
+## Done (not live) — Admin Dropshipper Management Console (2026-12-02)
+
+- Additive migration `0131_admin_dropshipper_console.py` (`down_revision = "0130"`, single head `0131`) adds `dropshipper_admin_notes`, `dropshipper_subscription_periods`, `dropshipper_account_events`, and `dropshipper_subscriptions.order_hold_active`.
+- Added `/api/v1/admin/dropshipping/console/*` (overview KPIs, subscriptions analytics & expiring directory, tabbed partner orders/subscription/wallet/events/notes/grant-plan, performance & inventory-demand reports, and `.xlsx` exports). Ship with frontend `feat/admin-dropshipper-console`.
 
 ## Done (not live) — Phase 2 email service, password reset & email verification (2026-12-02)
 
