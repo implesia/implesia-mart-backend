@@ -530,7 +530,7 @@ class DropshipperAdminNote(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     author_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     body: Mapped[str] = mapped_column(String(2000), nullable=False)
 
@@ -545,7 +545,7 @@ class DropshipCatalogImportBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         String(255), nullable=False, default="", server_default=""
     )
     actor_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     rows_updated: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
@@ -555,7 +555,7 @@ class DropshipCatalogImportBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     undone_by: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
 
 
@@ -566,14 +566,14 @@ class DropshipCatalogChangeBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (Index("ix_dropship_catalog_change_batches_created_at", "created_at"),)
 
     actor_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     action_type: Mapped[str] = mapped_column(String(40), nullable=False)
     summary: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
     changes_json: Mapped[list[dict[str, object]]] = mapped_column(JSON, nullable=False)
     undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     undone_by: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
 
 
@@ -593,7 +593,7 @@ class DropshipperPayoutAccountChangeRequest(UUIDPrimaryKeyMixin, TimestampMixin,
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     profile_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("dropshipper_profiles.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("dropshipper_profiles.id", ondelete="CASCADE"), nullable=False, index=True
     )
     payout_method: Mapped[str] = mapped_column(String(24), nullable=False)
     payout_account_number: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -608,7 +608,7 @@ class DropshipperPayoutAccountChangeRequest(UUIDPrimaryKeyMixin, TimestampMixin,
         String(500), nullable=False, default="", server_default=""
     )
     processed_by: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

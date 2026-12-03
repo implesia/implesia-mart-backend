@@ -137,7 +137,10 @@ class DropshipperPlan(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     max_external_products: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_monthly_offline_orders: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    max_templates: Mapped[int | None] = mapped_column(Integer, nullable=True, default=1)
+    # NULL means unlimited. Do not set a Python default: SQLAlchemy treats an
+    # explicit None as "missing" when default=1 is set, which capped paid plans
+    # at one template. Starter is stored as 1; Growth and Business stay NULL.
+    max_templates: Mapped[int | None] = mapped_column(Integer, nullable=True)
     allow_landing_funnel: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )

@@ -66,6 +66,6 @@ class CustomerReturnRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         String(500), nullable=False, default="", server_default=""
     )
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

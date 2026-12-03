@@ -2,6 +2,14 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Testing readiness fixes (2026-12-03). Done (not live).** Additive migration `0138_fk_indexes_and_starter_templates.py` (`down_revision = "0137"`, single Alembic head `0138`).
+  - Paid plans no longer inherit a one-template cap. `dropshipper_plans.max_templates` has no Python default, so Growth and Business stay `NULL` (unlimited). Migration `0138` sets existing Starter rows that are still `NULL` to `1`. No rows are deleted.
+  - Added leading indexes for eight foreign keys that the catalog QA check requires: admin-note author, catalog import/change actor and undo user, payout-change profile and processor, and return-request reviewer.
+  - `POST /api/v1/admin/dropshipping/catalog/pricing-rules/preview` now requires `dropshipping:write`, so a viewer token is `403` before body validation.
+  - Public `GET /api/v1/public/dropshipping/settings` no longer returns `rto_fixed_fee`. Admin settings still do.
+  - Files touched: `alembic/versions/0138_fk_indexes_and_starter_templates.py`, `app/models/dropshipper_subscription.py`, `app/models/dropshipping.py`, `app/models/return_request.py`, `app/api/v1/endpoints/admin_dropshipping.py`, `app/schemas/dropshipping.py`, `app/services/dropshipping_service.py`, `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`, `docs/BUSINESS_LOGIC.md`, `docs/API.md`, `docs/TODO.md`, `docs/HANDOFF.md`.
+  - Frontend (`implesia-mart`): stop reading `rto_fixed_fee` from the public dropshipping settings payload. Call the pricing-rules preview with a staff token that has `dropshipping:write`.
+
 - **Phase 4A — Subscription Periods, Account Event Timeline, Admin-Configurable Plans, Launch Free Mode & Gating (2026-12-02). Done (not live).** Additive migration `0130_plans_history_launch_mode.py` (`down_revision = "0129"`, single Alembic head `0130`).
   - Added additive columns on `dropshipper_plans`: `name_bn`, `description_bn`, `monthly_price_tbd`, `yearly_price_tbd`, `max_templates`, `allow_ad_profit_analytics`, `allow_priority_support`, `is_public`, `highlight_badge`.
   - Added additive columns on `dropshipping_settings`: `subscription_grace_days` (default `3`), `launch_free_mode` (default `false`), `launch_notice_days` (default `14`), `launch_free_ends_at`.
