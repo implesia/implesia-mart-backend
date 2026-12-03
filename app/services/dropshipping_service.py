@@ -151,8 +151,31 @@ def _partner_read(
     profile: DropshipperProfile,
     user: User,
     store: DropshipperStore | None = None,
+    *,
+    cancelled_count: int = 0,
+    settings_row: DropshippingSettings | None = None,
 ) -> AdminDropshipperPartnerRead:
     base = _profile_read(profile)
+    denom = (
+        max(0, profile.delivered_count)
+        + max(0, profile.returned_count)
+        + max(0, cancelled_count)
+    )
+    cancel_rate = round((cancelled_count / denom) * 100.0, 2) if denom > 0 else 0.0
+    eligible = False
+    if (
+        settings_row is not None
+        and profile.status == DropshipperStatus.APPROVED.value
+        and not profile.auto_forward_locked
+    ):
+        rto_denom = max(0, profile.delivered_count) + max(0, profile.returned_count)
+        rto_pct = (
+            round((profile.returned_count / rto_denom) * 100.0, 2) if rto_denom > 0 else 0.0
+        )
+        eligible = (
+            profile.delivered_count >= settings_row.auto_forward_eligible_min_delivered
+            and rto_pct < float(settings_row.auto_forward_eligible_max_rto_percent)
+        )
     return AdminDropshipperPartnerRead(
         **base.model_dump(),
         user_full_name=user.full_name,
@@ -162,6 +185,9 @@ def _partner_read(
         store_slug=store.slug if store is not None else None,
         store_published=bool(store.is_published) if store is not None else False,
         store_published_at=store.published_at if store is not None else None,
+        cancelled_count=cancelled_count,
+        cancel_rate=cancel_rate,
+        auto_forward_eligible=eligible,
     )
 
 
@@ -179,6 +205,12 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         rto_fixed_fee=row.rto_fixed_fee,
         platform_fee_percent=row.platform_fee_percent,
         packaging_fee_flat=row.packaging_fee_flat,
+        auto_forward_eligible_min_delivered=row.auto_forward_eligible_min_delivered,
+        auto_forward_eligible_max_rto_percent=row.auto_forward_eligible_max_rto_percent,
+        auto_suspend_enabled=row.auto_suspend_enabled,
+        auto_suspend_min_orders=row.auto_suspend_min_orders,
+        auto_suspend_max_rto_percent=row.auto_suspend_max_rto_percent,
+        new_partner_call_confirm_orders=row.new_partner_call_confirm_orders,
         updated_at=row.updated_at,
     )
 
@@ -921,7 +953,34 @@ async def admin_list_partners(
             .limit(page_size)
         )
     ).all()
-    items = [_partner_read(profile, user, store) for profile, user, store in rows]
+    settings_row = await get_settings_row(db)
+    from app.models.order import Order  # local import avoids circular import
+
+    user_ids = [profile.user_id for profile, _user, _store in rows]
+    cancelled_map: dict[uuid.UUID, int] = {}
+    if user_ids:
+        cancel_rows = (
+            await db.execute(
+                select(Order.dropshipper_id, func.count(Order.id))
+                .where(
+                    Order.dropshipper_id.in_(user_ids),
+                    Order.status == "cancelled",
+                )
+                .group_by(Order.dropshipper_id)
+            )
+        ).all()
+        cancelled_map = {uid: int(cnt) for uid, cnt in cancel_rows if uid is not None}
+
+    items = [
+        _partner_read(
+            profile,
+            user,
+            store,
+            cancelled_count=cancelled_map.get(profile.user_id, 0),
+            settings_row=settings_row,
+        )
+        for profile, user, store in rows
+    ]
     return AdminDropshipperListResponse(
         items=items,
         total=total,
@@ -949,11 +1008,29 @@ async def _load_partner_pair(
 async def admin_get_partner(
     db: AsyncSession, profile_id: uuid.UUID
 ) -> AdminDropshipperPartnerRead:
+    from app.models.order import Order
+
     profile, user = await _load_partner_pair(db, profile_id)
     store = await db.scalar(
         select(DropshipperStore).where(DropshipperStore.profile_id == profile.id)
     )
-    return _partner_read(profile, user, store)
+    settings_row = await get_settings_row(db)
+    cancelled_count = int(
+        await db.scalar(
+            select(func.count(Order.id)).where(
+                Order.dropshipper_id == profile.user_id,
+                Order.status == "cancelled",
+            )
+        )
+        or 0
+    )
+    return _partner_read(
+        profile,
+        user,
+        store,
+        cancelled_count=cancelled_count,
+        settings_row=settings_row,
+    )
 
 
 async def admin_approve_partner(

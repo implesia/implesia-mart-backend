@@ -22,6 +22,15 @@ Code: `app/services/email_service.py`, `app/services/auth_token_service.py`, `ap
 - **Reset completion (`POST /api/v1/customer/auth/reset-password`)**: enforces existing password policy (6–72 chars), updates password hash, marks token used, revokes ALL active user sessions and refresh tokens (`refresh_token_service.revoke_user_sessions`), records `PASSWORD_RESET_COMPLETED` audit event, and sends a bilingual `password_changed` email with Asia/Dhaka timestamp.
 - **Email on file & verification**: registering with an email schedules a verification email; changing or clearing email via `PATCH /api/v1/customer/profile` resets `users.email_verified_at = NULL`; `POST /api/v1/dropshipper/apply` requires an email either already on `user.email` or supplied in the apply payload (`422 email_required_for_dropshipper`).
 
+## Admin dropshipping automation & risk controls (Phase 6A)
+
+Code: `app/services/dropship_admin_automation_service.py`, `app/api/v1/endpoints/admin_dropshipping.py`, `app/services/dropshipping_service.py`, `app/services/order_service.py`.
+
+- **Bulk pricing rules & one-click undo**: supports `cost_plus_percent` (`cost * (1 + X%)`) and `retail_minus_percent` (`retail * (1 - Y%)`), optional `min_sell_percent_of_retail`, configurable rounding (`1/5/10/50/100`), and bulk enable/disable dropshipping for selected products or a category. Products missing `cost_price` are warned and skipped under `cost_plus_percent`. Every apply records previous values in `dropship_catalog_change_batches` for audited one-click undo.
+- **Payout batch `.xlsx` & bulk mark-paid**: pending payouts export to `.xlsx` with separate bKash/Nagad/Rocket/Bank columns and a blank `trx_id` column. Re-uploaded `.xlsx` files validate every row in preview before confirm. Confirming runs existing `admin_mark_payout_paid` per row (ledger settlement, audit log, partner notification).
+- **Advisory auto-forward eligibility**: `auto_forward_eligible` is true when `status == approved`, `not auto_forward_locked`, `delivered_count >= auto_forward_eligible_min_delivered`, and `rto_rate < auto_forward_eligible_max_rto_percent`. Auto order transfer remains the partner's own switch and is NEVER switched ON automatically.
+- **Risk controls**: partner list exposes `rto_rate` and `cancel_rate`; `auto_suspend_enabled` defaults to `False` (OFF) and when enabled suspends approved partners meeting `completed >= auto_suspend_min_orders` and `rto_rate >= auto_suspend_max_rto_percent`; admin order desk flags `call_to_confirm_flag=True` on dropship orders when partner `delivered_count < new_partner_call_confirm_orders`.
+
 ## Errors contract
 
 - Default error body: `{"error": {"code", "message", "details"}}`.

@@ -32,6 +32,12 @@ class DropshippingSettingsRead(BaseModel):
     rto_fixed_fee: int
     platform_fee_percent: int
     packaging_fee_flat: int
+    auto_forward_eligible_min_delivered: int = 5
+    auto_forward_eligible_max_rto_percent: int = 20
+    auto_suspend_enabled: bool = False
+    auto_suspend_min_orders: int = 10
+    auto_suspend_max_rto_percent: int = 45
+    new_partner_call_confirm_orders: int = 3
     updated_at: datetime
 
 
@@ -50,6 +56,12 @@ class DropshippingSettingsUpdate(BaseModel):
     rto_fixed_fee: int | None = Field(default=None, ge=0, le=10_000)
     platform_fee_percent: int | None = Field(default=None, ge=0, le=100)
     packaging_fee_flat: int | None = Field(default=None, ge=0, le=10_000)
+    auto_forward_eligible_min_delivered: int | None = Field(default=None, ge=0, le=10_000)
+    auto_forward_eligible_max_rto_percent: int | None = Field(default=None, ge=0, le=100)
+    auto_suspend_enabled: bool | None = None
+    auto_suspend_min_orders: int | None = Field(default=None, ge=1, le=10_000)
+    auto_suspend_max_rto_percent: int | None = Field(default=None, ge=1, le=100)
+    new_partner_call_confirm_orders: int | None = Field(default=None, ge=0, le=100)
 
 
 class DropshippingSettingsSummary(BaseModel):
@@ -279,6 +291,9 @@ class AdminDropshipperPartnerRead(DropshipperProfileRead):
     store_slug: str | None = None
     store_published: bool = False
     store_published_at: datetime | None = None
+    cancelled_count: int = 0
+    cancel_rate: float = 0.0
+    auto_forward_eligible: bool = False
 
 
 class AdminDropshipperListResponse(BaseModel):

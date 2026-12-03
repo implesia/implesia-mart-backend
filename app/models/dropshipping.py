@@ -5,6 +5,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -148,6 +149,24 @@ class DropshippingSettings(TimestampMixin, Base):
     )
     packaging_fee_flat: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
+    )
+    auto_forward_eligible_min_delivered: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=5, server_default="5"
+    )
+    auto_forward_eligible_max_rto_percent: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=20, server_default="20"
+    )
+    auto_suspend_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    auto_suspend_min_orders: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=10, server_default="10"
+    )
+    auto_suspend_max_rto_percent: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=45, server_default="45"
+    )
+    new_partner_call_confirm_orders: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=3, server_default="3"
     )
 
 
@@ -393,3 +412,21 @@ class DropshipperTopupRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DropshipCatalogChangeBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Stores previous dropship pricing/toggle values for audited one-click undo."""
+
+    __tablename__ = "dropship_catalog_change_batches"
+    __table_args__ = (Index("ix_dropship_catalog_change_batches_created_at", "created_at"),)
+
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    action_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    summary: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
+    changes_json: Mapped[list[dict[str, object]]] = mapped_column(JSON, nullable=False)
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    undone_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )

@@ -1,5 +1,12 @@
 # Daily Handoff & Cross-Device Sync — 2026-12-02
 
+## Phase 6A — Admin Dropshipping Automation (`feat/p6a-admin-automation`)
+
+- Migration `0128_p6a_admin_automation.py` (`down_revision = "0127"`, single head `0128`): adds `dropship_catalog_change_batches` and 6 eligibility/risk columns on `dropshipping_settings` (`auto_suspend_enabled` default `false`).
+- Mounted 9 RBAC endpoints under `/api/v1/admin/dropshipping`: `/catalog/pricing-rules/preview`, `/catalog/pricing-rules/apply`, `/catalog/bulk-toggle`, `/catalog/batches`, `/catalog/batches/{batch_id}/undo`, `/payouts/export.xlsx`, `/payouts/bulk-paid/preview-xlsx`, `/payouts/bulk-paid`, and `/risk/evaluate-auto-suspend`.
+- Partner list exposes `cancelled_count`, `cancel_rate`, and advisory `auto_forward_eligible`; admin order desk exposes `call_to_confirm_flag` for the first N orders of new partners.
+- Cross-repo: ship with frontend `feat/p6a-admin-automation`. No new env vars required.
+
 ## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
 
 - Migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`): adds nullable `users.email_verified_at` and `user_auth_tokens` table (SHA-256 token hashes only).

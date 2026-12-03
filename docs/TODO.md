@@ -20,6 +20,11 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Inventory ledger & opening stock (`0093`), sales reports (`0094`), coupons (`0096`), orders desk (`0097`), order print/tracking (`0098`), storefront SEO (`0099`), customer auth/notifications/reviews (`0102`–`0104`), SaaS accounting & superadmin safe deletion (`0105`), dynamic RBAC (`0106`–`0108`), customer phone report & courier check cache (`0109`), real-time WebSocket + Redis Pub/Sub & Direct Communication Engine (`0110`), Web Push notifications (`0111`), Meta CAPI match quality, and Turnstile checkout verification.
 
+## Done (not live) — Phase 6A admin dropshipping automation (`feat/p6a-admin-automation`, 2026-12-02)
+
+- Additive migration `0128_p6a_admin_automation.py` (`down_revision = "0127"`, single head `0128`) adds `dropship_catalog_change_batches` and eligibility/risk settings on `dropshipping_settings`.
+- Added bulk pricing preview/apply/undo, bulk enable/disable, payout `.xlsx` export + bulk mark-paid (manual & `.xlsx` preview), partner cancel rate + advisory eligibility indicator, configurable auto-suspend (default OFF), and `call_to_confirm_flag` on the order desk. Ship with frontend `feat/p6a-admin-automation`.
+
 ## Done (not live) — Phase 2 email service, password reset & email verification (2026-12-02)
 
 - Additive migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`) adds `users.email_verified_at` and `user_auth_tokens`.

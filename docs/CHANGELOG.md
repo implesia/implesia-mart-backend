@@ -2,6 +2,14 @@
 
 Newest first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 6A — Admin Dropshipping Automation: Bulk Pricing Rules + Undo, Payout Batches (.xlsx), Eligibility & Risk Controls (`feat/p6a-admin-automation`, 2026-12-02). Done (not live).** Additive migration `0128_p6a_admin_automation.py` (`down_revision = "0127"`, single Alembic head `0128`).
+  - Added `dropship_catalog_change_batches` table (stores previous `allow_dropshipping`, `dropship_price`, `min_sell_price` for one-click audited undo) and additive columns on `dropshipping_settings` (`auto_forward_eligible_min_delivered`, `auto_forward_eligible_max_rto_percent`, `auto_suspend_enabled` default `false`, `auto_suspend_min_orders`, `auto_suspend_max_rto_percent`, `new_partner_call_confirm_orders`).
+  - Added `app/services/dropship_admin_automation_service.py`, `app/schemas/dropship_admin_automation.py`, and 9 RBAC-protected endpoints under `/api/v1/admin/dropshipping`: bulk pricing preview/apply, bulk dropshipping toggle, batch list & one-click undo, pending payouts `.xlsx` export (bKash/Nagad/Rocket/Bank columns), `.xlsx` bulk-paid preview & atomic bulk mark-paid (reuses `admin_mark_payout_paid` with audit & partner notification), and risk auto-suspend evaluator (default OFF).
+  - Extended `AdminDropshipperPartnerRead` with `cancelled_count`, `cancel_rate`, and advisory `auto_forward_eligible` (never auto-enables `auto_forward_orders`), and extended `OrderRead` / `list_orders` with `call_to_confirm_flag` for the first N orders of new partners.
+  - Added unit tests in `tests/test_p6a_admin_automation.py`.
+  - Files touched: `alembic/versions/0128_p6a_admin_automation.py`, `app/models/dropshipping.py`, `app/models/__init__.py`, `app/schemas/dropshipping.py`, `app/schemas/dropship_admin_automation.py`, `app/schemas/order.py`, `app/services/dropship_admin_automation_service.py`, `app/services/dropshipping_service.py`, `app/services/order_service.py`, `app/api/v1/endpoints/admin_dropshipping.py`, `tests/test_p6a_admin_automation.py`, `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`, `docs/BUSINESS_LOGIC.md`, `docs/API.md`, `docs/TODO.md`, `docs/HANDOFF.md`.
+  - Frontend (`implesia-mart`): `feat/p6a-admin-automation` — Bulk Pricing Rules + Undo UI, Payout Batch `.xlsx` export + bulk mark-paid modal (manual & `.xlsx` preview), Partners RTO%/Cancel% + Eligible badge, Order Desk `Call to Confirm` badge, and bilingual helper text for every dropshipping setting.
+
 - **Pin the single Alembic head assertion to `0127` (2026-12-02).** `test_alembic_0126_single_head_and_upgrade_downgrade` now expects the single head `['0127']`. The `0126` upgrade, downgrade, ancestor, and `down_revision` checks are unchanged. No API or frontend change.
   - Files: `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`.
 

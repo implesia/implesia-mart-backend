@@ -3,10 +3,21 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile
 
 from app.api.deps import DbSession, RequireSuperadmin, no_store, require_module_access
 from app.models.user import User
+from app.schemas.dropship_admin_automation import (
+    AutoSuspendEvaluateResponse,
+    BulkPricingPreviewResponse,
+    BulkPricingRuleRequest,
+    BulkToggleDropshippingRequest,
+    CatalogBatchApplyResponse,
+    CatalogBatchListResponse,
+    PayoutBatchImportPreviewResponse,
+    PayoutBulkMarkPaidRequest,
+    PayoutBulkMarkPaidResponse,
+)
 from app.schemas.dropshipper_hybrid import AdminPartner360Overview
 from app.schemas.dropshipper_store import AdminStoreDiagnosticRead
 from app.schemas.dropshipping import (
@@ -31,6 +42,7 @@ from app.schemas.dropshipping import (
     DropshippingSettingsUpdate,
 )
 from app.services import (
+    dropship_admin_automation_service,
     dropship_wallet_service,
     dropshipper_hybrid_service,
     dropshipper_store_service,
@@ -265,3 +277,101 @@ async def admin_adjust_dropshipper_wallet(
     actor: RequireSuperadmin,
 ) -> DropshipperProfileRead:
     return await dropship_wallet_service.admin_adjust_wallet(db, profile_id, payload, actor)
+
+
+# ---------------------------------------------------------------------------
+# Phase 6A: Bulk Pricing Rules + Undo, Payout Batches (.xlsx) & Risk Automation
+# ---------------------------------------------------------------------------
+
+
+@router.post("/catalog/pricing-rules/preview", response_model=BulkPricingPreviewResponse)
+async def admin_preview_bulk_pricing_rule(
+    payload: BulkPricingRuleRequest,
+    db: DbSession,
+    _actor: RequireDropshippingRead,
+) -> BulkPricingPreviewResponse:
+    return await dropship_admin_automation_service.preview_bulk_pricing_rule(db, payload)
+
+
+@router.post("/catalog/pricing-rules/apply", response_model=CatalogBatchApplyResponse)
+async def admin_apply_bulk_pricing_rule(
+    payload: BulkPricingRuleRequest,
+    db: DbSession,
+    actor: RequireDropshippingWrite,
+) -> CatalogBatchApplyResponse:
+    return await dropship_admin_automation_service.apply_bulk_pricing_rule(db, payload, actor)
+
+
+@router.post("/catalog/bulk-toggle", response_model=CatalogBatchApplyResponse)
+async def admin_bulk_toggle_dropshipping(
+    payload: BulkToggleDropshippingRequest,
+    db: DbSession,
+    actor: RequireDropshippingWrite,
+) -> CatalogBatchApplyResponse:
+    return await dropship_admin_automation_service.apply_bulk_toggle_dropshipping(
+        db, payload, actor
+    )
+
+
+@router.get("/catalog/batches", response_model=CatalogBatchListResponse)
+async def admin_list_catalog_change_batches(
+    db: DbSession,
+    _actor: RequireDropshippingRead,
+    limit: int = Query(default=20, ge=1, le=50),
+) -> CatalogBatchListResponse:
+    return await dropship_admin_automation_service.list_catalog_batches(db, limit=limit)
+
+
+@router.post("/catalog/batches/{batch_id}/undo", response_model=CatalogBatchApplyResponse)
+async def admin_undo_catalog_change_batch(
+    batch_id: uuid.UUID,
+    db: DbSession,
+    actor: RequireDropshippingWrite,
+) -> CatalogBatchApplyResponse:
+    return await dropship_admin_automation_service.undo_catalog_batch(db, batch_id, actor)
+
+
+@router.get("/payouts/export.xlsx")
+async def admin_export_payout_batch_xlsx(
+    db: DbSession,
+    _actor: RequireDropshippingRead,
+    status: str = Query(default="pending"),
+) -> Response:
+    content = await dropship_admin_automation_service.export_pending_payouts_xlsx(
+        db, status_filter=status
+    )
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="dropship-payouts-{status}.xlsx"'},
+    )
+
+
+@router.post("/payouts/bulk-paid/preview-xlsx", response_model=PayoutBatchImportPreviewResponse)
+async def admin_preview_payout_batch_xlsx(
+    db: DbSession,
+    _actor: RequireDropshippingWrite,
+    file: UploadFile = File(...),
+) -> PayoutBatchImportPreviewResponse:
+    raw = await file.read()
+    return await dropship_admin_automation_service.preview_payout_batch_xlsx(db, raw)
+
+
+@router.post("/payouts/bulk-paid", response_model=PayoutBulkMarkPaidResponse)
+async def admin_bulk_mark_payouts_paid(
+    payload: PayoutBulkMarkPaidRequest,
+    db: DbSession,
+    actor: RequireDropshippingWrite,
+) -> PayoutBulkMarkPaidResponse:
+    return await dropship_admin_automation_service.bulk_mark_payouts_paid(db, payload.items, actor)
+
+
+@router.post("/risk/evaluate-auto-suspend", response_model=AutoSuspendEvaluateResponse)
+async def admin_evaluate_auto_suspend(
+    db: DbSession,
+    actor: RequireDropshippingWrite,
+    dry_run: bool = Query(default=False),
+) -> AutoSuspendEvaluateResponse:
+    return await dropship_admin_automation_service.evaluate_auto_suspend_risk(
+        db, actor=actor, dry_run=dry_run
+    )

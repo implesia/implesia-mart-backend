@@ -1573,3 +1573,17 @@ Stable error codes: `kyc_storage_not_configured` (503), `nid_upload_not_allowed`
 | GET | `/api/v1/admin/orders` | staff (`orders:read`) | adds `channel` (`retail` \| `dropship`), `shop` (name or UUID), `partner_status` (`pending_partner` \| `sent_to_implesia` \| `self_fulfilled`) | `AdminOrderList` (`OrderRead` includes `channel`, `fulfillment_owner`, `partner_fulfillment_status`, `sent_to_implesia_at`, `forwarded_source`) |
 
 Stable error codes: `auto_forward_locked` (403), `wallet_limit_exceeded` (422), `active_order_limit_reached` (422), `insufficient_stock` (422).
+
+## `admin/dropshipping` — Phase 6A Admin Automation
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| POST | `/api/v1/admin/dropshipping/catalog/pricing-rules/preview` | `dropshipping:read` | Preview wholesale & min-sell diff + missing-cost warnings |
+| POST | `/api/v1/admin/dropshipping/catalog/pricing-rules/apply` | `dropshipping:write` | Apply pricing rule, save undo batch, audited |
+| POST | `/api/v1/admin/dropshipping/catalog/bulk-toggle` | `dropshipping:write` | Bulk enable/disable dropshipping + undo batch |
+| GET | `/api/v1/admin/dropshipping/catalog/batches` | `dropshipping:read` | Recent catalog change batches |
+| POST | `/api/v1/admin/dropshipping/catalog/batches/{batch_id}/undo` | `dropshipping:write` | One-click restore of previous values, audited |
+| GET | `/api/v1/admin/dropshipping/payouts/export.xlsx` | `dropshipping:read` | Pending payout batch `.xlsx` (bKash/Nagad/Rocket/Bank + blank `trx_id`) |
+| POST | `/api/v1/admin/dropshipping/payouts/bulk-paid/preview-xlsx` | `dropshipping:write` | Validate uploaded `.xlsx` before confirm |
+| POST | `/api/v1/admin/dropshipping/payouts/bulk-paid` | `dropshipping:write` | Atomic bulk mark-paid with per-row TrxID, audited & notified |
+| POST | `/api/v1/admin/dropshipping/risk/evaluate-auto-suspend` | `dropshipping:write` | Evaluate auto-suspend RTO threshold (no-op when `auto_suspend_enabled=false`) |
