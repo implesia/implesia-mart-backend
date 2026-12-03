@@ -60,6 +60,7 @@ from app.models.dropshipper_store import (
 )
 from app.models.dropshipper_subscription import (
     BillingCycle,
+    DropshipperAccountEvent,
     DropshipperPlan,
     DropshipperPlanPaymentRequest,
     DropshipperSubscription,
@@ -118,6 +119,11 @@ from app.models.refresh_token import RefreshToken
 from app.models.review import ProductReview
 from app.models.role import Role
 from app.models.role_permission import RolePermission
+from app.models.scheduler import (
+    ScheduledJobConfig,
+    ScheduledJobRun,
+    ScheduledJobStatus,
+)
 from app.models.shipping.block import (
     ShippingBlock,
     ShippingBlockCard,
@@ -255,6 +261,10 @@ __all__ = [
     "DropshipperPlan",
     "DropshipperSubscription",
     "DropshipperPlanPaymentRequest",
+    "DropshipperAccountEvent",
+    "ScheduledJobConfig",
+    "ScheduledJobRun",
+    "ScheduledJobStatus",
     "BillingCycle",
     "SubscriptionStatus",
     "PlanPaymentStatus",

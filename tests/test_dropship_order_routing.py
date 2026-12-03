@@ -213,7 +213,7 @@ def test_alembic_0126_single_head_and_upgrade_downgrade(tmp_path: Path) -> None:
     cfg.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0128"], f"Expected a single Alembic head 0128, got {heads}"
+    assert heads == ["0129"], f"Expected a single Alembic head 0129, got {heads}"
     ancestors = {r.revision for r in script.walk_revisions(base="base", head=heads[0])}
     assert "0126" in ancestors
     assert "0123" in ancestors

@@ -1,5 +1,13 @@
 # Daily Handoff & Cross-Device Sync — 2026-12-02
 
+## Phase 3B — Background Scheduler, Expiry Reminders, Order Hold & Nightly Summary (`feat/p3b-scheduler-expiry`)
+
+- Migration `0129_scheduler_expiry_hold.py` (`down_revision = "0128"`, single head `0129`): adds `scheduled_job_configs`, `scheduled_job_runs`, `dropshipper_account_events`, expiry policy/reminder/timeout columns on `dropshipping_settings`, reminder/hold columns on `dropshipper_subscriptions`, and `orders.partner_reminded_24h_at`.
+- In-process async `scheduler_service.BackgroundScheduler` started in `app/main.py` lifespan with Redis distributed locks (skips & logs if Redis is down).
+- Unified `dropship_expiry_service.evaluate_subscription_lifecycle` shared by hourly job and lazy resolution; supports `downgrade_to_free` and `hold_new_orders` (never holds in launch mode, never blocks in-flight orders or withdrawals, releases on renewal).
+- Pending-partner 24h reminder + 48h auto-cancel through `order_service.update_order` (restores stock + coupon), plus 21:00 Asia/Dhaka nightly Telegram summary.
+- Cross-repo: ship with frontend `feat/p3b-scheduler-expiry`. No new env vars required.
+
 ## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
 
 - Migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`): adds nullable `users.email_verified_at` and `user_auth_tokens` table (SHA-256 token hashes only).

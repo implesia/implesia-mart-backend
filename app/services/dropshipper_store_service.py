@@ -177,11 +177,7 @@ def to_ascii_store_slug(raw: str) -> str:
         word_boundary=False,
         regex_pattern=r"[^a-z0-9]+",
     ).strip("-")
-    if (
-        len(cleaned) < 3
-        or cleaned in RESERVED_STORE_SLUGS
-        or not _VALID_SLUG_RE.fullmatch(cleaned)
-    ):
+    if len(cleaned) < 3 or cleaned in RESERVED_STORE_SLUGS or not _VALID_SLUG_RE.fullmatch(cleaned):
         return f"shop-{uuid.uuid4().hex[:6]}"
     return cleaned[:76]
 
@@ -275,9 +271,7 @@ async def _is_plan_on_hold(db: AsyncSession, dropshipper_id: uuid.UUID) -> bool:
     ).scalar_one_or_none()
     if sub is None:
         return False
-    price = (
-        sub.plan.yearly_price if sub.billing_cycle == "yearly" else sub.plan.monthly_price
-    )
+    price = sub.plan.yearly_price if sub.billing_cycle == "yearly" else sub.plan.monthly_price
     if price <= 0:
         return False
     return sub.status in (SubscriptionStatus.EXPIRED.value, "hold")
@@ -298,9 +292,7 @@ async def evaluate_publish_readiness(
     if await _is_plan_on_hold(db, profile.user_id):
         blockers.append(_make_blocker("plan_hold"))
 
-    active_products = (
-        await _count_active_store_products(db, store.id) if store is not None else 0
-    )
+    active_products = await _count_active_store_products(db, store.id) if store is not None else 0
     if active_products <= 0:
         blockers.append(_make_blocker("no_products"))
 
@@ -659,9 +651,7 @@ async def update_my_store(
                 metadata={"slug": store.slug, "published_at": now.isoformat()},
             )
         elif not payload.is_published and store.is_published:
-            previous_published_at = (
-                store.published_at.isoformat() if store.published_at else None
-            )
+            previous_published_at = store.published_at.isoformat() if store.published_at else None
             store.is_published = False
             store.published_at = None
             await audit_service.record(
@@ -960,13 +950,15 @@ async def _get_published_store_by_slug(
 
 
 async def public_get_store(db: AsyncSession, slug: str) -> PublicStorefrontRead:
-    from app.services import dropship_subscription_service
+    from app.services import dropship_expiry_service, dropship_subscription_service
 
     store, _profile, _owner = await _get_published_store_by_slug(db, slug)
     res = _store_to_public(store)
     res.plan_features = await dropship_subscription_service.get_public_store_plan_features(
         db, store.dropshipper_id
     )
+    on_hold, _ = await dropship_expiry_service.is_partner_on_order_hold(db, store.dropshipper_id)
+    res.orders_on_hold = on_hold
     return res
 
 
@@ -1017,9 +1009,7 @@ async def admin_store_diagnostic(
                 select(DropshipperStore).where(DropshipperStore.profile_id == profile.id)
             )
     elif norm_slug is not None:
-        store = await db.scalar(
-            select(DropshipperStore).where(DropshipperStore.slug == norm_slug)
-        )
+        store = await db.scalar(select(DropshipperStore).where(DropshipperStore.slug == norm_slug))
         if store is not None:
             matched_by = "store_slug"
             profile = await db.get(DropshipperProfile, store.profile_id)
@@ -1041,9 +1031,7 @@ async def admin_store_diagnostic(
                         select(DropshipperStore).where(DropshipperStore.profile_id == profile.id)
                     )
 
-    active_products = (
-        await _count_active_store_products(db, store.id) if store is not None else 0
-    )
+    active_products = await _count_active_store_products(db, store.id) if store is not None else 0
     failing: list[str] = []
     if profile is None:
         failing.append("profile_missing")
@@ -1250,7 +1238,9 @@ async def _list_products_for_store(
     if featured is not None:
         ext_conds.append(DropshipperExternalProduct.is_featured.is_(featured))
     if q and q.strip():
-        ext_conds.append(func.lower(DropshipperExternalProduct.title).like(f"%{q.strip().lower()}%"))
+        ext_conds.append(
+            func.lower(DropshipperExternalProduct.title).like(f"%{q.strip().lower()}%")
+        )
 
     ext_rows = list(
         (
@@ -1285,11 +1275,7 @@ async def _list_products_for_store(
                 has_variants=False,
                 is_featured=ext.is_featured,
                 image_src=imgs[0] if imgs else "",
-                media=[
-                    PublicStoreMediaItem(kind="image", url=u, alt=ext.title)
-                    for u in imgs
-                    if u
-                ],
+                media=[PublicStoreMediaItem(kind="image", url=u, alt=ext.title) for u in imgs if u],
                 variants=[],
             )
         )
@@ -1609,9 +1595,22 @@ async def public_create_order(
     client_ip: str | None = None,
     user_agent: str | None = None,
 ) -> PublicStoreOrderCreateResponse:
-    from app.services import dropship_routing_service, dropshipper_hybrid_service, order_service
+    from app.services import (
+        dropship_expiry_service,
+        dropship_routing_service,
+        dropshipper_hybrid_service,
+        order_service,
+    )
 
     store, profile, owner = await _get_published_store_by_slug(db, slug)
+    on_hold, _ = await dropship_expiry_service.is_partner_on_order_hold(db, store.dropshipper_id)
+    if on_hold:
+        contact = profile.shop_phone or store.brand_config.get("phone") or ""
+        contact_note = f" Please contact the shop at {contact}." if contact else ""
+        raise PermissionDeniedError(
+            f"This store is temporarily not taking new orders.{contact_note}",
+            code="partner_orders_on_hold",
+        )
     store_id = store.id
     profile_id = profile.id
     owner_id = owner.id
@@ -1699,9 +1698,7 @@ async def public_create_order(
         if not was_replayed:
             imp_order = (
                 await db.execute(
-                    select(Order)
-                    .options(selectinload(Order.items))
-                    .where(Order.id == created.id)
+                    select(Order).options(selectinload(Order.items)).where(Order.id == created.id)
                 )
             ).scalar_one_or_none()
             if imp_order is not None:
@@ -1793,9 +1790,7 @@ async def public_create_order(
     ):
         loaded_order = (
             await db.execute(
-                select(Order)
-                .options(selectinload(Order.items))
-                .where(Order.id == primary_order_id)
+                select(Order).options(selectinload(Order.items)).where(Order.id == primary_order_id)
             )
         ).scalar_one_or_none()
         if loaded_order is not None:

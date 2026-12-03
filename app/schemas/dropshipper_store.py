@@ -216,9 +216,7 @@ class AdminStoreDiagnosticRead(BaseModel):
     """Read-only diagnostic explaining why a storefront slug is or is not publicly visible."""
 
     query_slug: str | None = None
-    matched_by: Literal[
-        "store_slug", "slug_redirect", "profile_shop_slug", "profile_id", "none"
-    ]
+    matched_by: Literal["store_slug", "slug_redirect", "profile_shop_slug", "profile_id", "none"]
     store_exists: bool
     store_slug: str | None = None
     redirect_from_slug: str | None = None
@@ -467,6 +465,7 @@ class PublicStorefrontRead(BaseModel):
     gtm_id: str | None
     ga4_measurement_id: str | None
     tiktok_pixel_id: str | None
+    orders_on_hold: bool = False
     plan_features: PublicStorePlanFeatures = Field(default_factory=PublicStorePlanFeatures)
 
 

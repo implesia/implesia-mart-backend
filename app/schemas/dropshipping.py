@@ -32,6 +32,14 @@ class DropshippingSettingsRead(BaseModel):
     rto_fixed_fee: int
     platform_fee_percent: int
     packaging_fee_flat: int
+    subscription_grace_days: int = 3
+    subscription_expiry_policy: Literal["downgrade_to_free", "hold_new_orders"] = (
+        "downgrade_to_free"
+    )
+    expiry_reminder_days: str = "7,3,1"
+    pending_partner_remind_hours: int = 24
+    pending_partner_autocancel_hours: int = 48
+    launch_free_mode: bool = False
     updated_at: datetime
 
 
@@ -50,6 +58,12 @@ class DropshippingSettingsUpdate(BaseModel):
     rto_fixed_fee: int | None = Field(default=None, ge=0, le=10_000)
     platform_fee_percent: int | None = Field(default=None, ge=0, le=100)
     packaging_fee_flat: int | None = Field(default=None, ge=0, le=10_000)
+    subscription_grace_days: int | None = Field(default=None, ge=0, le=60)
+    subscription_expiry_policy: Literal["downgrade_to_free", "hold_new_orders"] | None = None
+    expiry_reminder_days: str | None = Field(default=None, max_length=64)
+    pending_partner_remind_hours: int | None = Field(default=None, ge=1, le=168)
+    pending_partner_autocancel_hours: int | None = Field(default=None, ge=2, le=336)
+    launch_free_mode: bool | None = None
 
 
 class DropshippingSettingsSummary(BaseModel):
@@ -63,6 +77,11 @@ class DropshippingSettingsSummary(BaseModel):
     rto_fixed_fee: int
     platform_fee_percent: int
     packaging_fee_flat: int
+    subscription_grace_days: int = 3
+    subscription_expiry_policy: Literal["downgrade_to_free", "hold_new_orders"] = (
+        "downgrade_to_free"
+    )
+    launch_free_mode: bool = False
 
 
 class PublicDropshippingSettingsRead(BaseModel):
@@ -349,9 +368,10 @@ class DropshipOrderQuoteRequest(BaseModel):
     items: list[DropshipOrderItemInput] = Field(min_length=1, max_length=50)
     district: str = Field(default="Dhaka", min_length=2, max_length=80)
     area: str = Field(default="", max_length=120)
-    delivery_zone: Literal[
-        "inside", "suburban", "outside", "dhaka_inside", "dhaka_suburb", "outside_dhaka"
-    ] | None = None
+    delivery_zone: (
+        Literal["inside", "suburban", "outside", "dhaka_inside", "dhaka_suburb", "outside_dhaka"]
+        | None
+    ) = None
 
     @field_validator("delivery_zone")
     @classmethod
