@@ -57,6 +57,13 @@ Code: `app/services/dropshipping_service.py`, `app/api/v1/endpoints/dropshipper_
 - **`GET /api/v1/public/dropshipping/settings`**: exposes admin-configurable `approval_review_time_bn/en`, `launch_mode_enabled`, `launch_mode_note_bn/en`, `rto_charge_mode`/`rto_fixed_fee`, calculator example defaults, real `active_catalog_count`, and `active_partners_count` (only returned when `>= 10` approved partners, otherwise `null`).
 - **Launch mode & TBD prices**: `dropshipper_plans.is_price_tbd` lets admin mark upcoming paid plans as TBD while keeping Starter free.
 
+## Storefront dropshipping entry & apply review time (Phase 5B)
+
+Code: `app/models/dropshipping.py`, `app/schemas/dropshipping.py`, `app/services/dropshipping_service.py`.
+
+- `dropshipping_settings.show_home_dual_strip` (default `true`) controls whether the storefront home page displays the two-part retail/dropshipping strip below the hero. Admin updates are audited and invalidate `pub:dropshipping:settings`.
+- `dropshipping_settings.approval_review_time_bn` and `approval_review_time_en` are returned in public and partner settings so the apply pending screen displays live admin-configured review expectations.
+
 ## Errors contract
 
 - Default error body: `{"error": {"code", "message", "details"}}`.

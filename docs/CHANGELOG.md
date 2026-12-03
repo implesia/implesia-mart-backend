@@ -63,6 +63,13 @@ New entries first. Every task adds an entry: date, what changed, files touched, 
   - Files touched: `alembic/versions/0134_p5a_landing.py`, `app/models/dropshipping.py`, `app/models/dropshipper_subscription.py`, `app/schemas/dropshipping.py`, `app/schemas/dropshipper_subscription.py`, `app/services/public_cache.py`, `app/services/dropshipping_service.py`, `app/services/dropship_subscription_service.py`, `app/api/v1/endpoints/dropshipper_billing.py`, `tests/test_p5a_landing.py`, `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`, `docs/BUSINESS_LOGIC.md`, `docs/API.md`, `docs/TODO.md`, `docs/HANDOFF.md`.
   - Frontend (`implesia-mart`): `feat/p5a-landing` Bangla-first `/dropshipping` landing page with বাংলা/EN toggle, earnings calculator, live catalog preview, launch mode / TBD plans, payout timeline, FAQ JSON-LD, hreflang, and sitemap entry.
 
+- **Phase 5B — Home Dual Strip Admin Toggle & Pending Review Time (`feat/p5b-nav-signup`, 2026-12-02). Done (not live).** Additive migration `0135_p5b_nav_signup.py` (`down_revision = "0134"`, single Alembic head `0135`).
+  - Added additive columns on `dropshipping_settings`: `show_home_dual_strip` (default `true`), `approval_review_time_bn`, and `approval_review_time_en`.
+  - Exposed all three fields in `DropshippingSettingsRead`, `DropshippingSettingsUpdate` (audited + invalidates public cache), `DropshippingSettingsSummary`, and `PublicDropshippingSettingsRead`.
+  - Added unit test in `tests/test_p5b_nav_signup.py`.
+  - Files touched: `alembic/versions/0135_p5b_nav_signup.py`, `app/models/dropshipping.py`, `app/schemas/dropshipping.py`, `app/services/dropshipping_service.py`, `tests/test_p5b_nav_signup.py`, `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`, `docs/BUSINESS_LOGIC.md`, `docs/API.md`, `docs/TODO.md`, `docs/HANDOFF.md`.
+  - Frontend (`implesia-mart`): `feat/p5b-nav-signup` — non-duplicating built-in "ড্রপশিপিং" nav/footer links (CMS untouched), admin-toggleable home two-part strip below hero, dual-path Register + Login context banner, and 3-step Apply wizard with draft save & pending next-steps screen.
+
 - **Pin the single Alembic head assertion to `0127` (2026-12-02).** `test_alembic_0126_single_head_and_upgrade_downgrade` now expects the single head `['0127']`. The `0126` upgrade, downgrade, ancestor, and `down_revision` checks are unchanged. No API or frontend change.
   - Files: `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`.
 

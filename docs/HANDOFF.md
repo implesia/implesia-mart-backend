@@ -36,6 +36,11 @@
 - `GET /api/v1/public/dropshipping/catalog-preview`: rate-limited, 60s Redis-cached, exposes ONLY `id`, `title`, `image`, `retail_price`, `estimated_profit_min`, `estimated_profit_max` (never cost, wholesale, stock, or internal fields).
 - `GET /api/v1/public/dropshipping/settings`: includes live `active_catalog_count`, `active_partners_count` (only when `>= 10`), RTO summary, review-time text, and launch-mode flags.
 - Cross-repo: ship with frontend `feat/p5a-landing`. No new env vars required.
+## Phase 5B — Home Dual Strip Toggle & Review Time (`feat/p5b-nav-signup`)
+
+- Migration `0135_p5b_nav_signup.py` (`down_revision = "0134"`, single head `0135`): adds `show_home_dual_strip` (default `true`) and `approval_review_time_bn/en` on `dropshipping_settings`.
+- Exposed on admin settings read/update (audited + invalidates `pub:dropshipping:settings`), partner settings summary, and public settings.
+- Cross-repo: ship with frontend `feat/p5b-nav-signup`. No new env vars required.
 
 ## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
 

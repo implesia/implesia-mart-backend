@@ -44,6 +44,9 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Additive migration `0134_p5a_landing.py` (`down_revision = "0133"`, single head `0134`) adds landing settings (`approval_review_time_bn/en`, `launch_mode_enabled`, `launch_mode_note_bn/en`, `calc_example_*`) on `dropshipping_settings` and `is_price_tbd` on `dropshipper_plans`.
 - Added rate-limited, cached `GET /api/v1/public/dropshipping/catalog-preview` (safe fields only, never cost/wholesale) and extended `GET /api/v1/public/dropshipping/settings` with live counts & policy text. Ship with frontend `feat/p5a-landing`.
+## Done (not live) — Phase 5B home dual strip toggle & review time (`feat/p5b-nav-signup`, 2026-12-02)
+
+- Additive migration `0135_p5b_nav_signup.py` (`down_revision = "0134"`, single head `0135`) adds `show_home_dual_strip`, `approval_review_time_bn`, and `approval_review_time_en` on `dropshipping_settings`. Ship with frontend `feat/p5b-nav-signup`.
 
 ## Done (not live) — Phase 2 email service, password reset & email verification (2026-12-02)
 

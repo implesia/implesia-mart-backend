@@ -56,6 +56,7 @@ class DropshippingSettingsRead(BaseModel):
     calc_example_retail_price: int = 1290
     calc_example_profit_min: int = 220
     calc_example_profit_max: int = 350
+    show_home_dual_strip: bool = True
     updated_at: datetime
 
 
@@ -95,6 +96,7 @@ class DropshippingSettingsUpdate(BaseModel):
     calc_example_retail_price: int | None = Field(default=None, ge=0, le=500_000)
     calc_example_profit_min: int | None = Field(default=None, ge=0, le=500_000)
     calc_example_profit_max: int | None = Field(default=None, ge=0, le=500_000)
+    show_home_dual_strip: bool | None = None
 
 
 class DropshippingSettingsSummary(BaseModel):
@@ -116,6 +118,9 @@ class DropshippingSettingsSummary(BaseModel):
     launch_notice_days: int = 14
     launch_free_ends_at: datetime | None = None
     onboarding_help_video_url: str | None = None
+    show_home_dual_strip: bool = True
+    approval_review_time_bn: str = "২৪–৪৮ ঘণ্টার মধ্যে অ্যাডমিন যাচাই"
+    approval_review_time_en: str = "Admin review within 24–48 hours"
 
 
 class PublicDropshippingSettingsRead(BaseModel):
@@ -142,6 +147,7 @@ class PublicDropshippingSettingsRead(BaseModel):
     calc_example_profit_max: int = 350
     active_catalog_count: int = 0
     active_partners_count: int | None = None
+    show_home_dual_strip: bool = True
     payout_methods: list[PayoutMethod] = Field(
         default_factory=lambda: [
             PayoutMethod.BKASH,

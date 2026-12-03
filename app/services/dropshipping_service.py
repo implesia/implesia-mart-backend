@@ -213,6 +213,7 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         calc_example_retail_price=row.calc_example_retail_price,
         calc_example_profit_min=row.calc_example_profit_min,
         calc_example_profit_max=row.calc_example_profit_max,
+        show_home_dual_strip=row.show_home_dual_strip,
         updated_at=row.updated_at,
     )
 
@@ -239,6 +240,9 @@ def _settings_summary(row: DropshippingSettings) -> DropshippingSettingsSummary:
         launch_notice_days=row.launch_notice_days,
         launch_free_ends_at=row.launch_free_ends_at,
         onboarding_help_video_url=row.onboarding_help_video_url,
+        show_home_dual_strip=row.show_home_dual_strip,
+        approval_review_time_bn=row.approval_review_time_bn,
+        approval_review_time_en=row.approval_review_time_en,
     )
 
 
@@ -309,6 +313,7 @@ async def get_public_settings(db: AsyncSession) -> PublicDropshippingSettingsRea
         calc_example_profit_max=row.calc_example_profit_max,
         active_catalog_count=active_catalog_count,
         active_partners_count=approved_partners if approved_partners >= 10 else None,
+        show_home_dual_strip=row.show_home_dual_strip,
     )
 
 

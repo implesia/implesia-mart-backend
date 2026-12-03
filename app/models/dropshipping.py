@@ -189,6 +189,9 @@ class DropshippingSettings(TimestampMixin, Base):
         Integer, nullable=False, default=7, server_default="7"
     )
     onboarding_help_video_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    show_home_dual_strip: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
     approval_review_time_bn: Mapped[str] = mapped_column(
         String(160),
         nullable=False,
@@ -230,6 +233,9 @@ class DropshippingSettings(TimestampMixin, Base):
     )
     calc_example_profit_max: Mapped[int] = mapped_column(
         Integer, nullable=False, default=350, server_default="350"
+    )
+    show_home_dual_strip: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
     )
 
 
