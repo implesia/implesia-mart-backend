@@ -234,9 +234,6 @@ class DropshippingSettings(TimestampMixin, Base):
     calc_example_profit_max: Mapped[int] = mapped_column(
         Integer, nullable=False, default=350, server_default="350"
     )
-    show_home_dual_strip: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=true()
-    )
     auto_forward_eligible_min_delivered: Mapped[int] = mapped_column(
         Integer, nullable=False, default=5, server_default="5"
     )
@@ -556,6 +553,12 @@ class DropshipCatalogImportBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     snapshot_json: Mapped[str] = mapped_column(
         String(200_000), nullable=False, default="[]", server_default="[]"
     )
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    undone_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
 class DropshipCatalogChangeBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Stores previous dropship pricing/toggle values for audited one-click undo."""
 
@@ -572,6 +575,8 @@ class DropshipCatalogChangeBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     undone_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+
+
 class DropshipperPayoutAccountChangeRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Partner request to change their verified payout account (reviewed by admin)."""
 

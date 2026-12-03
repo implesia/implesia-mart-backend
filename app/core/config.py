@@ -174,6 +174,8 @@ class Settings(BaseSettings):
     # The date is computed on read. It is not stored on the order.
     delivery_days_inside_dhaka: int = Field(default=2, ge=0, le=60)
     delivery_days_outside_dhaka: int = Field(default=5, ge=0, le=60)
+    # Days after delivery during which a customer can submit a return/replacement request.
+    return_window_days: int = Field(default=3, ge=1, le=30)
 
     # Courier fraud check. Off until COURIER_CHECK_ENABLED is true. Each
     # provider also stays quiet until its own keys are set. See .env.example.

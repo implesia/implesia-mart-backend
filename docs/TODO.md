@@ -51,6 +51,10 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Additive migration `0136_p6a_admin_automation.py` (`down_revision = "0135"`, single head `0136`) adds `dropship_catalog_change_batches` and eligibility/risk settings on `dropshipping_settings`.
 - Added bulk pricing preview/apply/undo, bulk enable/disable, payout `.xlsx` export + bulk mark-paid (manual & `.xlsx` preview), partner cancel rate + advisory eligibility indicator, configurable auto-suspend (default OFF), and `call_to_confirm_flag` on the order desk. Ship with frontend `feat/p6a-admin-automation`.
+## Done (not live) — Phase 6B customer self-service, product XML feed & consolidated docs (2026-12-02)
+
+- Additive migration `0137_p6b_customer_feed.py` (`down_revision = "0136"`, single head `0137`) adds `customer_return_requests`.
+- Customer self-cancel (`status == "new"` via canonical `order_service.update_order`), return/replacement requests within `RETURN_WINDOW_DAYS` (default 3) with private photo storage + Telegram alert + admin queue (no automatic refund), "আবার কিনুন" reorder at live prices, and public cached XML product feed (`GET /api/v1/feeds/products.xml`). Ship with frontend `feat/p6b-customer-feed`.
 
 ## Done (not live) — Phase 2 email service, password reset & email verification (2026-12-02)
 

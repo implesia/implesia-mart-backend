@@ -47,6 +47,13 @@
 - Mounted 9 RBAC endpoints under `/api/v1/admin/dropshipping`: `/catalog/pricing-rules/preview`, `/catalog/pricing-rules/apply`, `/catalog/bulk-toggle`, `/catalog/batches`, `/catalog/batches/{batch_id}/undo`, `/payouts/export.xlsx`, `/payouts/bulk-paid/preview-xlsx`, `/payouts/bulk-paid`, and `/risk/evaluate-auto-suspend`.
 - Partner list exposes `cancelled_count`, `cancel_rate`, and advisory `auto_forward_eligible`; admin order desk exposes `call_to_confirm_flag` for the first N orders of new partners.
 - Cross-repo: ship with frontend `feat/p6a-admin-automation`. No new env vars required.
+## Phase 6B — Customer Self-Service, Product XML Feed & Consolidated Docs (`feat/p6b-customer-feed`)
+
+- Migration `0137_p6b_customer_feed.py` (`down_revision = "0136"`, single head `0137`): adds `customer_return_requests`.
+- Self-cancel (`POST /api/v1/customer/orders/{number}/cancel`, `"new"` only, canonical `order_service.update_order`), return/replacement (`POST /api/v1/customer/orders/{number}/return` + private photo upload via `private_kyc_storage` + Telegram alert + Admin Returns Queue `/api/v1/admin/orders/returns`, **no automatic refund**), reorder (`POST /api/v1/customer/orders/{number}/reorder` at live prices), and public XML product feed (`GET /api/v1/feeds/products.xml`, 60s Redis cached).
+- New env var: `RETURN_WINDOW_DAYS=3` (1–30 days).
+- Consolidated dropshipping rules reference added to `docs/BUSINESS_LOGIC.md`.
+- Cross-repo: ship with frontend `feat/p6b-customer-feed`.
 
 ## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
 

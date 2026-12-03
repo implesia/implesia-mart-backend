@@ -15,7 +15,6 @@ from app.schemas.dropshipper_portal_ux import (
     BulkConfirmOrdersPayload,
     BulkConfirmOrdersResponse,
     OnboardingChecklistResponse,
-    PartnerBillingHistoryResponse,
     PayoutAccountChangeCreate,
     PayoutAccountChangeListResponse,
     PayoutAccountChangeRead,
@@ -60,11 +59,6 @@ async def bulk_confirm_orders(
     return await ux_service.bulk_confirm_orders(
         db, user, payload.order_numbers, background=background
     )
-
-
-@router.get("/billing/history", response_model=PartnerBillingHistoryResponse)
-async def get_billing_history(user: CurrentPartner, db: DbSession) -> PartnerBillingHistoryResponse:
-    return await ux_service.get_partner_billing_history(db, user)
 
 
 @router.get("/wallet/payout-account-change", response_model=PayoutAccountChangeListResponse)

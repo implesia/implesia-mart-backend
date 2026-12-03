@@ -220,6 +220,8 @@ class DropshipperAccountEventRead(BaseModel):
 class PartnerHistoryResponse(BaseModel):
     periods: list[DropshipperSubscriptionPeriodRead]
     events: list[DropshipperAccountEventRead]
+    items: list[dict[str, Any]] = Field(default_factory=list)
+    total: int = 0
 
 
 class AdminGrantSubscriptionRequest(BaseModel):

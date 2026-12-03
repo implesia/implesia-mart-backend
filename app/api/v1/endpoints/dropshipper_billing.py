@@ -118,9 +118,15 @@ async def partner_get_billing_history(
     user: RequireApprovedDropshipper,
     event_type: str | None = Query(default=None),
 ) -> PartnerHistoryResponse:
-    return await dropship_subscription_service.get_partner_history_response(
+    from app.services import dropshipper_portal_ux_service as ux_service
+
+    history = await dropship_subscription_service.get_partner_history_response(
         db, dropshipper_id=user.id, event_type=event_type
     )
+    billing = await ux_service.get_partner_billing_history(db, user)
+    history.items = [it.model_dump(mode="json") for it in billing.items]
+    history.total = billing.total
+    return history
 
 
 @partner_router.post("/subscribe-wallet", response_model=EffectivePlanResponse)

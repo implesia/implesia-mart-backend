@@ -57,6 +57,19 @@ Generated from the FastAPI routers (`app/api/v1/router.py` and `app/api/v1/endpo
 | GET | `/dropshipper/notification-preferences` | signed-in partner | Returns per-category channel preferences (`order_updates`, `incomplete_checkouts`, `store_updates`, `money_payouts`, `account_security`). |
 | PATCH | `/dropshipper/notification-preferences` | signed-in partner | Updates toggleable categories (`in_app`, `push`); locked categories (`money_payouts`, `account_security`) always remain ON. |
 
+## Customer Self-Service, Admin Returns Queue & Product XML Feed (Phase 6B)
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| POST | `/customer/orders/{order_number}/cancel` | signed-in customer | Body `{reason}`. Allowed only while order `status == "new"` (`409` otherwise). Delegates to canonical `order_service.update_order`. |
+| POST | `/customer/orders/{order_number}/reorder` | signed-in customer | Adds published, in-stock items from past order to cart at current live prices; returns `{added_count, skipped_count, items}`. |
+| POST | `/customer/returns/upload-photo` | signed-in customer | Multipart `file` (`JPEG`/`PNG`/`WEBP`). Stored in private storage (`returns/{user_id}/evidence/...`), returns `{upload_token, preview_url, expires_at}`. |
+| POST | `/customer/orders/{order_number}/return` | signed-in customer | Body `{request_type, reason, photo_tokens}`. Delivered orders within `RETURN_WINDOW_DAYS` (default 3). Queues Telegram alert; **no automatic refund**. |
+| GET | `/customer/returns` | signed-in customer | Lists the customer's return/replacement requests with status and short-lived signed photo URLs. |
+| GET | `/admin/orders/returns` | admin (`orders:read`) | Optional `?status=pending\|approved\|rejected\|completed`. Lists return queue with signed photo URLs. |
+| PATCH | `/admin/orders/returns/{return_id}` | admin (`orders:write`, audited) | Body `{status, admin_note}`. Updates status and notifies customer; **never issues automatic refund**. |
+| GET | `/feeds/products.xml` | public (rate-limited, 60s Redis cached) | RSS 2.0 + Google Shopping (`g:`) XML feed of published, in-stock products for Meta Commerce Manager & Google Merchant Center. |
+
 ## Realtime WebSocket & Tickets
 
 Short-lived single-use tickets authenticate WebSocket connections without putting JWTs in query strings or holding PostgreSQL sessions open inside the WebSocket loop.
