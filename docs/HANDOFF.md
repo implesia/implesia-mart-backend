@@ -1,3 +1,12 @@
+# Daily Handoff & Cross-Device Sync — 2026-12-03
+
+## Testing readiness (`fix/testing-readiness`)
+
+- Migration `0138_fk_indexes_and_starter_templates.py` (`down_revision = "0137"`, single head `0138`): indexes on the eight foreign keys added in phases 4B–6B, and `max_templates = 1` for Starter rows that were still `NULL`. Paid plans stay `NULL` (unlimited). No deletes.
+- `POST /api/v1/admin/dropshipping/catalog/pricing-rules/preview` requires `dropshipping:write`.
+- Public dropshipping settings omit `rto_fixed_fee`. The storefront must not read that field from the public payload.
+- `testing` now contains `main`'s history. The only merge conflict was `app/models/dropshipping.py`, resolved by keeping testing's model.
+
 # Daily Handoff & Cross-Device Sync — 2026-12-02
 
 ## Phase 3B — Background Scheduler, Expiry Reminders, Order Hold & Nightly Summary (`feat/p3b-scheduler-expiry`)

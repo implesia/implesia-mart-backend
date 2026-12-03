@@ -146,7 +146,6 @@ class PublicDropshippingSettingsRead(BaseModel):
     launch_free_mode: bool = False
     launch_free_ends_at: datetime | None = None
     rto_charge_mode: RtoChargeMode = RtoChargeMode.ORDER_SHIPPING
-    rto_fixed_fee: int = 130
     approval_review_time_bn: str = "২৪–৪৮ ঘণ্টার মধ্যে অ্যাডমিন যাচাই"
     approval_review_time_en: str = "Admin review within 24–48 hours"
     launch_mode_enabled: bool = False

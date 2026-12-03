@@ -51,6 +51,9 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Additive migration `0136_p6a_admin_automation.py` (`down_revision = "0135"`, single head `0136`) adds `dropship_catalog_change_batches` and eligibility/risk settings on `dropshipping_settings`.
 - Added bulk pricing preview/apply/undo, bulk enable/disable, payout `.xlsx` export + bulk mark-paid (manual & `.xlsx` preview), partner cancel rate + advisory eligibility indicator, configurable auto-suspend (default OFF), and `call_to_confirm_flag` on the order desk. Ship with frontend `feat/p6a-admin-automation`.
+## Done (not live) — testing readiness (2026-12-03)
+
+- Additive migration `0138_fk_indexes_and_starter_templates.py` (`down_revision = "0137"`, single head `0138`) adds eight foreign-key indexes and sets Starter `max_templates` from `NULL` to `1`. Paid plans stay unlimited. Public settings omit `rto_fixed_fee`. Pricing-rule preview requires `dropshipping:write`.
 ## Done (not live) — Phase 6B customer self-service, product XML feed & consolidated docs (2026-12-02)
 
 - Additive migration `0137_p6b_customer_feed.py` (`down_revision = "0136"`, single head `0137`) adds `customer_return_requests`.

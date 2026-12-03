@@ -332,7 +332,6 @@ async def get_public_settings(db: AsyncSession) -> PublicDropshippingSettingsRea
         launch_free_mode=row.launch_free_mode,
         launch_free_ends_at=row.launch_free_ends_at,
         rto_charge_mode=RtoChargeMode(row.rto_charge_mode),
-        rto_fixed_fee=row.rto_fixed_fee,
         approval_review_time_bn=row.approval_review_time_bn,
         approval_review_time_en=row.approval_review_time_en,
         launch_mode_enabled=row.launch_mode_enabled,

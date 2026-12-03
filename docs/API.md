@@ -1566,7 +1566,7 @@ Protected by dynamic RBAC module `orders` (`read` for GET routes; `write` for PO
 
 | Method | Path | Access | Request body / Headers | Response |
 | --- | --- | --- | --- | --- |
-| GET | `/api/v1/public/dropshipping/settings` | public (rate-limited, 60s Redis cache) | — | `PublicDropshippingSettingsRead` (`enabled`, `registration_fee`, `payout_unlock_days`, `min_withdrawal_amount`, `require_cod_reconciled`, `rto_charge_mode`, `rto_fixed_fee`, `approval_review_time_bn/en`, `launch_mode_enabled`, `launch_mode_note_bn/en`, `calc_example_*`, `active_catalog_count`, `active_partners_count`, `payout_methods`) |
+| GET | `/api/v1/public/dropshipping/settings` | public (rate-limited, 60s Redis cache) | — | `PublicDropshippingSettingsRead` (`enabled`, `registration_fee`, `payout_unlock_days`, `min_withdrawal_amount`, `require_cod_reconciled`, `rto_charge_mode`, `approval_review_time_bn/en`, `launch_mode_enabled`, `launch_mode_note_bn/en`, `calc_example_*`, `active_catalog_count`, `active_partners_count`, `payout_methods`). Does not include `rto_fixed_fee`. |
 | GET | `/api/v1/public/dropshipping/catalog-preview` | public (rate-limited, 60s Redis cache) | `limit` (1–12, default 6) | `PublicCatalogPreviewResponse` — ONLY `id`, `title`, `image`, `retail_price`, `estimated_profit_min`, `estimated_profit_max` (never cost/wholesale/stock) |
 | GET | `/api/v1/public/dropshipping/settings` | public (rate-limited, 60s Redis cache) | — | `PublicDropshippingSettingsRead` (`enabled`, `registration_fee`, `payout_unlock_days`, `min_withdrawal_amount`, `require_cod_reconciled`, `show_home_dual_strip`, `approval_review_time_bn/en`, `payout_methods`) |
 | POST | `/api/v1/public/stores/{slug}/orders` | public (rate-limited + Turnstile fail-closed in production) | `PublicStoreOrderCreateRequest` (now accepts `turnstile_token`), `Idempotency-Key` header | `201 PublicStoreOrderCreateResponse` (`400 turnstile_failed` on missing/invalid token) |
@@ -1661,7 +1661,7 @@ All endpoints require an authenticated, approved dropshipper.
 
 | Method | Path | Access | Notes |
 | --- | --- | --- | --- |
-| POST | `/api/v1/admin/dropshipping/catalog/pricing-rules/preview` | `dropshipping:read` | Preview wholesale & min-sell diff + missing-cost warnings |
+| POST | `/api/v1/admin/dropshipping/catalog/pricing-rules/preview` | `dropshipping:write` | Preview wholesale & min-sell diff + missing-cost warnings. Viewers receive `403`. |
 | POST | `/api/v1/admin/dropshipping/catalog/pricing-rules/apply` | `dropshipping:write` | Apply pricing rule, save undo batch, audited |
 | POST | `/api/v1/admin/dropshipping/catalog/bulk-toggle` | `dropshipping:write` | Bulk enable/disable dropshipping + undo batch |
 | GET | `/api/v1/admin/dropshipping/catalog/batches` | `dropshipping:read` | Recent catalog change batches |

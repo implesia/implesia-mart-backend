@@ -299,7 +299,7 @@ async def admin_adjust_dropshipper_wallet(
 async def admin_preview_bulk_pricing_rule(
     payload: BulkPricingRuleRequest,
     db: DbSession,
-    _actor: RequireDropshippingRead,
+    _actor: RequireDropshippingWrite,
 ) -> BulkPricingPreviewResponse:
     return await dropship_admin_automation_service.preview_bulk_pricing_rule(db, payload)
 
