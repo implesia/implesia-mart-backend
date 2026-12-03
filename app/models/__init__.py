@@ -73,6 +73,7 @@ from app.models.dropshipper_subscription import (
     SubscriptionStatus,
 )
 from app.models.dropshipping import (
+    DropshipCatalogImportBatch,
     DropshipperAdminNote,
     DropshipperPayoutRequest,
     DropshipperProfile,
@@ -231,6 +232,7 @@ __all__ = [
     "ContactSupportHour",
     "ContactSupportLink",
     "DeliverySettings",
+    "DropshipCatalogImportBatch",
     "DropshippingSettings",
     "DropshipperProfile",
     "DropshipperStatus",

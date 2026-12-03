@@ -1619,3 +1619,15 @@ All endpoints require staff RBAC `dropshipping:read` (GET) or `dropshipping:writ
 - `GET /console/wallet-adjustments` & `/export.xlsx` — Paginated admin wallet adjustments.
 - `GET /console/reports/performance` & `/export.xlsx` — Partner performance report (sortable, filterable).
 - `GET /console/reports/inventory-demand` & `/export.xlsx` — Dropship catalog inventory demand report.
+## Dropship Inventory Reports & Catalog Excel Import (`/api/v1/admin/dropshipping/inventory/*`)
+
+All endpoints require RBAC `dropshipping:read` (GET) or `dropshipping:write` (POST, audited).
+
+- `GET /demand-vs-stock` & `/demand-vs-stock/export.xlsx` — Demand vs stock report with filters (`date_from`, `date_to`, `category`, `partner_id`, `dropship_only`, `lead_days`, `q`).
+- `GET /partner-products` & `/partner-products/export.xlsx` — Per-partner product breakdown (units, revenue, wholesale, profit, RTO).
+- `GET /held-orders` & `/held-orders/export.xlsx` — Awaiting-partner orders currently holding stock.
+- `GET /catalog-import/template.xlsx` — Blank `.xlsx` template for dropship catalog updates.
+- `POST /catalog-import/preview` — Upload `.xlsx` and validate every row before saving.
+- `POST /catalog-import/confirm` — Apply validated rows atomically and store undo snapshot.
+- `GET /catalog-import/batches` — List recent confirmed import batches.
+- `POST /catalog-import/batches/{batch_id}/undo` — One-click undo restoring previous values.

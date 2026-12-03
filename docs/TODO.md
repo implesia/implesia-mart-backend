@@ -32,6 +32,10 @@ Open items found in the code and in recent work. Remove an item when it is done.
 
 - Additive migration `0131_admin_dropshipper_console.py` (`down_revision = "0130"`, single head `0131`) adds `dropshipper_admin_notes`, `dropshipper_subscription_periods`, `dropshipper_account_events`, and `dropshipper_subscriptions.order_hold_active`.
 - Added `/api/v1/admin/dropshipping/console/*` (overview KPIs, subscriptions analytics & expiring directory, tabbed partner orders/subscription/wallet/events/notes/grant-plan, performance & inventory-demand reports, and `.xlsx` exports). Ship with frontend `feat/admin-dropshipper-console`.
+## Done (not live) — Dropship Inventory Reports & Catalog Excel Import (2026-12-02)
+
+- Additive migration `0132_dropship_inventory_reports.py` (`down_revision = "0131"`, single head `0132`) adds low-stock notification/lead-day settings and `dropship_catalog_import_batches`.
+- Added `/api/v1/admin/dropshipping/inventory/*` (demand vs stock, per-partner products, held awaiting-partner orders, `.xlsx` exports, validated catalog import + one-click undo) and strict out-of-stock storefront guard. Ship with frontend `feat/dropship-inventory-reports`.
 
 ## Done (not live) — Phase 2 email service, password reset & email verification (2026-12-02)
 

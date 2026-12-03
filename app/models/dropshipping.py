@@ -179,6 +179,15 @@ class DropshippingSettings(TimestampMixin, Base):
     launch_free_ends_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    notify_partners_on_low_stock: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    low_stock_threshold: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=5, server_default="5"
+    )
+    default_reorder_lead_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=7, server_default="7"
+    )
 
 
 class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -454,4 +463,28 @@ class DropshipperAdminNote(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     body: Mapped[str] = mapped_column(String(2000), nullable=False)
+
+
+class DropshipCatalogImportBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Confirmed dropship catalog Excel import with before/after snapshot for one-click undo."""
+
+    __tablename__ = "dropship_catalog_import_batches"
+    __table_args__ = (Index("ix_ds_catalog_import_batches_created", "created_at"),)
+
+    filename: Mapped[str] = mapped_column(
+        String(255), nullable=False, default="", server_default=""
+    )
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    rows_updated: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    snapshot_json: Mapped[str] = mapped_column(
+        String(200_000), nullable=False, default="[]", server_default="[]"
+    )
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    undone_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
 

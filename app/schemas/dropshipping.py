@@ -42,6 +42,9 @@ class DropshippingSettingsRead(BaseModel):
     launch_free_mode: bool = False
     launch_notice_days: int = 14
     launch_free_ends_at: datetime | None = None
+    notify_partners_on_low_stock: bool = False
+    low_stock_threshold: int = 5
+    default_reorder_lead_days: int = 7
     updated_at: datetime
 
 
@@ -67,6 +70,9 @@ class DropshippingSettingsUpdate(BaseModel):
     pending_partner_autocancel_hours: int | None = Field(default=None, ge=2, le=336)
     launch_free_mode: bool | None = None
     launch_notice_days: int | None = Field(default=None, ge=1, le=90)
+    notify_partners_on_low_stock: bool | None = None
+    low_stock_threshold: int | None = Field(default=None, ge=0, le=1000)
+    default_reorder_lead_days: int | None = Field(default=None, ge=1, le=90)
 
 
 class DropshippingSettingsSummary(BaseModel):

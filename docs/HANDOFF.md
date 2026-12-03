@@ -19,6 +19,12 @@
 - Migration `0131_admin_dropshipper_console.py` (`down_revision = "0130"`, single head `0131`): adds `dropshipper_admin_notes`, `dropshipper_subscription_periods`, `dropshipper_account_events`, and `dropshipper_subscriptions.order_hold_active`.
 - Mounted `/api/v1/admin/dropshipping/console/*` behind RBAC `dropshipping:read`/`write` with audited writes (`grant-plan`, `notes`) and formula-safe `.xlsx` exports across partners, orders, subscriptions, events, wallet adjustments, partner performance, and inventory demand.
 - Cross-repo: ship with frontend `feat/admin-dropshipper-console`. No new env vars.
+## Dropship Inventory Reports & Catalog Excel Import (`feat/dropship-inventory-reports`)
+
+- Migration `0132_dropship_inventory_reports.py` (`down_revision = "0131"`, single head `0132`): adds `notify_partners_on_low_stock`, `low_stock_threshold`, `default_reorder_lead_days` on `dropshipping_settings` and `dropship_catalog_import_batches` for one-click undo.
+- Mounted `/api/v1/admin/dropshipping/inventory/*` (demand vs stock, per-partner products, held awaiting-partner orders, `.xlsx` exports, and validated catalog Excel template/preview/confirm/undo).
+- Partner storefront checkout (`public_create_order`) now rejects out-of-stock Implesia items (`409 out_of_stock`).
+- Cross-repo: ship with frontend `feat/dropship-inventory-reports`. No new env vars.
 
 ## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
 

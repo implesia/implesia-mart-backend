@@ -449,3 +449,8 @@ Code: `app/services/dropship_history_service.py`, `app/services/dropship_subscri
 - Subscriptions Overview computes active paid counts by plan, new vs renewals this month, expired/grace/hold counts, MRR estimate, and monthly revenue from approved manual payments + wallet subscription payments.
 - Admin plan grants (`POST /console/partners/{id}/grant-plan`) and internal staff notes (`POST /console/partners/{id}/notes`) require a non-empty reason/body, append to `dropshipper_account_events`, and record an `AuditEvent`.
 - All `.xlsx` exports escape formula-leading cells (`=`, `+`, `-`, `@`) and format timestamps in `Asia/Dhaka`.
+## Dropship Inventory Reports & Catalog Excel Import (`feat/dropship-inventory-reports`, 2026-12-02)
+
+- Demand vs Stock computes per-product active partner listings, awaiting/sent/delivered/returned units, stock held by awaiting-partner orders (`inventory_held=True`, `partner_fulfillment_status='pending_partner'`, `status='new'`), available stock, 7d/30d combined (dropship + retail) velocity & days of cover, low-stock flag, and suggested reorder qty (`lead_days`, default 7).
+- Dropship Catalog Excel Import uses blank template → preview (validating unknown SKU, boolean flag, non-negative ints, `dropship_price >= cost_price`, `min_sell_price <= max_sell_price`, `min_sell_price >= dropship_price`) → confirm (persists before/after snapshot in `dropship_catalog_import_batches` + `AuditEvent`) → one-click undo (restores exact before values + `AuditEvent`).
+- Out-of-stock Implesia items (`quantity <= 0` or `status != 'available'`) are strictly blocked (`409 out_of_stock`) on partner storefront checkout. Optional partner low-stock notifications default to OFF (`dropshipping_settings.notify_partners_on_low_stock = False`).

@@ -1690,6 +1690,41 @@ async def public_create_order(
     combined_total = 0
 
     if implesia_items:
+        # Strict out-of-stock guard: out-of-stock products/variants cannot be ordered on storefronts
+        prod_rows_all = (
+            await db.scalars(
+                select(Product).where(
+                    Product.id.in_(list({it.product_id for it in implesia_items}))
+                )
+            )
+        ).all()
+        prod_map = {p.id: p for p in prod_rows_all}
+        var_ids = [it.variant_id for it in implesia_items if it.variant_id is not None]
+        var_map: dict[uuid.UUID, ProductVariant] = {}
+        if var_ids:
+            for v in (
+                await db.scalars(select(ProductVariant).where(ProductVariant.id.in_(var_ids)))
+            ).all():
+                var_map[v.id] = v
+        for it in implesia_items:
+            p_row = prod_map.get(it.product_id)
+            if (
+                p_row is None
+                or p_row.status != StockStatus.AVAILABLE.value
+                or (p_row.quantity is not None and p_row.quantity <= 0)
+            ):
+                raise ConflictError(
+                    f"'{p_row.title if p_row else 'Item'}' is currently out of stock.",
+                    code="out_of_stock",
+                )
+            if it.variant_id is not None:
+                v_row = var_map.get(it.variant_id)
+                if v_row is None or (v_row.quantity is not None and v_row.quantity <= 0):
+                    raise ConflictError(
+                        f"Selected variant for '{p_row.title}' is currently out of stock.",
+                        code="out_of_stock",
+                    )
+
         guard_failure: dropship_routing_service.ForwardGuardResult | None = None
         should_forward = False
         if auto_forward:

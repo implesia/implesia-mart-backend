@@ -197,6 +197,9 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         launch_free_mode=row.launch_free_mode,
         launch_notice_days=row.launch_notice_days,
         launch_free_ends_at=row.launch_free_ends_at,
+        notify_partners_on_low_stock=bool(row.notify_partners_on_low_stock),
+        low_stock_threshold=int(row.low_stock_threshold),
+        default_reorder_lead_days=int(row.default_reorder_lead_days),
         updated_at=row.updated_at,
     )
 
