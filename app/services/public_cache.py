@@ -26,6 +26,8 @@ SITE_CONTACT_KEY = "pub:site:contact"
 SITE_PAYMENT_KEY = "pub:site:payment"
 SITE_SETTINGS_KEY = "pub:site:settings"
 DROPSHIPPING_PLANS_KEY = "pub:dropshipping:plans"
+DROPSHIPPING_SETTINGS_KEY = "pub:dropshipping:settings"
+DROPSHIPPING_CATALOG_PREVIEW_KEY = "pub:dropshipping:catalog-preview"
 
 
 def product_id_key(product_id: uuid.UUID | str) -> str:
@@ -114,3 +116,7 @@ async def invalidate_site_settings() -> None:
 
 async def invalidate_dropshipping_plans() -> None:
     await redis_client.delete_key(DROPSHIPPING_PLANS_KEY)
+
+
+async def invalidate_dropshipping_settings() -> None:
+    await redis_client.delete_key(DROPSHIPPING_SETTINGS_KEY)

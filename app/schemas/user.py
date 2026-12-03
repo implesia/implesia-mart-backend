@@ -42,6 +42,8 @@ class UserRead(BaseModel):
     created_at: datetime
     admin_access: bool = False
     permissions: dict[str, str] = Field(default_factory=dict)
+    preferred_language: Literal["bn", "en"] | None = None
+    admin_preferred_language: Literal["bn", "en"] | None = None
 
 
 class UserSummaryCounts(BaseModel):

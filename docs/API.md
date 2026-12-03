@@ -40,6 +40,36 @@ Generated from the FastAPI routers (`app/api/v1/router.py` and `app/api/v1/endpo
 | GET | `/metrics` | metrics token (setting `METRICS_TOKEN`) | Prometheus metrics |
 | GET, HEAD | `/media/{folder}/{name}` | public | With R2 configured, `307` to `MEDIA_PUBLIC_BASE_URL/{folder}/{name}`. Otherwise the file on disk. Stored values stay `/media/...`. |
 
+## Customer Password Reset & Email Verification (`/api/v1/customer/...`)
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| POST | `/customer/auth/forgot-password` | public | Body `{identifier, turnstile_token?}`. Rate-limited per IP + per identifier; Turnstile verified. Always returns identical generic `200 {message}`. Staff accounts out of scope. |
+| GET | `/customer/auth/reset-password/validate` | public | Query `?token=...`. Returns `{valid, expires_at}` without consuming token. |
+| POST | `/customer/auth/reset-password` | public | Body `{token, new_password}`. Single-use; revokes all user sessions & refresh tokens; sends bilingual `password_changed` email. |
+| POST | `/customer/email/send-verification` | signed-in customer | Rate-limited. Sends one-time verification link (`{sent, already_verified, message}`). `422 email_required` if no email on profile. |
+| POST | `/customer/auth/verify-email` | public | Body `{token}`. Consumes one-time link and sets `users.email_verified_at`. |
+## Dropshipping Badges & Notification Preferences (Phase 3A)
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| GET | `/admin/dropshipping/badges` | `dropshipping:read` | Pending counts: `pending_applications`, `pending_payouts`, `pending_topups`, `pending_plan_payments`, `pending_account_changes`, `awaiting_partner_orders`, `total`. |
+| GET | `/dropshipper/notification-preferences` | signed-in partner | Returns per-category channel preferences (`order_updates`, `incomplete_checkouts`, `store_updates`, `money_payouts`, `account_security`). |
+| PATCH | `/dropshipper/notification-preferences` | signed-in partner | Updates toggleable categories (`in_app`, `push`); locked categories (`money_payouts`, `account_security`) always remain ON. |
+
+## Customer Self-Service, Admin Returns Queue & Product XML Feed (Phase 6B)
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| POST | `/customer/orders/{order_number}/cancel` | signed-in customer | Body `{reason}`. Allowed only while order `status == "new"` (`409` otherwise). Delegates to canonical `order_service.update_order`. |
+| POST | `/customer/orders/{order_number}/reorder` | signed-in customer | Adds published, in-stock items from past order to cart at current live prices; returns `{added_count, skipped_count, items}`. |
+| POST | `/customer/returns/upload-photo` | signed-in customer | Multipart `file` (`JPEG`/`PNG`/`WEBP`). Stored in private storage (`returns/{user_id}/evidence/...`), returns `{upload_token, preview_url, expires_at}`. |
+| POST | `/customer/orders/{order_number}/return` | signed-in customer | Body `{request_type, reason, photo_tokens}`. Delivered orders within `RETURN_WINDOW_DAYS` (default 3). Queues Telegram alert; **no automatic refund**. |
+| GET | `/customer/returns` | signed-in customer | Lists the customer's return/replacement requests with status and short-lived signed photo URLs. |
+| GET | `/admin/orders/returns` | admin (`orders:read`) | Optional `?status=pending\|approved\|rejected\|completed`. Lists return queue with signed photo URLs. |
+| PATCH | `/admin/orders/returns/{return_id}` | admin (`orders:write`, audited) | Body `{status, admin_note}`. Updates status and notifies customer; **never issues automatic refund**. |
+| GET | `/feeds/products.xml` | public (rate-limited, 60s Redis cached) | RSS 2.0 + Google Shopping (`g:`) XML feed of published, in-stock products for Meta Commerce Manager & Google Merchant Center. |
+
 ## Realtime WebSocket & Tickets
 
 Short-lived single-use tickets authenticate WebSocket connections without putting JWTs in query strings or holding PostgreSQL sessions open inside the WebSocket loop.
@@ -1031,7 +1061,15 @@ PATCH omits a field to keep it. `null` or `""` clears it (stored and returned as
 | POST | `/api/v1/auth/login` | public | `LoginRequest` | `TokenPair` |
 | POST | `/api/v1/auth/logout` | public | `RefreshRequest` | `Message` |
 | GET | `/api/v1/auth/me` | any signed-in staff | — | `UserRead` |
+| GET | `/api/v1/auth/preferences` | any signed-in user | — | `LanguagePreferencesRead` |
+| PATCH | `/api/v1/auth/preferences` | any signed-in user | `LanguagePreferencesUpdate` | `LanguagePreferencesRead` |
 | POST | `/api/v1/auth/refresh` | public | `RefreshRequest` | `TokenPair` |
+
+`LanguagePreferencesRead`: `preferred_language` and `admin_preferred_language`, each `bn`, `en`, or `null`. `null` means the client uses the surface default (Bangla for the customer and dropshipper portals, English for the admin dashboard). `UserRead` includes the same two fields.
+
+`LanguagePreferencesUpdate` accepts either field, or both. Unknown fields and an empty object are `422`. Sending `null` clears that column. A caller can update only their own row.
+
+Staff login with a wrong password, a missing account, or a disabled account returns `401` and `error.code` `invalid_credentials` (the message stays `Invalid email or password.`). A non-staff account that signs in through `/api/v1/auth/login` returns `403` and `error.code` `admin_access_required`. A wrong current password on `POST /api/v1/auth/change-password` returns `error.code` `current_password_incorrect`.
 
 ## `cart`
 
@@ -1063,6 +1101,8 @@ Customer account auth, profile, orders, tracking, purchased history, and in-app 
 | POST | `/api/v1/customer/auth/login` | public | `CustomerLoginRequest` | `TokenPair` |
 | POST | `/api/v1/customer/auth/refresh` | public | `RefreshRequest` | `TokenPair` |
 | POST | `/api/v1/customer/auth/logout` | public | `RefreshRequest` | `Message` |
+| GET | `/api/v1/customer/preferences` | signed-in user | — | `LanguagePreferencesRead` |
+| PATCH | `/api/v1/customer/preferences` | signed-in user | `LanguagePreferencesUpdate` | `LanguagePreferencesRead` |
 | GET | `/api/v1/customer/profile` | signed-in customer | — | `CustomerProfileRead` |
 | PATCH | `/api/v1/customer/profile` | signed-in customer | `CustomerProfileUpdate` | `CustomerProfileRead` |
 | POST | `/api/v1/customer/profile/avatar` | signed-in customer | multipart `file` | `CustomerProfileRead` |
@@ -1079,6 +1119,8 @@ Customer account auth, profile, orders, tracking, purchased history, and in-app 
 | POST | `/api/v1/customer/notifications/mark-all-read` | signed-in customer | — | `Message` |
 | DELETE | `/api/v1/customer/notifications/{notification_id}` | signed-in customer | — | `Message` |
 
+- `GET`/`PATCH /customer/preferences`: same body as `/auth/preferences`. The portal switch writes `preferred_language`. `CustomerProfileRead.preferred_language` repeats that column.
+- Customer register/login errors keep their English `message` and add a stable `error.code`: `phone_already_registered`, `email_already_registered`, `invalid_credentials`, `current_password_incorrect`. The UI translates the code.
 - `PATCH /customer/profile`: omits fields to leave them unchanged; explicitly sending `null` or `""` (or whitespace) for optional `email`, `district`, `area`, or `address` clears the stored value to `null`.
 - `DELETE /customer/profile/avatar`: sets `avatar_url` to `null`, removes the owned file under `/media/avatars/`, and returns `CustomerProfileRead`.
 - `GET /customer/dashboard-summary`: returns `total_orders`, `active_orders`, `delivered_orders`, `cancelled_orders`, `total_products_purchased` (sum of `OrderItem.quantity` across non-cancelled/non-returned orders), `unread_notifications` (within the last 30 days), `total_spent`, `customer_name`, `phone`, `email`.
@@ -1502,3 +1544,129 @@ Protected by dynamic RBAC module `orders` (`read` for GET routes; `write` for PO
 | Method | Path | Access | Request body | Response |
 | --- | --- | --- | --- | --- |
 | POST | `/api/v1/webhooks/steadfast` | `STEADFAST_WEBHOOK_SECRET` (Bearer or `X-Steadfast-Webhook-Secret`; fails closed if unset) | Steadfast webhook JSON | `SteadfastWebhookResponse` (`ok`, `status: processed/duplicate/ignored`, `event_key`, `order_number`, `order_status`, `delivery_status`, `return_status`, `is_return_received`) |
+
+## Partner Storefront Publish, Owner Preview & Admin Diagnostic (Step 1)
+
+| Method | Path | Access | Request body / Query | Response |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/dropshipper/store` | partner (`CurrentUser`, `no-store`) | — | `DropshipperStoreRead` (includes `published_at`, `publish_readiness`; read-only for suspended partner with existing store) |
+| GET | `/api/v1/dropshipper/store/readiness` | partner (`CurrentUser`, `no-store`) | — | `StorePublishReadiness` (`can_publish`, `is_published`, `published_at`, `partner_status`, `active_products_count`, `blockers`) |
+| POST | `/api/v1/dropshipper/store/publish` | partner (`CurrentUser`, `no-store`) | — | `DropshipperStoreRead` (`422` with blocker `error.code` + bilingual details if not ready; writes `DROPSHIPPER_STORE_PUBLISHED` audit event) |
+| POST | `/api/v1/dropshipper/store/unpublish` | partner (`CurrentUser`, `no-store`) | — | `DropshipperStoreRead` (sets `is_published=false`, `published_at=null`, writes `DROPSHIPPER_STORE_UNPUBLISHED`) |
+| GET | `/api/v1/dropshipper/store/preview` | partner owner (`CurrentUser`, `no-store`) | — | `PublicStorefrontRead` (owner-only draft preview; 401 guest, 404 if user has no store) |
+| GET | `/api/v1/dropshipper/store/preview/products` | partner owner (`CurrentUser`, `no-store`) | `q`, `category`, `featured`, `page`, `page_size` | `PublicStoreProductListResponse` |
+| GET | `/api/v1/dropshipper/store/preview/products/{product_slug}` | partner owner (`CurrentUser`, `no-store`) | — | `PublicStoreProductRead` |
+| GET | `/api/v1/public/stores/{slug}` | public (rate-limited) | — | `200 PublicStorefrontRead`, `301` (`Location` + `X-Store-Redirect-Slug`) on historical slug, or `404` |
+| GET | `/api/v1/public/stores/{slug}/products` | public (rate-limited) | `q`, `category`, `featured`, `page`, `page_size` | `200 PublicStoreProductListResponse`, `301` on historical slug, or `404` |
+| GET | `/api/v1/public/stores/{slug}/products/{product_slug}` | public (rate-limited) | — | `200 PublicStoreProductRead`, `301` on historical slug, or `404` |
+| GET | `/api/v1/admin/dropshipping/store-diagnostic` | staff (`dropshipping:read`, `no-store`) | `slug` and/or `profile_id` | `AdminStoreDiagnosticRead` (read-only visibility check) |
+| GET | `/api/v1/admin/dropshipping/partners` | staff (`dropshipping:read`, `no-store`) | `status`, `tier`, `q`, `page`, `page_size` | `AdminDropshipperListResponse` (each item now includes `store_slug`, `store_published`, `store_published_at`) |
+
+## `public/dropshipping` & `public/stores` (Phase 0A-2 updates)
+
+| Method | Path | Access | Request body / Headers | Response |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/public/dropshipping/settings` | public (rate-limited, 60s Redis cache) | — | `PublicDropshippingSettingsRead` (`enabled`, `registration_fee`, `payout_unlock_days`, `min_withdrawal_amount`, `require_cod_reconciled`, `rto_charge_mode`, `approval_review_time_bn/en`, `launch_mode_enabled`, `launch_mode_note_bn/en`, `calc_example_*`, `active_catalog_count`, `active_partners_count`, `payout_methods`). Does not include `rto_fixed_fee`. |
+| GET | `/api/v1/public/dropshipping/catalog-preview` | public (rate-limited, 60s Redis cache) | `limit` (1–12, default 6) | `PublicCatalogPreviewResponse` — ONLY `id`, `title`, `image`, `retail_price`, `estimated_profit_min`, `estimated_profit_max` (never cost/wholesale/stock) |
+| GET | `/api/v1/public/dropshipping/settings` | public (rate-limited, 60s Redis cache) | — | `PublicDropshippingSettingsRead` (`enabled`, `registration_fee`, `payout_unlock_days`, `min_withdrawal_amount`, `require_cod_reconciled`, `show_home_dual_strip`, `approval_review_time_bn/en`, `payout_methods`) |
+| POST | `/api/v1/public/stores/{slug}/orders` | public (rate-limited + Turnstile fail-closed in production) | `PublicStoreOrderCreateRequest` (now accepts `turnstile_token`), `Idempotency-Key` header | `201 PublicStoreOrderCreateResponse` (`400 turnstile_failed` on missing/invalid token) |
+
+## `dropshipper` & `admin/dropshipping` — Private KYC / NID Storage (Phase 0B)
+
+All private KYC endpoints return `Cache-Control: no-store`. Raw storage keys and legacy `nid_front_url`/`nid_back_url` columns are never exposed.
+
+| Method | Path | Access | Request body / Query | Response |
+| --- | --- | --- | --- | --- |
+| POST | `/api/v1/dropshipper/profile/upload` | signed-in user (rate-limited `RATE_LIMIT_KYC_UPLOADS`) | multipart `file`, form `field` (`shop_logo` \| `nid_front` \| `nid_back`) | `DropshipperUploadResponse` (`field`, `url` (`null` for NIDs), `upload_token`, `preview_url`, `expires_at`) |
+| POST | `/api/v1/dropshipper/apply` | signed-in user | `DropshipperApplyRequest` (`nid_front_token`, `nid_back_token`; extra fields rejected 422) | `DropshipperProfileRead` (`has_nid_front`, `has_nid_back`, `has_legacy_unmigrated_nid`) |
+| GET | `/api/v1/dropshipper/me/nid-urls` | signed-in owner | — | `DropshipperNidSignedUrlsRead` (`nid_front_url`, `nid_back_url`, `expires_at`, `expires_in_seconds <= 600`, `has_legacy_unmigrated_nid`) |
+| GET | `/api/v1/admin/dropshipping/partners/{profile_id}/nid-urls` | staff (`dropshipping:read`) | — | `DropshipperNidSignedUrlsRead` (`expires_in_seconds <= 600`) |
+| GET | `/api/v1/dropshipper/kyc-files/signed` | signed HMAC token (dev/test only; 404 in prod or when R2 is active) | `token` query param | image bytes (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`) |
+
+Stable error codes: `kyc_storage_not_configured` (503), `nid_upload_not_allowed` (403), `invalid_kyc_file_type` (422), `kyc_file_too_large` (422), `invalid_kyc_token` (422), `kyc_link_expired` (403).
+
+## Dropship Order Routing & Admin Controls
+
+| Method | Path | Access | Request body / Query | Response |
+| --- | --- | --- | --- | --- |
+| POST | `/api/v1/dropshipper/orders/{order_number}/send-to-implesia` | approved dropshipper owner | — | `DropshipOrderDetail` (runs shared guard, fires single `partner-confirmed` Implesia alert; idempotent) |
+| POST | `/api/v1/admin/dropshipping/partners/{profile_id}/auto-forward-lock` | staff (`dropshipping:write`) | `AdminAutoForwardLockRequest` (`locked`, `reason` required ≥3 chars when locking) | `AdminDropshipperPartnerRead` (audited) |
+| POST | `/api/v1/admin/orders/{order_id}/forward-to-implesia` | staff (`orders:write`) | — | `OrderRead` (audited, `forwarded_source="admin"`, fires single `admin-forwarded` alert) |
+| GET | `/api/v1/admin/orders` | staff (`orders:read`) | adds `channel` (`retail` \| `dropship`), `shop` (name or UUID), `partner_status` (`pending_partner` \| `sent_to_implesia` \| `self_fulfilled`) | `AdminOrderList` (`OrderRead` includes `channel`, `fulfillment_owner`, `partner_fulfillment_status`, `sent_to_implesia_at`, `forwarded_source`) |
+
+Stable error codes: `auto_forward_locked` (403), `wallet_limit_exceeded` (422), `active_order_limit_reached` (422), `insufficient_stock` (422).
+
+## Admin Background Scheduler & Expiry Policy (Phase 3B)
+
+| Method | Path | Access | Request body / Query | Response |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/admin/scheduler/jobs` | staff (`dropshipping:read`) | `limit` (default 30) | `AdminSchedulerOverviewResponse` (`jobs`, `recent_runs`) |
+| PATCH | `/api/v1/admin/scheduler/jobs/{job_name}` | staff (`dropshipping:write`) | `ScheduledJobConfigUpdate` (`enabled`, `interval_minutes`, `run_hour_dhaka`, `run_minute_dhaka`) | `ScheduledJobConfigRead` (audited) |
+| POST | `/api/v1/admin/scheduler/jobs/{job_name}/run` | staff (`dropshipping:write`) | — | `ScheduledJobRunRead` (manual trigger, audited) |
+
+Stable error code: `partner_orders_on_hold` (403).
+## Subscription History, Admin Grant & Launch Free Mode (Phase 4A)
+
+| Method | Path | Access | Request body / Query | Response |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/dropshipper/billing/history` | approved dropshipper owner | optional `event_type` | `PartnerHistoryResponse` (`periods`, `events`) |
+| GET | `/api/v1/admin/dropshipping/partners/{profile_id}/history` | staff (`dropshipping:read`) | optional `event_type` | `PartnerHistoryResponse` (`periods`, `events` with plan & actor names) |
+| POST | `/api/v1/admin/dropshipping/partners/{profile_id}/subscription/grant` | staff (`dropshipping:write`) | `AdminGrantSubscriptionRequest` (`plan_id`, `billing_cycle`, `duration_days`, `reason` ≥3 chars) | `EffectivePlanResponse` (audited via `DROPSHIPPER_PLAN_GRANTED`) |
+| PATCH | `/api/v1/admin/dropshipping/plans/{plan_id}` | staff (`dropshipping:write`) | adds `name_bn`, `description_bn`, `monthly_price_tbd`, `yearly_price_tbd`, `max_templates`, `allow_ad_profit_analytics`, `allow_priority_support`, `is_public`, `highlight_badge` | `DropshipperPlanRead` |
+| PATCH | `/api/v1/admin/dropshipping/settings` | staff (`dropshipping:write`) | adds `subscription_grace_days`, `launch_free_mode`, `launch_notice_days` | `DropshippingSettingsRead` (includes `launch_free_ends_at`) |
+
+Stable error codes: `plan_price_tbd` (422), `plan_feature_locked` (403).
+## Admin Dropshipper Console (`/api/v1/admin/dropshipping/console/*`)
+
+All endpoints require staff RBAC `dropshipping:read` (GET) or `dropshipping:write` (POST, audited).
+
+- `GET /console/overview` — Full dropshipper console KPIs.
+- `GET /console/subscriptions/overview` — Subscription KPIs, MRR estimate, and monthly revenue.
+- `GET /console/subscriptions` & `/export.xlsx` — Paginated, sortable, filterable (`plan`, `status`, `expiring_in_days`, `date_from`, `date_to`, `q`) subscriptions directory.
+- `GET /console/partners/export.xlsx` — Filterable partner list `.xlsx` export.
+- `GET /console/partners/{profile_id}/orders` & `/export.xlsx` — Date-range order counts, rates, source split, and paginated order list.
+- `GET /console/partners/{profile_id}/subscription` — Active subscription & full period/payment history.
+- `POST /console/partners/{profile_id}/grant-plan` — Grant/extend a partner's plan with reason + audit.
+- `GET /console/partners/{profile_id}/wallet` — Balances, ledger, payouts, top-ups, and payout-account change events.
+- `GET /console/partners/{profile_id}/events` — Partner account event timeline.
+- `GET / POST /console/partners/{profile_id}/notes` — Internal admin notes (audited).
+- `GET /console/events` & `/export.xlsx` — Global filterable account event log.
+- `GET /console/wallet-adjustments` & `/export.xlsx` — Paginated admin wallet adjustments.
+- `GET /console/reports/performance` & `/export.xlsx` — Partner performance report (sortable, filterable).
+- `GET /console/reports/inventory-demand` & `/export.xlsx` — Dropship catalog inventory demand report.
+## Dropship Inventory Reports & Catalog Excel Import (`/api/v1/admin/dropshipping/inventory/*`)
+
+All endpoints require RBAC `dropshipping:read` (GET) or `dropshipping:write` (POST, audited).
+
+- `GET /demand-vs-stock` & `/demand-vs-stock/export.xlsx` — Demand vs stock report with filters (`date_from`, `date_to`, `category`, `partner_id`, `dropship_only`, `lead_days`, `q`).
+- `GET /partner-products` & `/partner-products/export.xlsx` — Per-partner product breakdown (units, revenue, wholesale, profit, RTO).
+- `GET /held-orders` & `/held-orders/export.xlsx` — Awaiting-partner orders currently holding stock.
+- `GET /catalog-import/template.xlsx` — Blank `.xlsx` template for dropship catalog updates.
+- `POST /catalog-import/preview` — Upload `.xlsx` and validate every row before saving.
+- `POST /catalog-import/confirm` — Apply validated rows atomically and store undo snapshot.
+- `GET /catalog-import/batches` — List recent confirmed import batches.
+- `POST /catalog-import/batches/{batch_id}/undo` — One-click undo restoring previous values.
+## Phase 4B — Dropshipper Portal UX (`/api/v1/dropshipper/*`)
+
+All endpoints require an authenticated, approved dropshipper.
+
+- `GET /api/v1/dropshipper/onboarding` — 7-step onboarding checklist + progress + `help_video_url`.
+- `POST /api/v1/dropshipper/onboarding/dismiss` — Dismiss checklist.
+- `POST /api/v1/dropshipper/onboarding/mark-shared` — Mark store link shared.
+- `POST /api/v1/dropshipper/catalog/bulk-add` — Bulk add Implesia catalog products to store.
+- `POST /api/v1/dropshipper/orders/bulk-confirm` — Bulk confirm & send `pending_partner` orders.
+- `GET /api/v1/dropshipper/billing/history` — Partner's payment & wallet subscription history.
+- `GET / POST /api/v1/dropshipper/wallet/payout-account-change` — List/submit payout account change requests.
+## `admin/dropshipping` — Phase 6A Admin Automation
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| POST | `/api/v1/admin/dropshipping/catalog/pricing-rules/preview` | `dropshipping:write` | Preview wholesale & min-sell diff + missing-cost warnings. Viewers receive `403`. |
+| POST | `/api/v1/admin/dropshipping/catalog/pricing-rules/apply` | `dropshipping:write` | Apply pricing rule, save undo batch, audited |
+| POST | `/api/v1/admin/dropshipping/catalog/bulk-toggle` | `dropshipping:write` | Bulk enable/disable dropshipping + undo batch |
+| GET | `/api/v1/admin/dropshipping/catalog/batches` | `dropshipping:read` | Recent catalog change batches |
+| POST | `/api/v1/admin/dropshipping/catalog/batches/{batch_id}/undo` | `dropshipping:write` | One-click restore of previous values, audited |
+| GET | `/api/v1/admin/dropshipping/payouts/export.xlsx` | `dropshipping:read` | Pending payout batch `.xlsx` (bKash/Nagad/Rocket/Bank + blank `trx_id`) |
+| POST | `/api/v1/admin/dropshipping/payouts/bulk-paid/preview-xlsx` | `dropshipping:write` | Validate uploaded `.xlsx` before confirm |
+| POST | `/api/v1/admin/dropshipping/payouts/bulk-paid` | `dropshipping:write` | Atomic bulk mark-paid with per-row TrxID, audited & notified |
+| POST | `/api/v1/admin/dropshipping/risk/evaluate-auto-suspend` | `dropshipping:write` | Evaluate auto-suspend RTO threshold (no-op when `auto_suspend_enabled=false`) |

@@ -188,7 +188,8 @@ async def test_kyc_apply_reject_reapply_approve_suspend_reactivate_and_staff_saf
         .order_by(CustomerNotification.created_at.desc())
     )
     assert notif is not None
-    assert "Approved" in notif.title
+    assert notif.language == "bn"
+    assert "অনুমোদিত" in notif.title
 
     audit = await db_session.scalar(
         select(AuditEvent).where(

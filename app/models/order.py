@@ -274,6 +274,13 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     sent_to_implesia_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    implesia_alerted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    forwarded_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    partner_reminded_24h_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     user: Mapped[User | None] = relationship(foreign_keys=[user_id])
     items: Mapped[list["OrderItem"]] = relationship(

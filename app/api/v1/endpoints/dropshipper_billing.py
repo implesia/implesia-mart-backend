@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from app.api.deps import (
     DbSession,
@@ -13,37 +13,79 @@ from app.api.deps import (
     no_store,
     require_module_access,
 )
+from app.core.config import settings
+from app.core.exceptions import NotFoundError
+from app.models.dropshipping import DropshipperProfile
 from app.models.user import User
+from app.rate_limit import limiter
 from app.schemas.dropshipper_subscription import (
     AdminDropshipperPlanUpdate,
+    AdminGrantSubscriptionRequest,
     AdminPlanPaymentReviewRequest,
     AutoRenewUpdateRequest,
     DropshipperPlanListResponse,
     DropshipperPlanRead,
     EffectivePlanResponse,
     ManualPlanPaymentCreateRequest,
+    PartnerHistoryResponse,
     PlanPaymentRequestListResponse,
     PlanPaymentRequestRead,
     SubscribeWalletRequest,
 )
-from app.services import dropship_subscription_service, public_cache
+from app.schemas.dropshipping import (
+    PublicCatalogPreviewResponse,
+    PublicDropshippingSettingsRead,
+)
+from app.services import dropship_subscription_service, dropshipping_service, public_cache
 
 RequireDropshippingRead = Annotated[User, Depends(require_module_access("dropshipping", "read"))]
 RequireDropshippingWrite = Annotated[User, Depends(require_module_access("dropshipping", "write"))]
 
 # ---------------------------------------------------------------------------
-# Public Pricing Endpoint (/api/v1/public/dropshipping/plans)
+# Public Pricing & Settings Endpoints (/api/v1/public/dropshipping/*)
 # ---------------------------------------------------------------------------
 
 public_router = APIRouter()
 
 
 @public_router.get("/plans", response_model=DropshipperPlanListResponse)
-async def list_public_dropshipping_plans(db: DbSession) -> Response:
-    """Active SaaS plans ordered by sort_order, cached 60s in Redis."""
+@limiter.limit(settings.rate_limit_default)
+async def list_public_dropshipping_plans(request: Request, db: DbSession) -> Response:
+    """Active public SaaS plans ordered by sort_order, cached 60s in Redis."""
+    del request
     return await public_cache.cached_json_response(
         public_cache.DROPSHIPPING_PLANS_KEY,
         lambda: dropship_subscription_service.list_public_plans(db),
+    )
+
+
+@public_router.get("/settings", response_model=PublicDropshippingSettingsRead)
+@limiter.limit(settings.rate_limit_default)
+async def get_public_dropshipping_settings(
+    request: Request,
+    db: DbSession,
+) -> Response:
+    """Publicly safe dropshipping settings (unlock days, min withdrawal, payout methods)."""
+    del request
+    return await public_cache.cached_json_response(
+        public_cache.DROPSHIPPING_SETTINGS_KEY,
+        lambda: dropshipping_service.get_public_settings(db),
+    )
+
+
+@public_router.get("/catalog-preview", response_model=PublicCatalogPreviewResponse)
+@limiter.limit(settings.rate_limit_default)
+async def get_public_dropshipping_catalog_preview(
+    request: Request,
+    db: DbSession,
+    limit: int = Query(default=6, ge=1, le=12),
+) -> Response:
+    """Publicly safe catalog preview: title, image, retail price & estimated profit range."""
+    del request
+    cache_key = f"{public_cache.DROPSHIPPING_CATALOG_PREVIEW_KEY}:{limit}"
+    return await public_cache.cached_json_response(
+        cache_key,
+        lambda: dropshipping_service.list_public_catalog_preview(db, limit=limit),
     )
 
 
@@ -68,6 +110,23 @@ async def partner_get_subscription(
     user: RequireApprovedDropshipper,
 ) -> EffectivePlanResponse:
     return await dropship_subscription_service.resolve_effective_plan(db, user.id)
+
+
+@partner_router.get("/history", response_model=PartnerHistoryResponse)
+async def partner_get_billing_history(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+    event_type: str | None = Query(default=None),
+) -> PartnerHistoryResponse:
+    from app.services import dropshipper_portal_ux_service as ux_service
+
+    history = await dropship_subscription_service.get_partner_history_response(
+        db, dropshipper_id=user.id, event_type=event_type
+    )
+    billing = await ux_service.get_partner_billing_history(db, user)
+    history.items = [it.model_dump(mode="json") for it in billing.items]
+    history.total = billing.total
+    return history
 
 
 @partner_router.post("/subscribe-wallet", response_model=EffectivePlanResponse)
@@ -172,4 +231,34 @@ async def admin_reject_plan_payment(
 ) -> PlanPaymentRequestRead:
     return await dropship_subscription_service.admin_reject_plan_payment(
         db, payment_id, actor, admin_note=payload.admin_note
+    )
+
+
+@admin_router.get("/partners/{profile_id}/history", response_model=PartnerHistoryResponse)
+async def admin_get_partner_history(
+    profile_id: uuid.UUID,
+    db: DbSession,
+    _actor: RequireDropshippingRead,
+    event_type: str | None = Query(default=None),
+) -> PartnerHistoryResponse:
+    profile = await db.get(DropshipperProfile, profile_id)
+    if profile is None:
+        raise NotFoundError("Dropshipper profile not found")
+    return await dropship_subscription_service.get_partner_history_response(
+        db, dropshipper_id=profile.user_id, event_type=event_type
+    )
+
+
+@admin_router.post(
+    "/partners/{profile_id}/subscription/grant",
+    response_model=EffectivePlanResponse,
+)
+async def admin_grant_partner_subscription(
+    profile_id: uuid.UUID,
+    payload: AdminGrantSubscriptionRequest,
+    db: DbSession,
+    actor: RequireDropshippingWrite,
+) -> EffectivePlanResponse:
+    return await dropship_subscription_service.admin_grant_subscription(
+        db, profile_id=profile_id, payload=payload, actor=actor
     )

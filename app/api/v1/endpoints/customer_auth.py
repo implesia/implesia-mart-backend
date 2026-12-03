@@ -1,16 +1,23 @@
 import uuid
 
-from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, Request, UploadFile, status
 
-from app.api.deps import CurrentUser, DbSession, no_store
+from app.api.deps import CurrentUser, DbSession, client_ip, no_store
 from app.core.config import settings
 from app.core.exceptions import NotFoundError
 from app.rate_limit import (
     customer_login_account_key,
     limiter,
+    password_reset_identifier_key,
     refresh_account_key,
 )
-from app.schemas.auth import RefreshRequest, TokenPair, WSTicketResponse
+from app.schemas.auth import (
+    LanguagePreferencesRead,
+    LanguagePreferencesUpdate,
+    RefreshRequest,
+    TokenPair,
+    WSTicketResponse,
+)
 from app.schemas.cart import CartRead
 from app.schemas.common import Message
 from app.schemas.customer import (
@@ -20,12 +27,19 @@ from app.schemas.customer import (
     CustomerProfileRead,
     CustomerProfileUpdate,
     CustomerRegisterRequest,
+    EmailVerificationSendResponse,
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
     NotificationDetailRead,
     NotificationListResponse,
     NotificationRead,
     NotificationReadStateUpdate,
+    ResetPasswordRequest,
+    ResetTokenValidationResponse,
+    VerifyEmailRequest,
 )
 from app.services import (
+    auth_token_service,
     cart_service,
     customer_auth_service,
     delivery_service,
@@ -33,6 +47,8 @@ from app.services import (
     notification_service,
     pricing_service,
     refresh_token_service,
+    turnstile,
+    user_service,
 )
 from app.services.cart_service import Shopper
 from app.services.ws_manager import ws_manager
@@ -48,10 +64,19 @@ async def issue_customer_ws_ticket(user: CurrentUser) -> WSTicketResponse:
 
 @router.post("/auth/register", response_model=TokenPair, status_code=status.HTTP_201_CREATED)
 async def register(
+    request: Request,
+    background: BackgroundTasks,
     db: DbSession,
     payload: CustomerRegisterRequest,
 ) -> TokenPair:
     user = await customer_auth_service.register_customer(db, payload)
+    if user.email:
+        await auth_token_service.request_email_verification(
+            db,
+            background,
+            user=user,
+            requested_ip=client_ip(request),
+        )
     return await refresh_token_service.issue_session(db, user)
 
 
@@ -89,6 +114,107 @@ async def logout(
 ) -> Message:
     await refresh_token_service.logout_session(db, payload.refresh_token)
     return Message(message="Signed out")
+
+
+@router.post("/auth/forgot-password", response_model=ForgotPasswordResponse)
+@limiter.limit(settings.rate_limit_password_reset_ip)
+@limiter.limit(
+    settings.rate_limit_password_reset_identifier,
+    key_func=password_reset_identifier_key,
+)
+async def forgot_password(
+    request: Request,
+    background: BackgroundTasks,
+    db: DbSession,
+    payload: ForgotPasswordRequest,
+) -> ForgotPasswordResponse:
+    """Request a password reset email. Always returns the same generic response."""
+    await turnstile.verify_checkout(request, payload.turnstile_token)
+    message = await auth_token_service.request_password_reset(
+        db,
+        background,
+        identifier=payload.identifier,
+        requested_ip=client_ip(request),
+    )
+    return ForgotPasswordResponse(message=message)
+
+
+@router.get("/auth/reset-password/validate", response_model=ResetTokenValidationResponse)
+async def validate_reset_token(
+    db: DbSession,
+    token: str = Query(..., min_length=1, max_length=256),
+) -> ResetTokenValidationResponse:
+    valid, expires_at = await auth_token_service.validate_password_reset_token(db, token)
+    return ResetTokenValidationResponse(valid=valid, expires_at=expires_at)
+
+
+@router.post("/auth/reset-password", response_model=Message)
+@limiter.limit(settings.rate_limit_password_reset_ip)
+async def reset_password(
+    request: Request,
+    background: BackgroundTasks,
+    db: DbSession,
+    payload: ResetPasswordRequest,
+) -> Message:
+    del request
+    await auth_token_service.reset_password_with_token(
+        db,
+        background,
+        raw_token=payload.token,
+        new_password=payload.new_password,
+    )
+    return Message(message="Password has been reset. Please sign in again.")
+
+
+@router.post("/email/send-verification", response_model=EmailVerificationSendResponse)
+@limiter.limit(settings.rate_limit_email_verify)
+async def send_email_verification(
+    request: Request,
+    background: BackgroundTasks,
+    db: DbSession,
+    user: CurrentUser,
+) -> EmailVerificationSendResponse:
+    sent = await auth_token_service.request_email_verification(
+        db,
+        background,
+        user=user,
+        requested_ip=client_ip(request),
+    )
+    if not sent:
+        return EmailVerificationSendResponse(
+            sent=False,
+            already_verified=True,
+            message="Email is already verified.",
+        )
+    return EmailVerificationSendResponse(
+        sent=True,
+        already_verified=False,
+        message="Verification link sent to your email.",
+    )
+
+
+@router.post("/auth/verify-email", response_model=Message)
+async def verify_email(
+    db: DbSession,
+    payload: VerifyEmailRequest,
+) -> Message:
+    await auth_token_service.verify_email_with_token(db, raw_token=payload.token)
+    return Message(message="Email address verified.")
+
+
+@router.get("/preferences", response_model=LanguagePreferencesRead)
+async def read_customer_preferences(user: CurrentUser) -> LanguagePreferencesRead:
+    return LanguagePreferencesRead.model_validate(user)
+
+
+@router.patch("/preferences", response_model=LanguagePreferencesRead)
+async def update_customer_preferences(
+    db: DbSession,
+    user: CurrentUser,
+    payload: LanguagePreferencesUpdate,
+) -> LanguagePreferencesRead:
+    updated = await user_service.update_language_preferences(db, user, payload)
+    return LanguagePreferencesRead.model_validate(updated)
 
 
 @router.get("/profile", response_model=CustomerProfileRead)

@@ -10,6 +10,8 @@ from app.api.v1.endpoints import (
     admin_courier,
     admin_customers,
     admin_delivery,
+    admin_dropship_inventory,
+    admin_dropshipper_console,
     admin_dropshipping,
     admin_inventory,
     admin_notifications,
@@ -18,6 +20,7 @@ from app.api.v1.endpoints import (
     admin_products,
     admin_reports,
     admin_reviews,
+    admin_scheduler,
     analytics,
     auth,
     cart,
@@ -31,7 +34,9 @@ from app.api.v1.endpoints import (
     dropshipper_billing,
     dropshipper_hybrid,
     dropshipper_orders,
+    dropshipper_portal_ux,
     dropshipper_store,
+    feeds,
     inquiries,
     orders,
     products,
@@ -115,6 +120,12 @@ _AUDITED = [Depends(audit_admin_write)]
 
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
 api_router.include_router(analytics.router, prefix="/analytics", tags=["analytics"])
+api_router.include_router(
+    admin_scheduler.router,
+    prefix="/admin/scheduler",
+    tags=["admin:scheduler"],
+    dependencies=_AUDITED,
+)
 api_router.include_router(push.public_router, prefix="/push", tags=["push"])
 api_router.include_router(push.admin_router, prefix="/auth", tags=["push:admin"])
 api_router.include_router(push.customer_router, prefix="/customer", tags=["push:customer"])
@@ -136,6 +147,11 @@ api_router.include_router(
     dropshipper.router,
     prefix="/dropshipper",
     tags=["dropshipper"],
+)
+api_router.include_router(
+    dropshipper_portal_ux.router,
+    prefix="/dropshipper",
+    tags=["dropshipper:ux"],
 )
 api_router.include_router(
     dropshipper_billing.public_router,
@@ -178,6 +194,17 @@ api_router.include_router(
     tags=["admin:dropshipping"],
     dependencies=_AUDITED,
 )
+api_router.include_router(
+    admin_dropshipper_console.router,
+    prefix="/admin/dropshipping",
+    tags=["admin:dropshipping:console"],
+)
+api_router.include_router(
+    admin_dropship_inventory.router,
+    prefix="/admin/dropshipping/inventory",
+    tags=["admin:dropshipping:inventory"],
+    dependencies=_AUDITED,
+)
 api_router.include_router(reviews.router, tags=["reviews"])
 api_router.include_router(
     admin_reviews.router,
@@ -192,6 +219,7 @@ api_router.include_router(
     dependencies=_AUDITED,
 )
 api_router.include_router(products.router, prefix="/products", tags=["products"])
+api_router.include_router(feeds.router, prefix="/feeds", tags=["feeds"])
 api_router.include_router(search.router, prefix="/search", tags=["search"])
 api_router.include_router(categories.public_router, prefix="/categories", tags=["categories"])
 api_router.include_router(

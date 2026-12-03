@@ -108,17 +108,45 @@ def payment_line(order: Order) -> str:
     return f"Payment: Cash on delivery — due ৳{due}"
 
 
-def build_new_order_message(order: Order) -> str:
-    lines = [
-        f"<b>New order {escape_html(order.number)}</b>",
-        f"Customer: {escape_html(order.customer_name)}",
-        f"Phone: {escape_html(order.phone)}",
-        f"Area: {escape_html(order.area)}",
-        "Products:",
-    ]
+def build_new_order_message(order: Order, *, routing_label: str | None = None) -> str:
+    is_dropship = order.dropshipper_id is not None or order.channel == "dropship"
+    if is_dropship:
+        mode = (routing_label or "").strip()
+        if not mode:
+            source_map = {
+                "auto": "auto-forwarded",
+                "partner": "partner-confirmed",
+                "admin": "admin-forwarded",
+                "offline": "partner-offline",
+            }
+            src = (order.forwarded_source or "").strip().lower()
+            mode = source_map.get(src, "partner-confirmed")
+        lines = [
+            f"<b>New DROPSHIP order {escape_html(order.number)} ({escape_html(mode)})</b>",
+        ]
+        if order.white_label_shop_name:
+            shop_line = f"Shop: {escape_html(order.white_label_shop_name)}"
+            if order.white_label_shop_phone:
+                shop_line += f" ({escape_html(order.white_label_shop_phone)})"
+            lines.append(shop_line)
+        elif order.white_label_shop_phone:
+            lines.append(f"Partner phone: {escape_html(order.white_label_shop_phone)}")
+    else:
+        lines = [f"<b>New order {escape_html(order.number)}</b>"]
+
+    lines.extend(
+        [
+            f"Customer: {escape_html(order.customer_name)}",
+            f"Phone: {escape_html(order.phone)}",
+            f"Area: {escape_html(order.area)}",
+            "Products:",
+        ]
+    )
     for item in order.items:
         lines.append(f"• {escape_html(item.title)} × {int(item.quantity)}")
     lines.append(f"Total: ৳{int(order.total)}")
+    if is_dropship and order.dropship_wholesale_total is not None:
+        lines.append(f"Wholesale: ৳{int(order.dropship_wholesale_total)}")
     lines.append(payment_line(order))
     url = admin_order_url(order.id)
     if url is not None:
@@ -272,7 +300,11 @@ async def claim_new_order(db: AsyncSession, order_id: uuid.UUID) -> bool:
 
 
 async def notify_new_order(
-    db: AsyncSession, background: BackgroundTasks | None, order: Order
+    db: AsyncSession,
+    background: BackgroundTasks | None,
+    order: Order,
+    *,
+    routing_label: str | None = None,
 ) -> None:
     """Claim, then queue the send. A replay or a lost claim does not send. Never raises."""
     number = ""
@@ -280,7 +312,7 @@ async def notify_new_order(
         number = order.number
         if background is None or not enabled():
             return
-        text = build_new_order_message(order)
+        text = build_new_order_message(order, routing_label=routing_label)
         if not await claim_new_order(db, order.id):
             return
         background.add_task(send_message, number, text)
@@ -546,6 +578,76 @@ def schedule_unanswered_chat_fallback(
             customer_phone=customer_phone,
             order_number=order_number,
             excerpt=excerpt,
+        )
+    )
+    _fallback_tasks.add(task)
+    task.add_done_callback(_fallback_tasks.discard)
+
+
+def dropship_chat_ids() -> list[str]:
+    """Chat IDs for dropshipping admin alerts; falls back to TELEGRAM_CHAT_IDS."""
+    return list(settings.telegram_dropship_chat_ids or settings.telegram_chat_ids)
+
+
+def dropship_enabled() -> bool:
+    """True when bot token and at least one dropship (or fallback) chat ID exist."""
+    token = settings.telegram_bot_token.get_secret_value().strip()
+    return bool(token and dropship_chat_ids())
+
+
+async def send_dropship_admin_alert(
+    *,
+    event_key: str,
+    title: str,
+    lines: list[str],
+    admin_path: str | None = None,
+) -> bool:
+    """Send a formatted HTML dropshipping admin alert to Telegram."""
+    if not dropship_enabled():
+        return False
+    body_lines = [f"<b>{escape_html(title)}</b>", *(escape_html(line) for line in lines if line)]
+    base = settings.admin_base_url.strip().rstrip("/")
+    if base and admin_path:
+        path = admin_path if admin_path.startswith("/") else f"/{admin_path}"
+        body_lines.append(f'<a href="{_escape_attr(f"{base}{path}")}">Open in Admin</a>')
+    await send_message(
+        event_key,
+        "\n".join(body_lines),
+        chat_ids=dropship_chat_ids(),
+    )
+    return True
+
+
+def schedule_dropship_admin_alert(
+    background: BackgroundTasks | None,
+    *,
+    event_key: str,
+    title: str,
+    lines: list[str],
+    admin_path: str | None = None,
+) -> None:
+    """Queue a dropshipping admin Telegram alert via BackgroundTasks or event loop."""
+    if not dropship_enabled():
+        return
+    if background is not None:
+        background.add_task(
+            send_dropship_admin_alert,
+            event_key=event_key,
+            title=title,
+            lines=lines,
+            admin_path=admin_path,
+        )
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(
+        send_dropship_admin_alert(
+            event_key=event_key,
+            title=title,
+            lines=lines,
+            admin_path=admin_path,
         )
     )
     _fallback_tasks.add(task)

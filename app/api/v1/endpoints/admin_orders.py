@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, Header, Request
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Header, Query, Request
 
 from app.api.deps import (
     DbSession,
@@ -12,6 +12,11 @@ from app.api.deps import (
 from app.core.config import settings
 from app.models.user import User
 from app.rate_limit import limiter
+from app.schemas.customer_self_service import (
+    AdminReturnReviewRequest,
+    CustomerReturnListResponse,
+    CustomerReturnRead,
+)
 from app.schemas.order import (
     AdminOrderList,
     AdminOrderQuery,
@@ -34,7 +39,7 @@ from app.schemas.order import (
     PrintData,
     PrintedResult,
 )
-from app.services import order_admin_service, order_service
+from app.services import customer_self_service, order_admin_service, order_service
 
 # The new-order feed stays open to a viewer with orders read_only.
 # The rest of this router treats that same grant as not enough (see deps).
@@ -134,6 +139,55 @@ async def list_orders(
     query: Annotated[AdminOrderQuery, Depends()],
 ) -> AdminOrderList:
     return await order_service.list_orders(db, query)
+
+
+@router.get("/returns", response_model=CustomerReturnListResponse)
+async def list_return_requests(
+    request: Request,
+    db: DbSession,
+    status: str | None = Query(default=None),
+) -> CustomerReturnListResponse:
+    return await customer_self_service.admin_list_return_requests(
+        db,
+        status=status,
+        api_base_url=str(request.base_url).rstrip("/"),
+    )
+
+
+@router.patch("/returns/{return_id}", response_model=CustomerReturnRead)
+@limiter.limit(settings.rate_limit_product_writes)
+async def review_return_request(
+    request: Request,
+    db: DbSession,
+    actor: _OrdersWrite,
+    return_id: uuid.UUID,
+    payload: AdminReturnReviewRequest,
+) -> CustomerReturnRead:
+    return await customer_self_service.admin_review_return_request(
+        db,
+        return_id=return_id,
+        payload=payload,
+        actor=actor,
+        api_base_url=str(request.base_url).rstrip("/"),
+    )
+
+
+@router.post("/{order_id}/forward-to-implesia", response_model=OrderRead)
+@limiter.limit(settings.rate_limit_product_writes)
+async def forward_order_to_implesia(
+    request: Request,
+    db: DbSession,
+    actor: _OrdersWrite,
+    order_id: uuid.UUID,
+    background: BackgroundTasks,
+) -> OrderRead:
+    del request
+    return await order_admin_service.forward_to_implesia(
+        db,
+        order_id,
+        actor=actor,
+        background=background,
+    )
 
 
 @router.get("/{order_id}/delete-impact", response_model=OrderDeleteImpact)

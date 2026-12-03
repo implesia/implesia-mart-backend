@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import BackgroundTasks
-from sqlalchemy import func, select
+from slugify import slugify
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -17,13 +19,16 @@ from app.core.exceptions import (
     PermissionDeniedError,
     UnprocessableError,
 )
+from app.models.audit_event import AuditAction
 from app.models.category import Category
 from app.models.dropshipper_hybrid import DropshipperExternalProduct
 from app.models.dropshipper_store import (
     DropshipperStore,
     DropshipperStoreProduct,
+    DropshipperStoreSlugRedirect,
     StoreTemplateId,
 )
+from app.models.dropshipper_subscription import DropshipperSubscription, SubscriptionStatus
 from app.models.dropshipping import DropshipperProfile, DropshipperStatus
 from app.models.order import Order
 from app.models.product import Product, ProductVariant, StockStatus
@@ -31,6 +36,7 @@ from app.models.user import User
 from app.schemas.common import page_count
 from app.schemas.dropshipper_store import (
     RESERVED_STORE_SLUGS,
+    AdminStoreDiagnosticRead,
     DropshipperStoreProductImportRequest,
     DropshipperStoreProductListResponse,
     DropshipperStoreProductRead,
@@ -50,6 +56,9 @@ from app.schemas.dropshipper_store import (
     PublicStoreVariantRead,
     StoreBrandConfig,
     StoreHeroConfig,
+    StorePublishBlocker,
+    StorePublishBlockerCode,
+    StorePublishReadiness,
     StoreSectionConfig,
     StoreThemeConfig,
 )
@@ -59,7 +68,44 @@ from app.schemas.dropshipping import (
     DropshipOrderQuoteRequest,
 )
 from app.schemas.order import purchase_event_id
-from app.services import dropship_order_service, meta_capi
+from app.services import audit_service, dropship_order_service, meta_capi
+
+_VALID_SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,78}[a-z0-9])?$")
+
+_BLOCKER_COPY: dict[StorePublishBlockerCode, tuple[str, str]] = {
+    "partner_suspended": (
+        "Your partner account is suspended. Contact support before going live.",
+        "আপনার পার্টনার অ্যাকাউন্ট সাসপেন্ড আছে। লাইভ করার আগে সাপোর্টে যোগাযোগ করুন।",
+    ),
+    "partner_not_approved": (
+        "Your partner application must be approved before your store can go live.",
+        "স্টোর লাইভ করার আগে আপনার পার্টনার আবেদন অনুমোদিত হতে হবে।",
+    ),
+    "plan_hold": (
+        "Your paid subscription has expired and is on hold. Renew your plan to publish.",
+        "আপনার পেইড সাবস্ক্রিপশনের মেয়াদ শেষ হয়ে হোল্ডে আছে। পাবলিশ করতে প্ল্যান রিনিউ করুন।",
+    ),
+    "no_products": (
+        "Add at least one active product to your store before going live.",
+        "স্টোর লাইভ করার আগে অন্তত একটি সক্রিয় পণ্য যোগ করুন।",
+    ),
+    "shop_name_missing": (
+        "Add your shop name in Brand & Hero before going live.",
+        "স্টোর লাইভ করার আগে ব্র্যান্ড সেটিংসে শপের নাম যোগ করুন।",
+    ),
+    "shop_phone_missing": (
+        "Add your contact phone number in Brand & Hero before going live.",
+        "স্টোর লাইভ করার আগে ব্র্যান্ড সেটিংসে যোগাযোগের ফোন নম্বর যোগ করুন।",
+    ),
+}
+
+
+class StoreSlugRedirectError(Exception):
+    """Raised when a requested slug is a historical slug that permanently redirects."""
+
+    def __init__(self, target_slug: str) -> None:
+        super().__init__(target_slug)
+        self.target_slug = target_slug
 
 
 def _default_sections() -> list[dict[str, Any]]:
@@ -123,11 +169,42 @@ def _default_sections() -> list[dict[str, Any]]:
     ]
 
 
-def _safe_slug(raw: str) -> str:
-    cleaned = "".join(ch if ch.isalnum() or ch == "-" else "-" for ch in raw.lower()).strip("-")
-    if len(cleaned) < 3 or cleaned in RESERVED_STORE_SLUGS:
+def to_ascii_store_slug(raw: str) -> str:
+    """Convert any shop name (including Bangla/non-ASCII) to a valid lowercase ASCII slug."""
+    cleaned = slugify(
+        raw or "",
+        max_length=76,
+        word_boundary=False,
+        regex_pattern=r"[^a-z0-9]+",
+    ).strip("-")
+    if len(cleaned) < 3 or cleaned in RESERVED_STORE_SLUGS or not _VALID_SLUG_RE.fullmatch(cleaned):
         return f"shop-{uuid.uuid4().hex[:6]}"
     return cleaned[:76]
+
+
+def _safe_slug(raw: str) -> str:
+    return to_ascii_store_slug(raw)
+
+
+async def _slug_is_taken(
+    db: AsyncSession,
+    candidate: str,
+    *,
+    exclude_store_id: uuid.UUID | None = None,
+) -> bool:
+    if candidate in RESERVED_STORE_SLUGS:
+        return True
+    store_stmt = select(DropshipperStore.id).where(DropshipperStore.slug == candidate)
+    if exclude_store_id is not None:
+        store_stmt = store_stmt.where(DropshipperStore.id != exclude_store_id)
+    if await db.scalar(store_stmt) is not None:
+        return True
+    redir_stmt = select(DropshipperStoreSlugRedirect.store_id).where(
+        DropshipperStoreSlugRedirect.slug == candidate
+    )
+    if exclude_store_id is not None:
+        redir_stmt = redir_stmt.where(DropshipperStoreSlugRedirect.store_id != exclude_store_id)
+    return (await db.scalar(redir_stmt)) is not None
 
 
 async def _unique_store_slug(
@@ -136,27 +213,125 @@ async def _unique_store_slug(
     *,
     exclude_store_id: uuid.UUID | None = None,
 ) -> str:
-    base = _safe_slug(desired)
+    base = to_ascii_store_slug(desired)
     candidate = base
     suffix = 2
     while True:
-        stmt = select(DropshipperStore.id).where(DropshipperStore.slug == candidate)
-        if exclude_store_id is not None:
-            stmt = stmt.where(DropshipperStore.id != exclude_store_id)
-        existing = await db.scalar(stmt)
-        if existing is None and candidate not in RESERVED_STORE_SLUGS:
+        if not await _slug_is_taken(db, candidate, exclude_store_id=exclude_store_id):
             return candidate
         candidate = f"{base[:70]}-{suffix}"
         suffix += 1
 
 
-def _store_to_read(store: DropshipperStore) -> DropshipperStoreRead:
+def _make_blocker(code: StorePublishBlockerCode) -> StorePublishBlocker:
+    en_msg, bn_msg = _BLOCKER_COPY[code]
+    return StorePublishBlocker(code=code, message=en_msg, message_bn=bn_msg)
+
+
+async def _count_active_store_products(db: AsyncSession, store_id: uuid.UUID) -> int:
+    implesia_count = int(
+        await db.scalar(
+            select(func.count(DropshipperStoreProduct.id))
+            .select_from(DropshipperStoreProduct)
+            .join(Product, Product.id == DropshipperStoreProduct.product_id)
+            .where(
+                DropshipperStoreProduct.store_id == store_id,
+                DropshipperStoreProduct.is_active.is_(True),
+                Product.published.is_(True),
+                Product.allow_dropshipping.is_(True),
+                Product.status == StockStatus.AVAILABLE.value,
+                Product.dropship_price.is_not(None),
+            )
+        )
+        or 0
+    )
+    external_count = int(
+        await db.scalar(
+            select(func.count(DropshipperExternalProduct.id)).where(
+                DropshipperExternalProduct.store_id == store_id,
+                DropshipperExternalProduct.is_active.is_(True),
+            )
+        )
+        or 0
+    )
+    return implesia_count + external_count
+
+
+async def _is_plan_on_hold(db: AsyncSession, dropshipper_id: uuid.UUID) -> bool:
+    from app.services import dropship_subscription_service
+
+    # Ensure subscription status reflects current clock before checking hold state.
+    await dropship_subscription_service.resolve_effective_plan(db, dropshipper_id)
+    sub = (
+        await db.execute(
+            select(DropshipperSubscription)
+            .options(selectinload(DropshipperSubscription.plan))
+            .where(DropshipperSubscription.dropshipper_id == dropshipper_id)
+        )
+    ).scalar_one_or_none()
+    if sub is None:
+        return False
+    price = sub.plan.yearly_price if sub.billing_cycle == "yearly" else sub.plan.monthly_price
+    if price <= 0:
+        return False
+    return sub.status in (SubscriptionStatus.EXPIRED.value, "hold")
+
+
+async def evaluate_publish_readiness(
+    db: AsyncSession,
+    store: DropshipperStore | None,
+    profile: DropshipperProfile,
+) -> StorePublishReadiness:
+    blockers: list[StorePublishBlocker] = []
+
+    if profile.status == DropshipperStatus.SUSPENDED.value:
+        blockers.append(_make_blocker("partner_suspended"))
+    elif profile.status != DropshipperStatus.APPROVED.value:
+        blockers.append(_make_blocker("partner_not_approved"))
+
+    if await _is_plan_on_hold(db, profile.user_id):
+        blockers.append(_make_blocker("plan_hold"))
+
+    active_products = await _count_active_store_products(db, store.id) if store is not None else 0
+    if active_products <= 0:
+        blockers.append(_make_blocker("no_products"))
+
+    brand_raw = (store.brand_config if store is not None else None) or {}
+    shop_name = str(brand_raw.get("shop_name") or profile.shop_name or "").strip()
+    shop_phone = str(brand_raw.get("phone") or profile.shop_phone or "").strip()
+    if store is not None:
+        # Once the store exists, validate its configured Brand & Hero values directly.
+        shop_name = str(brand_raw.get("shop_name") or "").strip()
+        shop_phone = str(brand_raw.get("phone") or "").strip()
+
+    if not shop_name:
+        blockers.append(_make_blocker("shop_name_missing"))
+    if not shop_phone:
+        blockers.append(_make_blocker("shop_phone_missing"))
+
+    return StorePublishReadiness(
+        can_publish=len(blockers) == 0,
+        is_published=bool(store.is_published) if store is not None else False,
+        published_at=store.published_at if store is not None else None,
+        partner_status=profile.status,
+        active_products_count=active_products,
+        blockers=blockers,
+    )
+
+
+def _store_to_read(
+    store: DropshipperStore,
+    *,
+    readiness: StorePublishReadiness | None = None,
+) -> DropshipperStoreRead:
     return DropshipperStoreRead(
         id=store.id,
         dropshipper_id=store.dropshipper_id,
         profile_id=store.profile_id,
         slug=store.slug,
         is_published=store.is_published,
+        published_at=store.published_at,
+        publish_readiness=readiness,
         template_id=StoreTemplateId(store.template_id),
         theme_config=StoreThemeConfig.model_validate(store.theme_config or {}),
         brand_config=StoreBrandConfig.model_validate(store.brand_config or {}),
@@ -220,7 +395,10 @@ async def _get_or_provision_store_row(db: AsyncSession, user: User) -> Dropshipp
         await db.execute(select(DropshipperProfile).where(DropshipperProfile.user_id == user.id))
     ).scalar_one_or_none()
     if profile is None or profile.status != DropshipperStatus.APPROVED.value:
-        raise PermissionDeniedError("Only approved dropshippers can manage a storefront")
+        raise PermissionDeniedError(
+            "Only approved dropshippers can manage a storefront",
+            code="partner_not_approved",
+        )
 
     slug = await _unique_store_slug(db, profile.shop_slug or profile.shop_name)
     store = DropshipperStore(
@@ -228,6 +406,7 @@ async def _get_or_provision_store_row(db: AsyncSession, user: User) -> Dropshipp
         profile_id=profile.id,
         slug=slug,
         is_published=False,
+        published_at=None,
         template_id=StoreTemplateId.MODERN_TECH.value,
         theme_config=StoreThemeConfig().model_dump(),
         brand_config=StoreBrandConfig(
@@ -259,9 +438,173 @@ async def _get_or_provision_store_row(db: AsyncSession, user: User) -> Dropshipp
     return store
 
 
+async def _load_profile_for_user(db: AsyncSession, user: User) -> DropshipperProfile:
+    profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
+    )
+    if profile is None:
+        raise PermissionDeniedError(
+            "Dropshipper partner account is required",
+            code="partner_not_approved",
+        )
+    return profile
+
+
+async def get_my_store_readiness(db: AsyncSession, user: User) -> StorePublishReadiness:
+    profile = await _load_profile_for_user(db, user)
+    store = await db.scalar(
+        select(DropshipperStore).where(DropshipperStore.dropshipper_id == user.id)
+    )
+    if store is None and profile.status == DropshipperStatus.APPROVED.value:
+        store = await _get_or_provision_store_row(db, user)
+    return await evaluate_publish_readiness(db, store, profile)
+
+
 async def get_my_store(db: AsyncSession, user: User) -> DropshipperStoreRead:
-    store = await _get_or_provision_store_row(db, user)
-    return _store_to_read(store)
+    profile = await _load_profile_for_user(db, user)
+    store = await db.scalar(
+        select(DropshipperStore).where(DropshipperStore.dropshipper_id == user.id)
+    )
+    if store is None:
+        if profile.status == DropshipperStatus.SUSPENDED.value:
+            raise PermissionDeniedError(
+                "Your dropshipper account is suspended",
+                code="account_suspended",
+            )
+        if profile.status != DropshipperStatus.APPROVED.value:
+            raise PermissionDeniedError(
+                "Only approved dropshippers can manage a storefront",
+                code="partner_not_approved",
+            )
+        store = await _get_or_provision_store_row(db, user)
+    readiness = await evaluate_publish_readiness(db, store, profile)
+    return _store_to_read(store, readiness=readiness)
+
+
+def _raise_for_publish_blockers(user: User, readiness: StorePublishReadiness) -> None:
+    if readiness.can_publish:
+        return
+    primary = readiness.blockers[0]
+    msg = primary.message if user.preferred_language == "en" else primary.message_bn
+    raise UnprocessableError(
+        msg,
+        details={"blockers": [b.model_dump() for b in readiness.blockers]},
+        code=primary.code,
+    )
+
+
+async def publish_my_store(db: AsyncSession, user: User) -> DropshipperStoreRead:
+    profile = await _load_profile_for_user(db, user)
+    store = await db.scalar(
+        select(DropshipperStore).where(DropshipperStore.dropshipper_id == user.id)
+    )
+    if store is None and profile.status == DropshipperStatus.APPROVED.value:
+        store = await _get_or_provision_store_row(db, user)
+
+    readiness = await evaluate_publish_readiness(db, store, profile)
+    _raise_for_publish_blockers(user, readiness)
+    assert store is not None
+
+    now = datetime.now(UTC)
+    was_published = bool(store.is_published)
+    store.is_published = True
+    store.published_at = store.published_at or now if was_published else now
+    await audit_service.record(
+        db,
+        actor_id=user.id,
+        action=AuditAction.DROPSHIPPER_STORE_PUBLISHED,
+        target_type="dropshipper_store",
+        target_id=str(store.id),
+        metadata={
+            "slug": store.slug,
+            "was_published": was_published,
+            "published_at": store.published_at.isoformat(),
+        },
+    )
+    if not was_published:
+        from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
+        from app.services import dropship_history_service
+
+        await dropship_history_service.record_account_event(
+            db,
+            dropshipper_id=user.id,
+            event_type=AccountEventType.STORE_PUBLISHED,
+            actor_type=AccountEventActorType.PARTNER,
+            actor_user_id=user.id,
+            status="published",
+            metadata={"store_id": str(store.id), "slug": store.slug},
+        )
+    await db.commit()
+    await db.refresh(store)
+    if not was_published:
+        from app.services import dropship_notification_service
+
+        await dropship_notification_service.notify_admin_dropship_event(
+            db,
+            event_type="store_published",
+            title=f"Storefront Published: {profile.shop_name}",
+            body=f"{profile.shop_name} published their storefront at /s/{store.slug}.",
+            telegram_lines=[
+                f"Shop: {profile.shop_name} ({profile.shop_phone})",
+                f"Slug: /s/{store.slug}",
+            ],
+            admin_path=f"/admin/dropshipping/partners/{profile.id}",
+            entity_id=str(store.id),
+        )
+    updated_readiness = await evaluate_publish_readiness(db, store, profile)
+    return _store_to_read(store, readiness=updated_readiness)
+
+
+async def unpublish_my_store(db: AsyncSession, user: User) -> DropshipperStoreRead:
+    profile = await _load_profile_for_user(db, user)
+    store = await db.scalar(
+        select(DropshipperStore).where(DropshipperStore.dropshipper_id == user.id)
+    )
+    if store is None:
+        if profile.status != DropshipperStatus.APPROVED.value:
+            raise PermissionDeniedError(
+                "Only approved dropshippers can manage a storefront",
+                code=(
+                    "account_suspended"
+                    if profile.status == DropshipperStatus.SUSPENDED.value
+                    else "partner_not_approved"
+                ),
+            )
+        store = await _get_or_provision_store_row(db, user)
+
+    was_published = bool(store.is_published)
+    previous_published_at = store.published_at.isoformat() if store.published_at else None
+    store.is_published = False
+    store.published_at = None
+    await audit_service.record(
+        db,
+        actor_id=user.id,
+        action=AuditAction.DROPSHIPPER_STORE_UNPUBLISHED,
+        target_type="dropshipper_store",
+        target_id=str(store.id),
+        metadata={
+            "slug": store.slug,
+            "was_published": was_published,
+            "previous_published_at": previous_published_at,
+        },
+    )
+    if was_published:
+        from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
+        from app.services import dropship_history_service
+
+        await dropship_history_service.record_account_event(
+            db,
+            dropshipper_id=user.id,
+            event_type=AccountEventType.STORE_UNPUBLISHED,
+            actor_type=AccountEventActorType.PARTNER,
+            actor_user_id=user.id,
+            status="unpublished",
+            metadata={"store_id": str(store.id), "slug": store.slug},
+        )
+    await db.commit()
+    await db.refresh(store)
+    updated_readiness = await evaluate_publish_readiness(db, store, profile)
+    return _store_to_read(store, readiness=updated_readiness)
 
 
 async def update_my_store(
@@ -270,21 +613,48 @@ async def update_my_store(
     payload: DropshipperStoreUpdate,
 ) -> DropshipperStoreRead:
     store = await _get_or_provision_store_row(db, user)
+    profile = await _load_profile_for_user(db, user)
 
     if payload.slug is not None and payload.slug != store.slug:
-        conflict = await db.scalar(
-            select(DropshipperStore.id).where(
-                DropshipperStore.slug == payload.slug,
-                DropshipperStore.id != store.id,
+        if await _slug_is_taken(db, payload.slug, exclude_store_id=store.id):
+            raise ConflictError(
+                f"Store slug '{payload.slug}' is already taken",
+                code="slug_already_taken",
+            )
+        old_slug = store.slug
+        # Remove any prior redirect for the new slug owned by this store to prevent loops.
+        await db.execute(
+            delete(DropshipperStoreSlugRedirect).where(
+                DropshipperStoreSlugRedirect.slug == payload.slug,
+                DropshipperStoreSlugRedirect.store_id == store.id,
             )
         )
-        if conflict is not None:
-            raise ConflictError(f"Store slug '{payload.slug}' is already taken")
+        existing_redir = await db.get(DropshipperStoreSlugRedirect, old_slug)
+        if existing_redir is None:
+            db.add(DropshipperStoreSlugRedirect(slug=old_slug, store_id=store.id))
+        else:
+            existing_redir.store_id = store.id
         store.slug = payload.slug
+        await audit_service.record(
+            db,
+            actor_id=user.id,
+            action=AuditAction.DROPSHIPPER_STORE_SLUG_CHANGED,
+            target_type="dropshipper_store",
+            target_id=str(store.id),
+            metadata={"old_slug": old_slug, "new_slug": payload.slug},
+        )
 
-    if payload.is_published is not None:
-        store.is_published = payload.is_published
-    if payload.template_id is not None:
+    if payload.template_id is not None and payload.template_id.value != store.template_id:
+        if payload.template_id != StoreTemplateId.MODERN_TECH:
+            from app.services import dropship_subscription_service
+
+            eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
+            if eff.plan.max_templates is not None and eff.plan.max_templates <= 1:
+                raise PermissionDeniedError(
+                    "Additional storefront templates require a paid plan. "
+                    "Upgrade on the Billing page.",
+                    code="plan_feature_locked",
+                )
         store.template_id = payload.template_id.value
     if payload.theme_config is not None:
         store.theme_config = payload.theme_config.model_dump()
@@ -301,9 +671,65 @@ async def update_my_store(
     if payload.pages_config is not None:
         store.pages_config = payload.pages_config
 
+    if payload.is_published is not None:
+        if payload.is_published and not store.is_published:
+            readiness = await evaluate_publish_readiness(db, store, profile)
+            _raise_for_publish_blockers(user, readiness)
+            now = datetime.now(UTC)
+            store.is_published = True
+            store.published_at = now
+            await audit_service.record(
+                db,
+                actor_id=user.id,
+                action=AuditAction.DROPSHIPPER_STORE_PUBLISHED,
+                target_type="dropshipper_store",
+                target_id=str(store.id),
+                metadata={"slug": store.slug, "published_at": now.isoformat()},
+            )
+            from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
+            from app.services import dropship_history_service
+
+            await dropship_history_service.record_account_event(
+                db,
+                dropshipper_id=user.id,
+                event_type=AccountEventType.STORE_PUBLISHED,
+                actor_type=AccountEventActorType.PARTNER,
+                actor_user_id=user.id,
+                status="published",
+                metadata={"store_id": str(store.id), "slug": store.slug},
+            )
+        elif not payload.is_published and store.is_published:
+            previous_published_at = store.published_at.isoformat() if store.published_at else None
+            store.is_published = False
+            store.published_at = None
+            await audit_service.record(
+                db,
+                actor_id=user.id,
+                action=AuditAction.DROPSHIPPER_STORE_UNPUBLISHED,
+                target_type="dropshipper_store",
+                target_id=str(store.id),
+                metadata={
+                    "slug": store.slug,
+                    "previous_published_at": previous_published_at,
+                },
+            )
+            from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
+            from app.services import dropship_history_service
+
+            await dropship_history_service.record_account_event(
+                db,
+                dropshipper_id=user.id,
+                event_type=AccountEventType.STORE_UNPUBLISHED,
+                actor_type=AccountEventActorType.PARTNER,
+                actor_user_id=user.id,
+                status="unpublished",
+                metadata={"store_id": str(store.id), "slug": store.slug},
+            )
+
     await db.commit()
     await db.refresh(store)
-    return _store_to_read(store)
+    readiness = await evaluate_publish_readiness(db, store, profile)
+    return _store_to_read(store, readiness=readiness)
 
 
 async def update_my_store_seo_tracking(
@@ -544,34 +970,175 @@ async def delete_my_store_product(
 
 
 async def _get_published_store_by_slug(
-    db: AsyncSession, slug: str
+    db: AsyncSession,
+    slug: str,
+    *,
+    allow_redirect: bool = True,
 ) -> tuple[DropshipperStore, DropshipperProfile, User]:
+    norm = slug.strip().lower()
     row = (
         await db.execute(
             select(DropshipperStore, DropshipperProfile, User)
             .join(DropshipperProfile, DropshipperProfile.id == DropshipperStore.profile_id)
             .join(User, User.id == DropshipperStore.dropshipper_id)
             .where(
-                DropshipperStore.slug == slug.strip().lower(),
+                DropshipperStore.slug == norm,
                 DropshipperStore.is_published.is_(True),
                 DropshipperProfile.status == DropshipperStatus.APPROVED.value,
             )
         )
     ).one_or_none()
-    if row is None:
-        raise NotFoundError("Store not found")
-    return row[0], row[1], row[2]
+    if row is not None:
+        return row[0], row[1], row[2]
+
+    if allow_redirect and norm:
+        target_slug = await db.scalar(
+            select(DropshipperStore.slug)
+            .select_from(DropshipperStoreSlugRedirect)
+            .join(DropshipperStore, DropshipperStore.id == DropshipperStoreSlugRedirect.store_id)
+            .join(DropshipperProfile, DropshipperProfile.id == DropshipperStore.profile_id)
+            .where(
+                DropshipperStoreSlugRedirect.slug == norm,
+                DropshipperStore.is_published.is_(True),
+                DropshipperProfile.status == DropshipperStatus.APPROVED.value,
+            )
+        )
+        if target_slug is not None and target_slug != norm:
+            raise StoreSlugRedirectError(target_slug)
+
+    raise NotFoundError("Store not found")
 
 
 async def public_get_store(db: AsyncSession, slug: str) -> PublicStorefrontRead:
-    from app.services import dropship_subscription_service
+    from app.services import dropship_expiry_service, dropship_subscription_service
 
     store, _profile, _owner = await _get_published_store_by_slug(db, slug)
     res = _store_to_public(store)
     res.plan_features = await dropship_subscription_service.get_public_store_plan_features(
         db, store.dropshipper_id
     )
+    on_hold, _ = await dropship_expiry_service.is_partner_on_order_hold(db, store.dropshipper_id)
+    res.orders_on_hold = on_hold
     return res
+
+
+async def _get_owner_store_for_preview(db: AsyncSession, user: User) -> DropshipperStore:
+    store = await db.scalar(
+        select(DropshipperStore).where(DropshipperStore.dropshipper_id == user.id)
+    )
+    if store is None:
+        raise NotFoundError("Store not found")
+    return store
+
+
+async def preview_my_store(db: AsyncSession, user: User) -> PublicStorefrontRead:
+    """Owner-only preview payload (works for draft stores, strictly authenticated)."""
+    from app.services import dropship_subscription_service
+
+    store = await _get_owner_store_for_preview(db, user)
+    res = _store_to_public(store)
+    res.plan_features = await dropship_subscription_service.get_public_store_plan_features(
+        db, store.dropshipper_id
+    )
+    return res
+
+
+async def admin_store_diagnostic(
+    db: AsyncSession,
+    *,
+    slug: str | None = None,
+    profile_id: uuid.UUID | None = None,
+) -> AdminStoreDiagnosticRead:
+    """Read-only diagnostic showing why a store slug or partner is or is not publicly visible."""
+    norm_slug = slug.strip().lower() if slug and slug.strip() else None
+    if norm_slug is None and profile_id is None:
+        raise UnprocessableError("Provide either slug or profile_id")
+
+    store: DropshipperStore | None = None
+    profile: DropshipperProfile | None = None
+    redirect_from_slug: str | None = None
+    matched_by: Literal[
+        "store_slug", "slug_redirect", "profile_shop_slug", "profile_id", "none"
+    ] = "none"
+
+    if profile_id is not None:
+        profile = await db.get(DropshipperProfile, profile_id)
+        if profile is not None:
+            matched_by = "profile_id"
+            store = await db.scalar(
+                select(DropshipperStore).where(DropshipperStore.profile_id == profile.id)
+            )
+    elif norm_slug is not None:
+        store = await db.scalar(select(DropshipperStore).where(DropshipperStore.slug == norm_slug))
+        if store is not None:
+            matched_by = "store_slug"
+            profile = await db.get(DropshipperProfile, store.profile_id)
+        else:
+            redir = await db.get(DropshipperStoreSlugRedirect, norm_slug)
+            if redir is not None:
+                store = await db.get(DropshipperStore, redir.store_id)
+                if store is not None:
+                    matched_by = "slug_redirect"
+                    redirect_from_slug = norm_slug
+                    profile = await db.get(DropshipperProfile, store.profile_id)
+            if store is None:
+                profile = await db.scalar(
+                    select(DropshipperProfile).where(DropshipperProfile.shop_slug == norm_slug)
+                )
+                if profile is not None:
+                    matched_by = "profile_shop_slug"
+                    store = await db.scalar(
+                        select(DropshipperStore).where(DropshipperStore.profile_id == profile.id)
+                    )
+
+    active_products = await _count_active_store_products(db, store.id) if store is not None else 0
+    failing: list[str] = []
+    if profile is None:
+        failing.append("profile_missing")
+    else:
+        if profile.status == DropshipperStatus.SUSPENDED.value:
+            failing.append("partner_suspended")
+        elif profile.status != DropshipperStatus.APPROVED.value:
+            failing.append("partner_not_approved")
+
+    if store is None:
+        failing.append("store_missing")
+    else:
+        if not store.is_published:
+            failing.append("not_published")
+        if norm_slug is not None and matched_by == "profile_shop_slug" and store.slug != norm_slug:
+            failing.append("slug_mismatch")
+
+    slug_mismatch = bool(
+        store is not None and profile is not None and store.slug != profile.shop_slug
+    )
+    public_visible = bool(
+        store is not None
+        and store.is_published
+        and profile is not None
+        and profile.status == DropshipperStatus.APPROVED.value
+        and "slug_mismatch" not in failing
+    )
+
+    return AdminStoreDiagnosticRead(
+        query_slug=norm_slug,
+        matched_by=matched_by,
+        store_exists=store is not None,
+        store_slug=store.slug if store is not None else None,
+        redirect_from_slug=redirect_from_slug,
+        is_published=bool(store.is_published) if store is not None else False,
+        published_at=store.published_at if store is not None else None,
+        profile_exists=profile is not None,
+        profile_id=profile.id if profile is not None else None,
+        profile_status=profile.status if profile is not None else None,
+        profile_shop_name=profile.shop_name if profile is not None else None,
+        profile_shop_slug=profile.shop_slug if profile is not None else None,
+        slug_mismatch=slug_mismatch,
+        active_products_count=active_products,
+        public_visible=public_visible,
+        failing_conditions=failing,
+        public_url=f"/s/{store.slug}" if store is not None else None,
+    )
 
 
 def _extract_media(product: Product) -> list[PublicStoreMediaItem]:
@@ -653,9 +1220,9 @@ def _to_public_product(
     )
 
 
-async def public_list_products(
+async def _list_products_for_store(
     db: AsyncSession,
-    slug: str,
+    store: DropshipperStore,
     *,
     q: str | None = None,
     category: str | None = None,
@@ -663,8 +1230,6 @@ async def public_list_products(
     page: int = 1,
     page_size: int = 24,
 ) -> PublicStoreProductListResponse:
-    store, _profile, _owner = await _get_published_store_by_slug(db, slug)
-
     conds: list[Any] = [
         DropshipperStoreProduct.store_id == store.id,
         DropshipperStoreProduct.is_active.is_(True),
@@ -733,7 +1298,9 @@ async def public_list_products(
     if featured is not None:
         ext_conds.append(DropshipperExternalProduct.is_featured.is_(featured))
     if q and q.strip():
-        ext_conds.append(func.lower(DropshipperExternalProduct.title).like(f"%{q.strip().lower()}%"))
+        ext_conds.append(
+            func.lower(DropshipperExternalProduct.title).like(f"%{q.strip().lower()}%")
+        )
 
     ext_rows = list(
         (
@@ -768,11 +1335,7 @@ async def public_list_products(
                 has_variants=False,
                 is_featured=ext.is_featured,
                 image_src=imgs[0] if imgs else "",
-                media=[
-                    PublicStoreMediaItem(kind="image", url=u, alt=ext.title)
-                    for u in imgs
-                    if u
-                ],
+                media=[PublicStoreMediaItem(kind="image", url=u, alt=ext.title) for u in imgs if u],
                 variants=[],
             )
         )
@@ -787,10 +1350,53 @@ async def public_list_products(
     )
 
 
-async def public_get_product(
-    db: AsyncSession, slug: str, product_slug: str
-) -> PublicStoreProductRead:
+async def public_list_products(
+    db: AsyncSession,
+    slug: str,
+    *,
+    q: str | None = None,
+    category: str | None = None,
+    featured: bool | None = None,
+    page: int = 1,
+    page_size: int = 24,
+) -> PublicStoreProductListResponse:
     store, _profile, _owner = await _get_published_store_by_slug(db, slug)
+    return await _list_products_for_store(
+        db,
+        store,
+        q=q,
+        category=category,
+        featured=featured,
+        page=page,
+        page_size=page_size,
+    )
+
+
+async def preview_list_products(
+    db: AsyncSession,
+    user: User,
+    *,
+    q: str | None = None,
+    category: str | None = None,
+    featured: bool | None = None,
+    page: int = 1,
+    page_size: int = 24,
+) -> PublicStoreProductListResponse:
+    store = await _get_owner_store_for_preview(db, user)
+    return await _list_products_for_store(
+        db,
+        store,
+        q=q,
+        category=category,
+        featured=featured,
+        page=page,
+        page_size=page_size,
+    )
+
+
+async def _get_product_for_store(
+    db: AsyncSession, store: DropshipperStore, product_slug: str
+) -> PublicStoreProductRead:
     row = (
         await db.execute(
             select(DropshipperStoreProduct, Product, Category)
@@ -847,6 +1453,20 @@ async def public_get_product(
         media=[PublicStoreMediaItem(kind="image", url=u, alt=ext.title) for u in imgs if u],
         variants=[],
     )
+
+
+async def public_get_product(
+    db: AsyncSession, slug: str, product_slug: str
+) -> PublicStoreProductRead:
+    store, _profile, _owner = await _get_published_store_by_slug(db, slug)
+    return await _get_product_for_store(db, store, product_slug)
+
+
+async def preview_get_product(
+    db: AsyncSession, user: User, product_slug: str
+) -> PublicStoreProductRead:
+    store = await _get_owner_store_for_preview(db, user)
+    return await _get_product_for_store(db, store, product_slug)
 
 
 async def _partition_public_items(
@@ -983,6 +1603,48 @@ async def public_quote_order(
     )
 
 
+async def replayed_public_order(
+    db: AsyncSession,
+    slug: str,
+    idempotency_key: str,
+) -> PublicStoreOrderCreateResponse | None:
+    """Return an already-created storefront order for an idempotency key replay.
+
+    Used before Turnstile verification so a network retry with the same
+    ``Idempotency-Key`` does not require a fresh single-use Turnstile token.
+    Returns ``None`` when the key is missing, invalid, unknown, or the store
+    cannot be resolved.
+    """
+    cleaned_key = idempotency_key.strip()
+    if not cleaned_key or len(cleaned_key) > 128:
+        return None
+    cleaned_slug = slug.strip().lower()
+    if not cleaned_slug:
+        return None
+    store = await db.scalar(
+        select(DropshipperStore).where(
+            DropshipperStore.slug == cleaned_slug,
+            DropshipperStore.is_published.is_(True),
+        )
+    )
+    if store is None:
+        return None
+    actor = f"dropshipper:{store.dropshipper_id}"
+    existing = await dropship_order_service._replay(db, actor, cleaned_key)
+    if existing is None:
+        return None
+    return PublicStoreOrderCreateResponse(
+        order_number=existing.number,
+        sub_order_numbers=[existing.number],
+        analytics_event_id=purchase_event_id(existing.number),
+        status=existing.status,
+        subtotal=existing.subtotal,
+        shipping=existing.shipping,
+        total=existing.total,
+        created_at=existing.created_at,
+    )
+
+
 async def public_create_order(
     db: AsyncSession,
     slug: str,
@@ -993,13 +1655,26 @@ async def public_create_order(
     client_ip: str | None = None,
     user_agent: str | None = None,
 ) -> PublicStoreOrderCreateResponse:
-    from app.services import dropshipper_hybrid_service
+    from app.services import (
+        dropship_expiry_service,
+        dropship_routing_service,
+        dropshipper_hybrid_service,
+        order_service,
+    )
 
     store, profile, owner = await _get_published_store_by_slug(db, slug)
+    on_hold, _ = await dropship_expiry_service.is_partner_on_order_hold(db, store.dropshipper_id)
+    if on_hold:
+        contact = profile.shop_phone or store.brand_config.get("phone") or ""
+        contact_note = f" Please contact the shop at {contact}." if contact else ""
+        raise PermissionDeniedError(
+            f"This store is temporarily not taking new orders.{contact_note}",
+            code="partner_orders_on_hold",
+        )
     store_id = store.id
     profile_id = profile.id
     owner_id = owner.id
-    auto_forward = bool(profile.auto_forward_orders)
+    auto_forward = bool(profile.auto_forward_orders) and not bool(profile.auto_forward_locked)
     pixel_id = store.meta_pixel_id
     capi_token = store.meta_capi_token
     test_event_code = store.meta_test_event_code
@@ -1015,7 +1690,82 @@ async def public_create_order(
     combined_total = 0
 
     if implesia_items:
-        created = await dropship_order_service.create_order(
+        # Strict out-of-stock guard: out-of-stock products/variants cannot be ordered on storefronts
+        prod_rows_all = (
+            await db.scalars(
+                select(Product).where(
+                    Product.id.in_(list({it.product_id for it in implesia_items}))
+                )
+            )
+        ).all()
+        prod_map = {p.id: p for p in prod_rows_all}
+        var_ids = [it.variant_id for it in implesia_items if it.variant_id is not None]
+        var_map: dict[uuid.UUID, ProductVariant] = {}
+        if var_ids:
+            for v in (
+                await db.scalars(select(ProductVariant).where(ProductVariant.id.in_(var_ids)))
+            ).all():
+                var_map[v.id] = v
+        for it in implesia_items:
+            p_row = prod_map.get(it.product_id)
+            if (
+                p_row is None
+                or p_row.status != StockStatus.AVAILABLE.value
+                or (p_row.quantity is not None and p_row.quantity <= 0)
+            ):
+                raise ConflictError(
+                    f"'{p_row.title if p_row else 'Item'}' is currently out of stock.",
+                    code="out_of_stock",
+                )
+            if it.variant_id is not None:
+                v_row = var_map.get(it.variant_id)
+                if v_row is None or (v_row.quantity is not None and v_row.quantity <= 0):
+                    raise ConflictError(
+                        f"Selected variant for '{p_row.title}' is currently out of stock.",
+                        code="out_of_stock",
+                    )
+
+        guard_failure: dropship_routing_service.ForwardGuardResult | None = None
+        should_forward = False
+        if auto_forward:
+            stock_checks = [
+                dropship_routing_service.StockCheckItem(
+                    product_id=it.product_id,
+                    variant_id=it.variant_id,
+                    quantity=it.quantity,
+                    title=str(it.product_id),
+                )
+                for it in implesia_items
+            ]
+            # Resolve readable product titles for stock guard messages
+            prod_rows = (
+                await db.scalars(
+                    select(Product).where(
+                        Product.id.in_(list({it.product_id for it in implesia_items}))
+                    )
+                )
+            ).all()
+            title_by_id = {p.id: p.title for p in prod_rows}
+            stock_checks = [
+                dropship_routing_service.StockCheckItem(
+                    product_id=it.product_id,
+                    variant_id=it.variant_id,
+                    quantity=it.quantity,
+                    title=title_by_id.get(it.product_id, "Product"),
+                )
+                for it in implesia_items
+            ]
+            guard_result = await dropship_routing_service.evaluate_forward_guards(
+                db,
+                profile=profile,
+                items=stock_checks,
+            )
+            if guard_result.ok:
+                should_forward = True
+            else:
+                guard_failure = guard_result
+
+        created, was_replayed = await dropship_order_service.create_order_with_meta(
             db,
             owner,
             DropshipOrderCreateRequest(
@@ -1030,16 +1780,51 @@ async def public_create_order(
             ),
             idempotency_key=idempotency_key,
             background=background,
+            notify_implesia=should_forward,
+            skip_forward_guards=True,
+            allow_unheld_on_stock_shortage=not should_forward,
+            initial_partner_fulfillment_status=(
+                "sent_to_implesia" if should_forward else "pending_partner"
+            ),
+            initial_forwarded_source="auto" if should_forward else None,
+            routing_source="auto",
         )
-        imp_order = await db.get(Order, created.id)
-        if imp_order is not None:
-            imp_order.fulfillment_owner = "implesia"
-            if auto_forward:
-                imp_order.partner_fulfillment_status = "sent_to_implesia"
-                imp_order.sent_to_implesia_at = datetime.now(UTC)
-            else:
-                imp_order.partner_fulfillment_status = "pending_partner"
-            await db.commit()
+
+        if not was_replayed:
+            imp_order = (
+                await db.execute(
+                    select(Order).options(selectinload(Order.items)).where(Order.id == created.id)
+                )
+            ).scalar_one_or_none()
+            if imp_order is not None:
+                if guard_failure is not None:
+                    order_service.log_activity(
+                        db,
+                        imp_order.id,
+                        None,
+                        "status_changed",
+                        "Auto-forward held by guard; awaiting partner action",
+                        {
+                            "partner_fulfillment_status": "pending_partner",
+                            "auto_forward_blocked": True,
+                            "guard_code": guard_failure.code,
+                            "reason": guard_failure.reason_en,
+                        },
+                    )
+                    await db.commit()
+                if should_forward:
+                    await dropship_routing_service.notify_partner_auto_forwarded(
+                        db,
+                        partner_user_id=owner_id,
+                        order=imp_order,
+                    )
+                else:
+                    await dropship_routing_service.notify_partner_pending_confirm(
+                        db,
+                        partner_user_id=owner_id,
+                        order=imp_order,
+                        guard_failure=guard_failure,
+                    )
 
         sub_numbers.append(created.number)
         primary_order_id = created.id
@@ -1100,9 +1885,7 @@ async def public_create_order(
     ):
         loaded_order = (
             await db.execute(
-                select(Order)
-                .options(selectinload(Order.items))
-                .where(Order.id == primary_order_id)
+                select(Order).options(selectinload(Order.items)).where(Order.id == primary_order_id)
             )
         ).scalar_one_or_none()
         if loaded_order is not None:

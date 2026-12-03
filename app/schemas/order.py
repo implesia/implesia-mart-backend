@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.order import CallStatus, OrderStatus
+from app.schemas.auth import LanguageCode
 from app.schemas.common import page_count
 from app.schemas.inquiry import normalize_phone
 from app.schemas.payment import (
@@ -399,6 +400,12 @@ class OrderRead(BaseModel):
     order_number: str
     analytics_event_id: str
     dropshipper_id: uuid.UUID | None = None
+    channel: str | None = None
+    fulfillment_owner: str | None = None
+    partner_fulfillment_status: str | None = None
+    call_to_confirm_flag: bool = False
+    sent_to_implesia_at: datetime | None = None
+    forwarded_source: str | None = None
     dropship_wholesale_total: int | None = None
     dropship_profit_amount: int | None = None
     dropship_platform_fee: int | None = None
@@ -418,7 +425,8 @@ class OrderUpdate(BaseModel):
     paid_amount: int | None = Field(default=None, ge=0, le=_MONEY_CAP)
     payment_reference: str | None = Field(default=None, max_length=80)
     notify_customer: bool = True
-    notification_language: str = "bn"
+    # Omitted or null: render the notification in the customer's saved language.
+    notification_language: LanguageCode | None = None
 
     @model_validator(mode="after")
     def at_least_one(self) -> "OrderUpdate":
@@ -503,6 +511,9 @@ class AdminOrderQuery(BaseModel):
     q: str | None = Field(default=None, max_length=80)
     status: OrderStatus | None = None
     origin: Literal["online", "offline"] | None = None
+    channel: Literal["retail", "dropship"] | None = None
+    shop: str | None = Field(default=None, max_length=120)
+    partner_status: Literal["pending_partner", "sent_to_implesia", "self_fulfilled"] | None = None
     payment_method: AnyPaymentMethod | None = None
     payment_status: Literal["unpaid", "partial", "paid"] | None = None
     call_status: CallStatus | None = None
@@ -697,7 +708,7 @@ class BulkStatusRequest(BaseModel):
     status: OrderStatus
     ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
     notify_customer: bool = True
-    notification_language: str = "bn"
+    notification_language: LanguageCode | None = None
 
     @model_validator(mode="after")
     def _unique(self) -> "BulkStatusRequest":

@@ -3,9 +3,10 @@
 import math
 import re
 import uuid
-from datetime import UTC, datetime
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
 
+from fastapi import UploadFile
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,7 +16,10 @@ from app.core.exceptions import (
     PermissionDeniedError,
     UnprocessableError,
 )
+from app.core.logging import get_logger
 from app.models.audit_event import AuditAction
+from app.models.dropshipper_store import DropshipperStore
+from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
 from app.models.dropshipping import (
     DropshipperProfile,
     DropshipperStatus,
@@ -37,28 +41,44 @@ from app.schemas.dropshipping import (
     DropshipperCatalogResponse,
     DropshipperCatalogVariant,
     DropshipperMeResponse,
+    DropshipperNidSignedUrlsRead,
     DropshipperProfileRead,
     DropshipperProfileUpdate,
+    DropshipperUploadResponse,
     DropshippingSettingsRead,
     DropshippingSettingsSummary,
     DropshippingSettingsUpdate,
+    PartnerNotificationPreferencesRead,
+    PartnerNotificationPreferencesUpdate,
+    PartnerNotificationPrefItem,
+    PublicCatalogPreviewItem,
+    PublicCatalogPreviewResponse,
+    PublicDropshippingSettingsRead,
 )
 from app.services import (
     audit_service,
     category_service,
+    dropship_history_service,
+    dropship_notification_service,
+    image_storage,
     notification_service,
     permission_service,
+    private_kyc_storage,
     product_service,
+    public_cache,
     variant_service,
 )
 from app.services.realtime_hub import realtime_hub, user_channel
+
+logger = get_logger("dropshipping_service")
 
 _SLUG_CLEAN = re.compile(r"[^a-z0-9]+")
 
 
 def _slugify_shop(raw: str) -> str:
-    cleaned = _SLUG_CLEAN.sub("-", raw.strip().lower()).strip("-")
-    return (cleaned or "shop")[:72]
+    from app.services.dropshipper_store_service import to_ascii_store_slug
+
+    return to_ascii_store_slug(raw)[:72]
 
 
 async def _unique_shop_slug(
@@ -88,6 +108,13 @@ def _rto_rate(delivered: int, returned: int) -> float:
     return round((returned / total) * 100.0, 2)
 
 
+def _has_legacy_unmigrated_nid(profile: DropshipperProfile) -> bool:
+    return bool(
+        (profile.nid_front_url and not profile.nid_front_key)
+        or (profile.nid_back_url and not profile.nid_back_key)
+    )
+
+
 def _profile_read(profile: DropshipperProfile) -> DropshipperProfileRead:
     return DropshipperProfileRead(
         id=profile.id,
@@ -101,14 +128,18 @@ def _profile_read(profile: DropshipperProfile) -> DropshipperProfileRead:
         shop_address=profile.shop_address,
         business_url=profile.business_url,
         nid_number=profile.nid_number,
-        nid_front_url=profile.nid_front_url,
-        nid_back_url=profile.nid_back_url,
+        has_nid_front=bool(profile.nid_front_key),
+        has_nid_back=bool(profile.nid_back_key),
+        has_legacy_unmigrated_nid=_has_legacy_unmigrated_nid(profile),
         payout_method=PayoutMethod(profile.payout_method),
         payout_account_number=profile.payout_account_number,
         payout_account_name=profile.payout_account_name,
         bank_name=profile.bank_name,
         bank_branch=profile.bank_branch,
         auto_forward_orders=profile.auto_forward_orders,
+        auto_forward_locked=profile.auto_forward_locked,
+        auto_forward_lock_reason=profile.auto_forward_lock_reason,
+        auto_forward_locked_at=profile.auto_forward_locked_at,
         pending_balance=profile.pending_balance,
         available_balance=profile.available_balance,
         locked_withdrawal_balance=profile.locked_withdrawal_balance,
@@ -124,14 +155,47 @@ def _profile_read(profile: DropshipperProfile) -> DropshipperProfileRead:
     )
 
 
-def _partner_read(profile: DropshipperProfile, user: User) -> AdminDropshipperPartnerRead:
+def _partner_read(
+    profile: DropshipperProfile,
+    user: User,
+    store: DropshipperStore | None = None,
+    *,
+    cancelled_count: int = 0,
+    settings_row: DropshippingSettings | None = None,
+) -> AdminDropshipperPartnerRead:
     base = _profile_read(profile)
+    denom = (
+        max(0, profile.delivered_count)
+        + max(0, profile.returned_count)
+        + max(0, cancelled_count)
+    )
+    cancel_rate = round((cancelled_count / denom) * 100.0, 2) if denom > 0 else 0.0
+    eligible = False
+    if (
+        settings_row is not None
+        and profile.status == DropshipperStatus.APPROVED.value
+        and not profile.auto_forward_locked
+    ):
+        rto_denom = max(0, profile.delivered_count) + max(0, profile.returned_count)
+        rto_pct = (
+            round((profile.returned_count / rto_denom) * 100.0, 2) if rto_denom > 0 else 0.0
+        )
+        eligible = (
+            profile.delivered_count >= settings_row.auto_forward_eligible_min_delivered
+            and rto_pct < float(settings_row.auto_forward_eligible_max_rto_percent)
+        )
     return AdminDropshipperPartnerRead(
         **base.model_dump(),
         user_full_name=user.full_name,
         user_email=user.email,
         user_phone=user.phone,
         user_role=user.role,
+        store_slug=store.slug if store is not None else None,
+        store_published=bool(store.is_published) if store is not None else False,
+        store_published_at=store.published_at if store is not None else None,
+        cancelled_count=cancelled_count,
+        cancel_rate=cancel_rate,
+        auto_forward_eligible=eligible,
     )
 
 
@@ -149,6 +213,39 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         rto_fixed_fee=row.rto_fixed_fee,
         platform_fee_percent=row.platform_fee_percent,
         packaging_fee_flat=row.packaging_fee_flat,
+        subscription_grace_days=row.subscription_grace_days,
+        subscription_expiry_policy=(
+            "hold_new_orders"
+            if row.subscription_expiry_policy == "hold_new_orders"
+            else "downgrade_to_free"
+        ),
+        expiry_reminder_days=row.expiry_reminder_days,
+        pending_partner_remind_hours=row.pending_partner_remind_hours,
+        pending_partner_autocancel_hours=row.pending_partner_autocancel_hours,
+        launch_free_mode=row.launch_free_mode,
+        launch_notice_days=row.launch_notice_days,
+        launch_free_ends_at=row.launch_free_ends_at,
+        notify_partners_on_low_stock=bool(row.notify_partners_on_low_stock),
+        low_stock_threshold=int(row.low_stock_threshold),
+        default_reorder_lead_days=int(row.default_reorder_lead_days),
+        onboarding_help_video_url=row.onboarding_help_video_url,
+        approval_review_time_bn=row.approval_review_time_bn,
+        approval_review_time_en=row.approval_review_time_en,
+        launch_mode_enabled=row.launch_mode_enabled,
+        launch_mode_note_bn=row.launch_mode_note_bn,
+        launch_mode_note_en=row.launch_mode_note_en,
+        calc_example_title_bn=row.calc_example_title_bn,
+        calc_example_title_en=row.calc_example_title_en,
+        calc_example_retail_price=row.calc_example_retail_price,
+        calc_example_profit_min=row.calc_example_profit_min,
+        calc_example_profit_max=row.calc_example_profit_max,
+        show_home_dual_strip=row.show_home_dual_strip,
+        auto_forward_eligible_min_delivered=row.auto_forward_eligible_min_delivered,
+        auto_forward_eligible_max_rto_percent=row.auto_forward_eligible_max_rto_percent,
+        auto_suspend_enabled=row.auto_suspend_enabled,
+        auto_suspend_min_orders=row.auto_suspend_min_orders,
+        auto_suspend_max_rto_percent=row.auto_suspend_max_rto_percent,
+        new_partner_call_confirm_orders=row.new_partner_call_confirm_orders,
         updated_at=row.updated_at,
     )
 
@@ -165,7 +262,30 @@ def _settings_summary(row: DropshippingSettings) -> DropshippingSettingsSummary:
         rto_fixed_fee=row.rto_fixed_fee,
         platform_fee_percent=row.platform_fee_percent,
         packaging_fee_flat=row.packaging_fee_flat,
+        subscription_grace_days=row.subscription_grace_days,
+        subscription_expiry_policy=(
+            "hold_new_orders"
+            if row.subscription_expiry_policy == "hold_new_orders"
+            else "downgrade_to_free"
+        ),
+        launch_free_mode=row.launch_free_mode,
+        launch_notice_days=row.launch_notice_days,
+        launch_free_ends_at=row.launch_free_ends_at,
+        onboarding_help_video_url=row.onboarding_help_video_url,
+        show_home_dual_strip=row.show_home_dual_strip,
+        approval_review_time_bn=row.approval_review_time_bn,
+        approval_review_time_en=row.approval_review_time_en,
     )
+
+
+def safe_estimated_profit_range(retail_price: int, dropship_price: int) -> tuple[int, int]:
+    """Return a safe rounded estimated profit range without exposing exact wholesale cost."""
+    raw = max(0, int(retail_price) - int(dropship_price))
+    if raw <= 0:
+        return (0, 0)
+    low = max(10, (int(raw * 0.85) // 10) * 10) if raw >= 20 else raw
+    high = max(low, ((int(raw * 1.15) + 9) // 10) * 10) if raw >= 20 else raw
+    return (low, high)
 
 
 async def get_settings_row(db: AsyncSession) -> DropshippingSettings:
@@ -182,31 +302,142 @@ async def get_settings(db: AsyncSession) -> DropshippingSettingsRead:
     return _settings_read(await get_settings_row(db))
 
 
+async def get_public_settings(db: AsyncSession) -> PublicDropshippingSettingsRead:
+    """Return publicly safe dropshipping settings for the public landing page."""
+    row = await get_settings_row(db)
+    active_catalog_count = int(
+        await db.scalar(
+            select(func.count(Product.id)).where(
+                Product.published.is_(True),
+                Product.allow_dropshipping.is_(True),
+                Product.dropship_price.is_not(None),
+            )
+        )
+        or 0
+    )
+    approved_partners = int(
+        await db.scalar(
+            select(func.count(DropshipperProfile.id)).where(
+                DropshipperProfile.status == DropshipperStatus.APPROVED.value
+            )
+        )
+        or 0
+    )
+    return PublicDropshippingSettingsRead(
+        enabled=row.enabled,
+        registration_fee=row.registration_fee,
+        payout_unlock_days=row.payout_unlock_days,
+        min_withdrawal_amount=row.min_withdrawal_amount,
+        require_cod_reconciled=row.require_cod_reconciled,
+        launch_free_mode=row.launch_free_mode,
+        launch_free_ends_at=row.launch_free_ends_at,
+        rto_charge_mode=RtoChargeMode(row.rto_charge_mode),
+        approval_review_time_bn=row.approval_review_time_bn,
+        approval_review_time_en=row.approval_review_time_en,
+        launch_mode_enabled=row.launch_mode_enabled,
+        launch_mode_note_bn=row.launch_mode_note_bn,
+        launch_mode_note_en=row.launch_mode_note_en,
+        calc_example_title_bn=row.calc_example_title_bn,
+        calc_example_title_en=row.calc_example_title_en,
+        calc_example_retail_price=row.calc_example_retail_price,
+        calc_example_profit_min=row.calc_example_profit_min,
+        calc_example_profit_max=row.calc_example_profit_max,
+        active_catalog_count=active_catalog_count,
+        active_partners_count=approved_partners if approved_partners >= 10 else None,
+        show_home_dual_strip=row.show_home_dual_strip,
+    )
+
+
+async def list_public_catalog_preview(
+    db: AsyncSession,
+    *,
+    limit: int = 6,
+) -> PublicCatalogPreviewResponse:
+    """Publicly safe catalog preview: title, image, retail price & estimated profit range only."""
+    safe_limit = max(1, min(int(limit), 12))
+    products = list(
+        (
+            await db.scalars(
+                select(Product)
+                .where(
+                    Product.published.is_(True),
+                    Product.allow_dropshipping.is_(True),
+                    Product.dropship_price.is_not(None),
+                    Product.price > 0,
+                )
+                .order_by(Product.sort_order.asc(), Product.created_at.desc())
+                .limit(safe_limit)
+            )
+        ).all()
+    )
+    items: list[PublicCatalogPreviewItem] = []
+    for p in products:
+        if p.dropship_price is None:
+            continue
+        est_min, est_max = safe_estimated_profit_range(p.price, p.dropship_price)
+        items.append(
+            PublicCatalogPreviewItem(
+                id=p.id,
+                title=p.title,
+                image=p.image_src or None,
+                retail_price=p.price,
+                estimated_profit_min=est_min,
+                estimated_profit_max=est_max,
+            )
+        )
+    return PublicCatalogPreviewResponse(items=items)
+
+
 async def update_settings(
     db: AsyncSession,
     payload: DropshippingSettingsUpdate,
     actor: User,
 ) -> DropshippingSettingsRead:
     row = await get_settings_row(db)
+    prev_launch_free = row.launch_free_mode
     changes: dict[str, object] = {}
-    for field_name, value in payload.model_dump(exclude_unset=True).items():
+    launch_changed = False
+
+    data = payload.model_dump(exclude_unset=True)
+    for field_name, value in data.items():
         if value is None:
             continue
         stored_val = value.value if isinstance(value, RtoChargeMode) else value
         if getattr(row, field_name) != stored_val:
             setattr(row, field_name, stored_val)
             changes[field_name] = stored_val
+            if field_name in ("launch_free_mode", "launch_notice_days"):
+                launch_changed = True
+
+    if "launch_free_mode" in changes:
+        if row.launch_free_mode:
+            # Turning Launch Free Mode ON clears any previous countdown
+            row.launch_free_ends_at = None
+            changes["launch_free_ends_at"] = None
+        elif prev_launch_free and not row.launch_free_mode:
+            # Turning Launch Free Mode OFF starts the notice period countdown
+            ends_at = datetime.now(UTC) + timedelta(days=max(1, row.launch_notice_days))
+            row.launch_free_ends_at = ends_at
+            changes["launch_free_ends_at"] = ends_at.isoformat()
+
     if changes:
         await audit_service.record(
             db,
             actor_id=actor.id,
-            action=AuditAction.DROPSHIPPING_SETTINGS_UPDATED,
+            action=(
+                AuditAction.DROPSHIPPER_LAUNCH_MODE_UPDATED
+                if launch_changed
+                else AuditAction.DROPSHIPPING_SETTINGS_UPDATED
+            ),
             target_type="dropshipping_settings",
             target_id="1",
             metadata=changes,
         )
         await db.commit()
         await db.refresh(row)
+        await public_cache.invalidate_dropshipping_settings()
+        if launch_changed or "subscription_grace_days" in changes:
+            await public_cache.invalidate_dropshipping_plans()
     return _settings_read(row)
 
 
@@ -228,19 +459,72 @@ async def apply_dropshipper(
 ) -> DropshipperProfileRead:
     settings_row = await get_settings_row(db)
     if not settings_row.enabled:
-        raise UnprocessableError("Dropshipping applications are currently paused")
+        raise UnprocessableError(
+            "Dropshipping applications are currently paused",
+            code="dropshipping_paused",
+        )
+
+    # Task 4 (P2): email is required for new dropshipper applications.
+    # Applicants who already have an email on their account keep it; applicants
+    # without one may supply it in the application form.
+    if payload.email:
+        cleaned_email = str(payload.email).strip().lower()
+        if cleaned_email != (user.email or "").lower():
+            taken = await db.scalar(
+                select(User.id).where(User.email == cleaned_email, User.id != user.id)
+            )
+            if taken is not None:
+                raise ConflictError(
+                    "This email is already registered to another account.",
+                    code="email_already_registered",
+                )
+            user.email = cleaned_email
+            user.email_verified_at = None
+
+    if not user.email or not user.email.strip():
+        raise UnprocessableError(
+            "An email address is required to apply as a dropshipping partner.",
+            code="email_required_for_dropshipper",
+        )
 
     existing = await db.scalar(
         select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
     )
     if existing is not None:
         if existing.status == DropshipperStatus.APPROVED.value:
-            raise ConflictError("You are already an approved dropshipping partner")
+            raise ConflictError(
+                "You are already an approved dropshipping partner",
+                code="already_approved_partner",
+            )
         if existing.status == DropshipperStatus.PENDING.value:
-            raise ConflictError("Your dropshipping application is already pending review")
+            raise ConflictError(
+                "Your dropshipping application is already pending review",
+                code="application_pending",
+            )
         if existing.status == DropshipperStatus.SUSPENDED.value:
-            raise PermissionDeniedError("Suspended dropshipper accounts cannot re-apply")
+            raise PermissionDeniedError(
+                "Suspended dropshipper accounts cannot re-apply",
+                code="account_suspended",
+            )
         # Rejected -> allow clean re-application
+        nid_front_key = (
+            private_kyc_storage.verify_upload_token(
+                payload.nid_front_token,
+                user_id=user.id,
+                side="nid_front",
+            )
+            if payload.nid_front_token
+            else existing.nid_front_key
+        )
+        nid_back_key = (
+            private_kyc_storage.verify_upload_token(
+                payload.nid_back_token,
+                user_id=user.id,
+                side="nid_back",
+            )
+            if payload.nid_back_token
+            else existing.nid_back_key
+        )
         slug = await _unique_shop_slug(
             db,
             payload.shop_slug or payload.shop_name,
@@ -255,16 +539,46 @@ async def apply_dropshipper(
         existing.shop_address = payload.shop_address
         existing.business_url = payload.business_url
         existing.nid_number = payload.nid_number
-        existing.nid_front_url = payload.nid_front_url
-        existing.nid_back_url = payload.nid_back_url
+        # Never write public nid_front_url / nid_back_url; only store private keys.
+        existing.nid_front_key = nid_front_key
+        existing.nid_back_key = nid_back_key
         existing.payout_method = payload.payout_method.value
         existing.payout_account_number = payload.payout_account_number
         existing.payout_account_name = payload.payout_account_name
         existing.bank_name = payload.bank_name
         existing.bank_branch = payload.bank_branch
+        await dropship_history_service.record_account_event(
+            db,
+            dropshipper_id=user.id,
+            event_type=AccountEventType.APPLICATION_SUBMITTED,
+            actor_type=AccountEventActorType.PARTNER,
+            actor_user_id=user.id,
+            status=DropshipperStatus.PENDING.value,
+            metadata={"shop_name": existing.shop_name, "reapplied": True},
+        )
         await db.commit()
         await db.refresh(existing)
+        await _notify_application_submitted(db, existing, is_reapply=True)
         return _profile_read(existing)
+
+    nid_front_key = (
+        private_kyc_storage.verify_upload_token(
+            payload.nid_front_token,
+            user_id=user.id,
+            side="nid_front",
+        )
+        if payload.nid_front_token
+        else None
+    )
+    nid_back_key = (
+        private_kyc_storage.verify_upload_token(
+            payload.nid_back_token,
+            user_id=user.id,
+            side="nid_back",
+        )
+        if payload.nid_back_token
+        else None
+    )
 
     slug = await _unique_shop_slug(db, payload.shop_slug or payload.shop_name)
     profile = DropshipperProfile(
@@ -278,8 +592,8 @@ async def apply_dropshipper(
         shop_address=payload.shop_address,
         business_url=payload.business_url,
         nid_number=payload.nid_number,
-        nid_front_url=payload.nid_front_url,
-        nid_back_url=payload.nid_back_url,
+        nid_front_key=nid_front_key,
+        nid_back_key=nid_back_key,
         payout_method=payload.payout_method.value,
         payout_account_number=payload.payout_account_number,
         payout_account_name=payload.payout_account_name,
@@ -287,9 +601,202 @@ async def apply_dropshipper(
         bank_branch=payload.bank_branch,
     )
     db.add(profile)
+    await db.flush()
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=AccountEventType.APPLICATION_SUBMITTED,
+        actor_type=AccountEventActorType.PARTNER,
+        actor_user_id=user.id,
+        status=DropshipperStatus.PENDING.value,
+        metadata={"shop_name": profile.shop_name, "reapplied": False},
+    )
     await db.commit()
     await db.refresh(profile)
+    await _notify_application_submitted(db, profile, is_reapply=False)
     return _profile_read(profile)
+
+
+async def _notify_application_submitted(
+    db: AsyncSession,
+    profile: DropshipperProfile,
+    *,
+    is_reapply: bool,
+) -> None:
+    label = "Re-application" if is_reapply else "New dropshipper application"
+    await dropship_notification_service.notify_admin_dropship_event(
+        db,
+        event_type="application_submitted",
+        title=f"{label}: {profile.shop_name}",
+        body=f"{profile.shop_name} ({profile.shop_phone}) submitted a partner application.",
+        telegram_lines=[
+            f"Shop: {profile.shop_name}",
+            f"Phone: {profile.shop_phone}",
+            f"Type: {'Re-application' if is_reapply else 'New application'}",
+        ],
+        admin_path=f"/admin/dropshipping/partners/{profile.id}",
+        entity_id=str(profile.id),
+    )
+    await dropship_notification_service.notify_partner_event(
+        db,
+        profile=profile,
+        user_id=profile.user_id,
+        category="account_security",
+        title="Dropshipper application received",
+        message=(
+            f"We received your partner application for {profile.shop_name}. "
+            "Our team will review it shortly."
+        ),
+        title_bn="ড্রপশিপার আবেদন গ্রহণ করা হয়েছে",
+        message_bn=(
+            f"{profile.shop_name}-এর জন্য আপনার পার্টনার আবেদন সফলভাবে জমা হয়েছে। "
+            "আমাদের টিম শীঘ্রই এটি যাচাই করবে।"
+        ),
+        notif_type="dropshipper_application",
+        url="/dropshipper/apply",
+        commit=True,
+    )
+
+
+async def upload_partner_asset(
+    db: AsyncSession,
+    user: User,
+    file: UploadFile,
+    field: Literal["shop_logo", "nid_front", "nid_back"],
+    *,
+    api_base_url: str = "",
+) -> DropshipperUploadResponse:
+    """Guarded upload for dropshipper onboarding/profile assets.
+
+    - ``nid_front`` / ``nid_back``: allowed ONLY during initial apply (no profile)
+      or re-apply (status == rejected) while dropshipping applications are enabled.
+      Stored ONLY in private KYC storage (never public ``/media``). Returns an
+      opaque HMAC ``upload_token`` plus a short-lived signed ``preview_url`` (<= 10 min).
+    - ``shop_logo``: allowed ONLY for applicants (when enabled) and active partners
+      (not suspended). Stored in public ``/media/dropshippers/``.
+    """
+    settings_row = await get_settings_row(db)
+    profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
+    )
+
+    if field in ("nid_front", "nid_back"):
+        if not settings_row.enabled:
+            raise PermissionDeniedError(
+                "Dropshipping applications are currently paused",
+                code="dropshipping_paused",
+            )
+        if profile is not None and profile.status != DropshipperStatus.REJECTED.value:
+            raise PermissionDeniedError(
+                "NID documents can only be uploaded while applying or re-applying",
+                code="nid_upload_not_allowed",
+            )
+        data = await private_kyc_storage.read_kyc_image(file)
+        key = private_kyc_storage.store_kyc_image(data, user_id=user.id, side=field)
+        upload_token = private_kyc_storage.create_upload_token(
+            key,
+            user_id=user.id,
+            side=field,
+        )
+        preview_url, expires_at, _ttl = private_kyc_storage.create_signed_url(
+            key,
+            api_base_url=api_base_url,
+        )
+        return DropshipperUploadResponse(
+            field=field,
+            url=None,
+            upload_token=upload_token,
+            preview_url=preview_url,
+            expires_at=expires_at,
+        )
+
+    # shop_logo guard: applicants (when enabled) and active partners only
+    if profile is None:
+        if not settings_row.enabled:
+            raise PermissionDeniedError(
+                "Dropshipping applications are currently paused",
+                code="dropshipping_paused",
+            )
+    elif profile.status == DropshipperStatus.SUSPENDED.value:
+        raise PermissionDeniedError(
+            "Suspended dropshipper accounts cannot upload assets",
+            code="account_suspended",
+        )
+
+    data = await private_kyc_storage.read_kyc_image(file)
+    url = image_storage.store_image(data, folder="dropshippers")
+    return DropshipperUploadResponse(field="shop_logo", url=url)
+
+
+def _build_nid_signed_urls(
+    profile: DropshipperProfile,
+    *,
+    api_base_url: str = "",
+) -> DropshipperNidSignedUrlsRead:
+    ttl = private_kyc_storage.clamp_signed_ttl()
+    front_url: str | None = None
+    back_url: str | None = None
+    expires_at: datetime | None = None
+
+    if profile.nid_front_key:
+        front_url, front_exp, ttl = private_kyc_storage.create_signed_url(
+            profile.nid_front_key,
+            api_base_url=api_base_url,
+        )
+        expires_at = front_exp
+    if profile.nid_back_key:
+        back_url, back_exp, ttl = private_kyc_storage.create_signed_url(
+            profile.nid_back_key,
+            api_base_url=api_base_url,
+        )
+        if expires_at is None:
+            expires_at = back_exp
+
+    return DropshipperNidSignedUrlsRead(
+        profile_id=profile.id,
+        nid_front_url=front_url,
+        nid_back_url=back_url,
+        expires_at=expires_at,
+        expires_in_seconds=ttl,
+        has_legacy_unmigrated_nid=_has_legacy_unmigrated_nid(profile),
+    )
+
+
+async def get_my_nid_signed_urls(
+    db: AsyncSession,
+    user: User,
+    *,
+    api_base_url: str = "",
+) -> DropshipperNidSignedUrlsRead:
+    """Owner-only short-lived signed URLs for the authenticated partner's own NIDs."""
+    profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
+    )
+    if profile is None:
+        raise NotFoundError("Dropshipper profile not found")
+    return _build_nid_signed_urls(profile, api_base_url=api_base_url)
+
+
+async def admin_get_partner_nid_signed_urls(
+    db: AsyncSession,
+    profile_id: uuid.UUID,
+    actor: User,
+    *,
+    api_base_url: str = "",
+) -> DropshipperNidSignedUrlsRead:
+    """Admin-only (dropshipping:read) short-lived signed URLs for a partner's NIDs."""
+    profile = await db.get(DropshipperProfile, profile_id)
+    if profile is None:
+        raise NotFoundError("Dropshipper partner not found")
+    result = _build_nid_signed_urls(profile, api_base_url=api_base_url)
+    logger.info(
+        "admin_nid_urls_issued",
+        actor_id=str(actor.id),
+        profile_id=str(profile.id),
+        has_front=bool(result.nid_front_url),
+        has_back=bool(result.nid_back_url),
+    )
+    return result
 
 
 async def update_profile(
@@ -306,14 +813,153 @@ async def update_profile(
         raise PermissionDeniedError("Suspended accounts cannot edit their profile")
 
     updates = payload.model_dump(exclude_unset=True)
+    if updates.get("auto_forward_orders") is True and profile.auto_forward_locked:
+        reason_suffix = (
+            f" Reason: {profile.auto_forward_lock_reason}"
+            if profile.auto_forward_lock_reason
+            else ""
+        )
+        raise PermissionDeniedError(
+            f"Auto-forward is locked by admin.{reason_suffix}",
+            code="auto_forward_locked",
+        )
+    payout_fields = {
+        "payout_method",
+        "payout_account_number",
+        "payout_account_name",
+        "bank_name",
+        "bank_branch",
+    }
+    payout_changed = False
+    prev_auto_forward = profile.auto_forward_orders
     for key, value in updates.items():
         if key == "payout_method" and value is not None:
-            setattr(profile, key, value.value if isinstance(value, PayoutMethod) else str(value))
+            new_val = value.value if isinstance(value, PayoutMethod) else str(value)
+            if new_val != profile.payout_method:
+                payout_changed = True
+            setattr(profile, key, new_val)
         else:
+            if key in payout_fields and getattr(profile, key) != value:
+                payout_changed = True
             setattr(profile, key, value)
+    if payout_changed:
+        profile.payout_account_change_pending = True
+
+    if "auto_forward_orders" in updates and profile.auto_forward_orders != prev_auto_forward:
+        await dropship_history_service.record_account_event(
+            db,
+            dropshipper_id=user.id,
+            event_type=AccountEventType.AUTO_FORWARD_SWITCHED,
+            actor_type=AccountEventActorType.PARTNER,
+            actor_user_id=user.id,
+            status="enabled" if profile.auto_forward_orders else "disabled",
+            metadata={"auto_forward_orders": profile.auto_forward_orders},
+        )
+
+    if payout_changed:
+        await dropship_history_service.record_account_event(
+            db,
+            dropshipper_id=user.id,
+            event_type=AccountEventType.PAYOUT_ACCOUNT_CHANGE_REQUESTED,
+            actor_type=AccountEventActorType.PARTNER,
+            actor_user_id=user.id,
+            method=profile.payout_method,
+            status="updated",
+            metadata={"payout_method": profile.payout_method},
+        )
+
     await db.commit()
     await db.refresh(profile)
+
+    if payout_changed:
+        await dropship_notification_service.notify_admin_dropship_event(
+            db,
+            event_type="payout_account_changed",
+            title=f"Payout account changed: {profile.shop_name}",
+            body=(
+                f"{profile.shop_name} updated payout details to "
+                f"{profile.payout_method.upper()} ({profile.payout_account_number})."
+            ),
+            telegram_lines=[
+                f"Shop: {profile.shop_name} ({profile.shop_phone})",
+                f"Method: {profile.payout_method.upper()}",
+                f"Account: {profile.payout_account_number}",
+            ],
+            admin_path=f"/admin/dropshipping/partners/{profile.id}",
+            entity_id=str(profile.id),
+        )
+        await dropship_notification_service.notify_partner_event(
+            db,
+            profile=profile,
+            user_id=profile.user_id,
+            category="account_security",
+            title="Payout account updated",
+            message=(
+                f"Your payout account was updated to {profile.payout_method.upper()} "
+                f"({profile.payout_account_number}). If you did not make this change, "
+                "contact Implesia support immediately."
+            ),
+            title_bn="পেআউট অ্যাকাউন্ট আপডেট হয়েছে",
+            message_bn=(
+                f"আপনার পেআউট অ্যাকাউন্ট {profile.payout_method.upper()} "
+                f"({profile.payout_account_number})-এ আপডেট করা হয়েছে। "
+                "আপনি এটি না করে থাকলে এখনই ইমপ্লেসিয়া সাপোর্টে যোগাযোগ করুন।"
+            ),
+            notif_type="dropshipper_account_change",
+            url="/dropshipper/settings",
+            commit=True,
+        )
     return _profile_read(profile)
+
+
+async def get_notification_preferences(
+    db: AsyncSession,
+    user: User,
+) -> PartnerNotificationPreferencesRead:
+    profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
+    )
+    if profile is None:
+        raise NotFoundError("Dropshipper profile not found")
+    items = dropship_notification_service.preferences_response_payload(
+        profile.notification_preferences
+    )
+    return PartnerNotificationPreferencesRead(
+        items=[PartnerNotificationPrefItem(**item) for item in items]
+    )
+
+
+async def update_notification_preferences(
+    db: AsyncSession,
+    user: User,
+    payload: PartnerNotificationPreferencesUpdate,
+) -> PartnerNotificationPreferencesRead:
+    profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
+    )
+    if profile is None:
+        raise NotFoundError("Dropshipper profile not found")
+    current = dropship_notification_service.resolve_partner_preferences(
+        profile.notification_preferences
+    )
+    for item in payload.items:
+        if item.category in dropship_notification_service.LOCKED_CATEGORIES:
+            continue
+        if item.in_app is not None:
+            current[item.category]["in_app"] = item.in_app
+        if item.push is not None:
+            current[item.category]["push"] = item.push
+    # Always re-enforce locked categories before persisting.
+    normalized = dropship_notification_service.resolve_partner_preferences(current)
+    profile.notification_preferences = normalized
+    await db.commit()
+    await db.refresh(profile)
+    items = dropship_notification_service.preferences_response_payload(
+        profile.notification_preferences
+    )
+    return PartnerNotificationPreferencesRead(
+        items=[PartnerNotificationPrefItem(**item) for item in items]
+    )
 
 
 def _extract_catalog_media(product: Product) -> list[DropshipperCatalogMediaItem]:
@@ -405,9 +1051,7 @@ async def list_catalog(
                 items=[], total=0, page=page, page_size=page_size, pages=1
             )
 
-    total = int(
-        await db.scalar(select(func.count()).select_from(Product).where(*conditions)) or 0
-    )
+    total = int(await db.scalar(select(func.count()).select_from(Product).where(*conditions)) or 0)
     pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
     offset = (page - 1) * page_size
 
@@ -498,15 +1142,20 @@ async def _notify_partner_status(
     *,
     title: str,
     message: str,
+    title_bn: str | None = None,
+    message_bn: str | None = None,
     notif_type: str = "dropshipper_status",
 ) -> None:
+    lang = await notification_service.resolve_user_language(db, user_id, fallback="bn")
+    chosen_title = title_bn if lang == "bn" and title_bn else title
+    chosen_message = message_bn if lang == "bn" and message_bn else message
     notification = CustomerNotification(
         user_id=user_id,
         order_id=None,
         type=notif_type,
-        title=title[:160],
-        message=message[:1000],
-        language="en",
+        title=chosen_title[:160],
+        message=chosen_message[:1000],
+        language=lang,
         is_read=False,
     )
     db.add(notification)
@@ -619,6 +1268,7 @@ async def admin_list_partners(
             or_(
                 func.lower(DropshipperProfile.shop_name).like(needle),
                 func.lower(DropshipperProfile.shop_slug).like(needle),
+                func.lower(func.coalesce(DropshipperStore.slug, "")).like(needle),
                 func.lower(DropshipperProfile.shop_phone).like(needle),
                 func.lower(User.full_name).like(needle),
                 func.lower(func.coalesce(User.email, "")).like(needle),
@@ -631,6 +1281,7 @@ async def admin_list_partners(
             select(func.count())
             .select_from(DropshipperProfile)
             .join(User, User.id == DropshipperProfile.user_id)
+            .outerjoin(DropshipperStore, DropshipperStore.profile_id == DropshipperProfile.id)
             .where(*conditions)
         )
         or 0
@@ -638,15 +1289,43 @@ async def admin_list_partners(
     pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
     rows = (
         await db.execute(
-            select(DropshipperProfile, User)
+            select(DropshipperProfile, User, DropshipperStore)
             .join(User, User.id == DropshipperProfile.user_id)
+            .outerjoin(DropshipperStore, DropshipperStore.profile_id == DropshipperProfile.id)
             .where(*conditions)
             .order_by(DropshipperProfile.created_at.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
     ).all()
-    items = [_partner_read(profile, user) for profile, user in rows]
+    settings_row = await get_settings_row(db)
+    from app.models.order import Order  # local import avoids circular import
+
+    user_ids = [profile.user_id for profile, _user, _store in rows]
+    cancelled_map: dict[uuid.UUID, int] = {}
+    if user_ids:
+        cancel_rows = (
+            await db.execute(
+                select(Order.dropshipper_id, func.count(Order.id))
+                .where(
+                    Order.dropshipper_id.in_(user_ids),
+                    Order.status == "cancelled",
+                )
+                .group_by(Order.dropshipper_id)
+            )
+        ).all()
+        cancelled_map = {uid: int(cnt) for uid, cnt in cancel_rows if uid is not None}
+
+    items = [
+        _partner_read(
+            profile,
+            user,
+            store,
+            cancelled_count=cancelled_map.get(profile.user_id, 0),
+            settings_row=settings_row,
+        )
+        for profile, user, store in rows
+    ]
     return AdminDropshipperListResponse(
         items=items,
         total=total,
@@ -674,8 +1353,29 @@ async def _load_partner_pair(
 async def admin_get_partner(
     db: AsyncSession, profile_id: uuid.UUID
 ) -> AdminDropshipperPartnerRead:
+    from app.models.order import Order
+
     profile, user = await _load_partner_pair(db, profile_id)
-    return _partner_read(profile, user)
+    store = await db.scalar(
+        select(DropshipperStore).where(DropshipperStore.profile_id == profile.id)
+    )
+    settings_row = await get_settings_row(db)
+    cancelled_count = int(
+        await db.scalar(
+            select(func.count(Order.id)).where(
+                Order.dropshipper_id == profile.user_id,
+                Order.status == "cancelled",
+            )
+        )
+        or 0
+    )
+    return _partner_read(
+        profile,
+        user,
+        store,
+        cancelled_count=cancelled_count,
+        settings_row=settings_row,
+    )
 
 
 async def admin_approve_partner(
@@ -710,6 +1410,15 @@ async def admin_approve_partner(
             "role_upgraded": role_upgraded,
         },
     )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=AccountEventType.APPLICATION_APPROVED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        status=DropshipperStatus.APPROVED.value,
+        metadata={"shop_name": profile.shop_name, "shop_slug": profile.shop_slug},
+    )
     await db.commit()
     await db.refresh(profile)
     await db.refresh(user)
@@ -721,6 +1430,11 @@ async def admin_approve_partner(
         message=(
             f"Congratulations! Your shop “{profile.shop_name}” has been approved. "
             "You can now access the wholesale dropshipping catalog."
+        ),
+        title_bn="ড্রপশিপার আবেদন অনুমোদিত হয়েছে",
+        message_bn=(
+            f"অভিনন্দন! আপনার শপ “{profile.shop_name}” অনুমোদিত হয়েছে। "
+            "এখন আপনি হোলসেল ক্যাটালগ থেকে অর্ডার দিতে পারবেন।"
         ),
     )
     return _partner_read(profile, user)
@@ -745,6 +1459,15 @@ async def admin_reject_partner(
         target_id=str(profile.id),
         metadata={"user_id": str(user.id), "reason": cleaned},
     )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=AccountEventType.APPLICATION_REJECTED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        status=DropshipperStatus.REJECTED.value,
+        reason=cleaned,
+    )
     await db.commit()
     await db.refresh(profile)
 
@@ -756,6 +1479,8 @@ async def admin_reject_partner(
             f"Your dropshipping application for “{profile.shop_name}” was not approved. "
             f"Reason: {cleaned}"
         ),
+        title_bn="ড্রপশিপার আবেদন অনুমোদিত হয়নি",
+        message_bn=(f"আপনার “{profile.shop_name}” শপের আবেদন অনুমোদিত হয়নি। কারণ: {cleaned}"),
     )
     return _partner_read(profile, user)
 
@@ -780,6 +1505,15 @@ async def admin_suspend_partner(
         target_id=str(profile.id),
         metadata={"user_id": str(user.id), "reason": cleaned},
     )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=AccountEventType.ACCOUNT_SUSPENDED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        status=DropshipperStatus.SUSPENDED.value,
+        reason=cleaned or None,
+    )
     await db.commit()
     await db.refresh(profile)
 
@@ -790,6 +1524,11 @@ async def admin_suspend_partner(
         message=(
             f"Your dropshipping account “{profile.shop_name}” has been suspended."
             + (f" Reason: {cleaned}" if cleaned else "")
+        ),
+        title_bn="ড্রপশিপার অ্যাকাউন্ট স্থগিত করা হয়েছে",
+        message_bn=(
+            f"আপনার “{profile.shop_name}” ড্রপশিপিং অ্যাকাউন্ট স্থগিত করা হয়েছে।"
+            + (f" কারণ: {cleaned}" if cleaned else "")
         ),
     )
     return _partner_read(profile, user)
@@ -815,6 +1554,14 @@ async def admin_reactivate_partner(
         target_id=str(profile.id),
         metadata={"user_id": str(user.id), "shop_name": profile.shop_name},
     )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=AccountEventType.ACCOUNT_REACTIVATED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        status=DropshipperStatus.APPROVED.value,
+    )
     await db.commit()
     await db.refresh(profile)
 
@@ -826,5 +1573,97 @@ async def admin_reactivate_partner(
             f"Your dropshipping account “{profile.shop_name}” has been reactivated. "
             "You can continue placing wholesale orders."
         ),
+        title_bn="ড্রপশিপার অ্যাকাউন্ট পুনরায় চালু হয়েছে",
+        message_bn=(
+            f"আপনার “{profile.shop_name}” ড্রপশিপিং অ্যাকাউন্ট পুনরায় চালু করা হয়েছে। "
+            "এখন আবার হোলসেল অর্ডার দিতে পারবেন।"
+        ),
     )
+    return _partner_read(profile, user)
+
+
+async def admin_set_auto_forward_lock(
+    db: AsyncSession,
+    profile_id: uuid.UUID,
+    *,
+    locked: bool,
+    reason: str,
+    actor: User,
+) -> AdminDropshipperPartnerRead:
+    """Lock auto-forward OFF for a partner (reason required, audited) or unlock it."""
+    profile, user = await _load_partner_pair(db, profile_id)
+    cleaned = reason.strip()
+    now = datetime.now(UTC)
+
+    if locked:
+        profile.auto_forward_locked = True
+        profile.auto_forward_orders = False
+        profile.auto_forward_lock_reason = cleaned
+        profile.auto_forward_locked_at = now
+        profile.auto_forward_locked_by = actor.id
+        action = AuditAction.DROPSHIPPER_AUTO_FORWARD_LOCKED
+    else:
+        profile.auto_forward_locked = False
+        profile.auto_forward_lock_reason = None
+        profile.auto_forward_locked_at = None
+        profile.auto_forward_locked_by = None
+        action = AuditAction.DROPSHIPPER_AUTO_FORWARD_UNLOCKED
+
+    await audit_service.record(
+        db,
+        actor_id=actor.id,
+        action=action,
+        target_type="dropshipper_profile",
+        target_id=str(profile.id),
+        metadata={
+            "user_id": str(user.id),
+            "shop_name": profile.shop_name,
+            "locked": locked,
+            "reason": cleaned,
+        },
+    )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=AccountEventType.AUTO_FORWARD_LOCKED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        status="locked" if locked else "unlocked",
+        reason=cleaned or None,
+        metadata={"locked": locked},
+    )
+    await db.commit()
+    await db.refresh(profile)
+
+    if locked:
+        await _notify_partner_status(
+            db,
+            user.id,
+            title="Auto-Forward Locked OFF by Admin",
+            message=(
+                f"Automatic order forwarding to Implesia has been locked OFF for "
+                f"“{profile.shop_name}”. Reason: {cleaned}. "
+                "Please confirm and send storefront orders manually."
+            ),
+            title_bn="অটো-ফরওয়ার্ড অ্যাডমিন দ্বারা বন্ধ (লক) করা হয়েছে",
+            message_bn=(
+                f"আপনার “{profile.shop_name}” শপের অটো-ফরওয়ার্ড সুবিধা অ্যাডমিন বন্ধ করেছেন। "
+                f"কারণ: {cleaned}। এখন থেকে স্টোরফ্রন্ট অর্ডার নিজে কনফার্ম করে ইমপ্লেসিয়ায় পাঠান।"
+            ),
+        )
+    else:
+        await _notify_partner_status(
+            db,
+            user.id,
+            title="Auto-Forward Lock Removed",
+            message=(
+                f"The admin lock on automatic order forwarding for “{profile.shop_name}” "
+                "has been removed. You can re-enable it from Shop Settings if desired."
+            ),
+            title_bn="অটো-ফরওয়ার্ড লক তুলে নেওয়া হয়েছে",
+            message_bn=(
+                f"আপনার “{profile.shop_name}” শপের অটো-ফরওয়ার্ড লক তুলে নেওয়া হয়েছে। "
+                "চাইলে শপ সেটিংস থেকে আবার চালু করতে পারবেন।"
+            ),
+        )
     return _partner_read(profile, user)

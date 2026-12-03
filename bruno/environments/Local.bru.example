@@ -1,0 +1,22 @@
+vars {
+  BASE_URL: http://127.0.0.1:8001
+  PRIVATE_BASE_URL: http://127.0.0.1:8001
+  ADMIN_EMAIL: admin@implesia.com
+  ADMIN_PASSWORD: change-me-too
+  ACCESS_TOKEN: <paste-local-token>
+  REFRESH_TOKEN: <paste-local-token>
+  USER_ID: 
+  EDITOR_EMAIL: 
+  PRODUCT_TITLE: 
+  PRODUCT_ID: 
+  PRODUCT_SLUG: 
+  SLIDE_SLUG: 
+  SLIDE_ID: 
+  BANNER_SLIDE_SLUG: 
+  BANNER_SLIDE_ID: 
+  CATEGORY_IDS: 
+  FEATURED_IDS: 
+  FEATURED_PRODUCT_IDS: 
+  SHOWCASE_GADGET_IDS: 
+  REVIEW_IDS: 
+}

@@ -1,10 +1,12 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, Request, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import CurrentUser, DbSession, no_store
+from app.core.config import settings
 from app.core.exceptions import NotFoundError
 from app.models.order import Order
+from app.rate_limit import limiter
 from app.schemas.common import Page, page_count
 from app.schemas.customer import (
     CustomerDashboardStats,
@@ -14,7 +16,16 @@ from app.schemas.customer import (
     OrderTrackingDetail,
     PurchasedProductItem,
 )
-from app.services import customer_purchased_service
+from app.schemas.customer_self_service import (
+    CustomerReorderResponse,
+    CustomerReturnCreateRequest,
+    CustomerReturnListResponse,
+    CustomerReturnPhotoUploadResponse,
+    CustomerReturnRead,
+    CustomerSelfCancelRequest,
+    CustomerSelfCancelResponse,
+)
+from app.services import customer_purchased_service, customer_self_service
 
 router = APIRouter(dependencies=[Depends(no_store)])
 
@@ -142,3 +153,90 @@ async def get_order_tracking(
     order_number: str,
 ) -> OrderTrackingDetail:
     return await customer_purchased_service.get_order_tracking(db, user.id, order_number)
+
+
+@router.post("/orders/{order_number}/cancel", response_model=CustomerSelfCancelResponse)
+@limiter.limit(settings.rate_limit_orders)
+async def self_cancel_customer_order(
+    request: Request,
+    db: DbSession,
+    user: CurrentUser,
+    order_number: str,
+    payload: CustomerSelfCancelRequest,
+    background: BackgroundTasks,
+) -> CustomerSelfCancelResponse:
+    del request
+    return await customer_self_service.self_cancel_order(
+        db,
+        user=user,
+        order_number=order_number,
+        reason=payload.reason,
+        background=background,
+    )
+
+
+@router.post("/orders/{order_number}/reorder", response_model=CustomerReorderResponse)
+@limiter.limit(settings.rate_limit_cart_writes)
+async def reorder_customer_order(
+    request: Request,
+    db: DbSession,
+    user: CurrentUser,
+    order_number: str,
+) -> CustomerReorderResponse:
+    del request
+    return await customer_self_service.reorder_past_order(
+        db,
+        user=user,
+        order_number=order_number,
+    )
+
+
+@router.post("/returns/upload-photo", response_model=CustomerReturnPhotoUploadResponse)
+@limiter.limit(settings.rate_limit_kyc_uploads)
+async def upload_customer_return_photo(
+    request: Request,
+    user: CurrentUser,
+    file: UploadFile = File(...),
+) -> CustomerReturnPhotoUploadResponse:
+    return await customer_self_service.upload_return_photo(
+        user=user,
+        upload=file,
+        api_base_url=str(request.base_url).rstrip("/"),
+    )
+
+
+@router.post(
+    "/orders/{order_number}/return",
+    response_model=CustomerReturnRead,
+    status_code=201,
+)
+@limiter.limit(settings.rate_limit_orders)
+async def create_customer_return_request(
+    request: Request,
+    db: DbSession,
+    user: CurrentUser,
+    order_number: str,
+    payload: CustomerReturnCreateRequest,
+    background: BackgroundTasks,
+) -> CustomerReturnRead:
+    return await customer_self_service.create_return_request(
+        db,
+        user=user,
+        order_number=order_number,
+        payload=payload,
+        background=background,
+        api_base_url=str(request.base_url).rstrip("/"),
+    )
+
+
+@router.get("/returns", response_model=CustomerReturnListResponse)
+async def list_customer_return_requests(
+    request: Request,
+    db: DbSession,
+    user: CurrentUser,
+) -> CustomerReturnListResponse:
+    return await customer_self_service.list_my_return_requests(
+        db,
+        user=user,
+        api_base_url=str(request.base_url).rstrip("/"),
+    )

@@ -135,8 +135,14 @@ async def send_order_to_implesia(
     order_number: str,
     db: DbSession,
     user: RequireApprovedDropshipper,
+    background: BackgroundTasks,
 ) -> DropshipOrderDetail:
-    return await dropshipper_hybrid_service.send_order_to_implesia(db, user, order_number)
+    return await dropshipper_hybrid_service.send_order_to_implesia(
+        db,
+        user,
+        order_number,
+        background=background,
+    )
 
 
 @router.patch("/orders/{order_number}/self-status", response_model=DropshipOrderDetail)

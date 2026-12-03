@@ -47,6 +47,16 @@ class Settings(BaseSettings):
     s3_access_key_id: SecretStr = SecretStr("")
     s3_secret_access_key: SecretStr = SecretStr("")
     media_public_base_url: str = ""
+    # Private Cloudflare R2 bucket for sensitive KYC (NID) files. Never attached
+    # to a public domain. Optional separate KYC credentials fall back to S3_*.
+    s3_private_bucket: str = ""
+    kyc_s3_endpoint_url: str = ""
+    kyc_s3_access_key_id: SecretStr = SecretStr("")
+    kyc_s3_secret_access_key: SecretStr = SecretStr("")
+    # Non-public local folder outside media_root used only in local dev / tests.
+    private_media_root: Path = Path("private_media")
+    # Short-lived signed URL lifetime for NID viewing (strictly capped at 10 min).
+    kyc_signed_url_ttl_seconds: int = Field(default=300, ge=30, le=600)
     cors_origins: CsvList = Field(default_factory=list)
 
     # Security
@@ -90,21 +100,29 @@ class Settings(BaseSettings):
     rate_limit_product_writes: str = "30/minute"
     rate_limit_cart_writes: str = "60/minute"
     rate_limit_inquiries: str = "10/hour"
+    rate_limit_kyc_uploads: str = "20/hour"
+    rate_limit_password_reset_ip: str = "5/hour"
+    rate_limit_password_reset_identifier: str = "3/hour"
+    rate_limit_email_verify: str = "5/hour"
     max_image_bytes: int = 5 * 1024 * 1024
+    max_kyc_image_bytes: int = 5 * 1024 * 1024
     max_video_bytes: int = 50 * 1024 * 1024
 
     # Bootstrap superuser
     first_superuser_email: str = "admin@implesia.com"
     first_superuser_password: str = "change-me-too"
 
-    # Email
+    # Email (Gmail SMTP + App Password; ~500 emails/day limit on free Gmail).
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""
-    smtp_password: str = ""
+    smtp_password: SecretStr = SecretStr("")
     smtp_tls: bool = True
+    smtp_timeout_seconds: float = Field(default=10.0, ge=1.0, le=60.0)
     email_from: str = "no-reply@implesia.com"
     email_from_name: str = "Implesia Mart"
+    password_reset_token_ttl_minutes: int = Field(default=30, ge=5, le=120)
+    email_verification_token_ttl_minutes: int = Field(default=1440, ge=15, le=4320)
     order_notification_recipients: CsvList = Field(default_factory=list)
 
     # Cloudflare Turnstile. Empty outside production skips checkout verification.
@@ -127,6 +145,12 @@ class Settings(BaseSettings):
     telegram_chat_fallback_delay_seconds: int = Field(default=120, ge=1, le=3600)
     # Unanswered-chat alerts only. Empty uses telegram_chat_ids. Same bot token.
     telegram_chat_fallback_chat_ids: CsvList = Field(default_factory=list)
+    # Dropshipping admin alerts only. Empty falls back to telegram_chat_ids.
+    telegram_dropship_chat_ids: CsvList = Field(default_factory=list)
+    # Partner RTO alert threshold (% of returned / (delivered + returned)) once
+    # a partner reaches at least partner_rto_alert_min_orders resolved orders.
+    partner_rto_alert_threshold_pct: int = Field(default=35, ge=5, le=100)
+    partner_rto_alert_min_orders: int = Field(default=5, ge=1, le=100)
     # Storefront origin, no path. The order link is {ADMIN_BASE_URL}/admin/orders/{id}.
     # The customer status link is {ADMIN_BASE_URL}/order-status?number={order number}.
     admin_base_url: str = ""
@@ -150,6 +174,8 @@ class Settings(BaseSettings):
     # The date is computed on read. It is not stored on the order.
     delivery_days_inside_dhaka: int = Field(default=2, ge=0, le=60)
     delivery_days_outside_dhaka: int = Field(default=5, ge=0, le=60)
+    # Days after delivery during which a customer can submit a return/replacement request.
+    return_window_days: int = Field(default=3, ge=1, le=30)
 
     # Courier fraud check. Off until COURIER_CHECK_ENABLED is true. Each
     # provider also stays quiet until its own keys are set. See .env.example.
@@ -218,6 +244,28 @@ class Settings(BaseSettings):
         _require_origin(
             public, "MEDIA_PUBLIC_BASE_URL", production=self.environment == "production"
         )
+        return self
+
+    @model_validator(mode="after")
+    def _private_kyc_storage_config(self) -> Self:
+        private_bucket = self.s3_private_bucket.strip()
+        if private_bucket:
+            if "/" in private_bucket or "\\" in private_bucket or ".." in private_bucket:
+                raise ValueError("S3_PRIVATE_BUCKET must be a single bucket name")
+            if self.s3_bucket.strip() and private_bucket == self.s3_bucket.strip():
+                raise ValueError("S3_PRIVATE_BUCKET must be separate from public S3_BUCKET")
+        kyc_endpoint = self.kyc_s3_endpoint_url.strip()
+        if kyc_endpoint:
+            _require_origin(
+                kyc_endpoint,
+                "KYC_S3_ENDPOINT_URL",
+                production=self.environment == "production",
+            )
+        # Ensure local private_media_root can never reside inside the public media_root.
+        media_resolved = self.media_root.resolve()
+        private_resolved = self.private_media_root.resolve()
+        if private_resolved == media_resolved or media_resolved in private_resolved.parents:
+            raise ValueError("PRIVATE_MEDIA_ROOT must be outside MEDIA_ROOT")
         return self
 
     @model_validator(mode="after")
@@ -300,6 +348,34 @@ class Settings(BaseSettings):
             and self.s3_access_key_id.get_secret_value().strip()
             and self.s3_secret_access_key.get_secret_value().strip()
             and self.media_public_base_url.strip()
+        )
+
+    @property
+    def kyc_s3_effective_endpoint(self) -> str:
+        return (self.kyc_s3_endpoint_url or self.s3_endpoint_url).strip()
+
+    @property
+    def kyc_s3_effective_access_key_id(self) -> str:
+        return (
+            self.kyc_s3_access_key_id.get_secret_value().strip()
+            or self.s3_access_key_id.get_secret_value().strip()
+        )
+
+    @property
+    def kyc_s3_effective_secret_access_key(self) -> str:
+        return (
+            self.kyc_s3_secret_access_key.get_secret_value().strip()
+            or self.s3_secret_access_key.get_secret_value().strip()
+        )
+
+    @property
+    def private_object_storage_enabled(self) -> bool:
+        """True when private KYC R2 bucket + endpoint + credentials are configured."""
+        return bool(
+            self.s3_private_bucket.strip()
+            and self.kyc_s3_effective_endpoint
+            and self.kyc_s3_effective_access_key_id
+            and self.kyc_s3_effective_secret_access_key
         )
 
 

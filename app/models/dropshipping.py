@@ -3,8 +3,10 @@
 import uuid
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -18,6 +20,7 @@ from sqlalchemy import (
     text,
     true,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -149,6 +152,106 @@ class DropshippingSettings(TimestampMixin, Base):
     packaging_fee_flat: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
+    subscription_grace_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=3, server_default="3"
+    )
+    subscription_expiry_policy: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="downgrade_to_free",
+        server_default="downgrade_to_free",
+    )
+    expiry_reminder_days: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="7,3,1", server_default="7,3,1"
+    )
+    pending_partner_remind_hours: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=24, server_default="24"
+    )
+    pending_partner_autocancel_hours: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=48, server_default="48"
+    )
+    launch_free_mode: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    launch_notice_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=14, server_default="14"
+    )
+    launch_free_ends_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    notify_partners_on_low_stock: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    low_stock_threshold: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=5, server_default="5"
+    )
+    default_reorder_lead_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=7, server_default="7"
+    )
+    onboarding_help_video_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    show_home_dual_strip: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    approval_review_time_bn: Mapped[str] = mapped_column(
+        String(160),
+        nullable=False,
+        default="২৪–৪৮ ঘণ্টার মধ্যে অ্যাডমিন যাচাই",
+        server_default="২৪–৪৮ ঘণ্টার মধ্যে অ্যাডমিন যাচাই",
+    )
+    approval_review_time_en: Mapped[str] = mapped_column(
+        String(160),
+        nullable=False,
+        default="Admin review within 24–48 hours",
+        server_default="Admin review within 24–48 hours",
+    )
+    launch_mode_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    launch_mode_note_bn: Mapped[str] = mapped_column(
+        String(300), nullable=False, default="", server_default=""
+    )
+    launch_mode_note_en: Mapped[str] = mapped_column(
+        String(300), nullable=False, default="", server_default=""
+    )
+    calc_example_title_bn: Mapped[str] = mapped_column(
+        String(160),
+        nullable=False,
+        default="ওয়্যারলেস ইয়ারবাডস / স্মার্টওয়াচ",
+        server_default="ওয়্যারলেস ইয়ারবাডস / স্মার্টওয়াচ",
+    )
+    calc_example_title_en: Mapped[str] = mapped_column(
+        String(160),
+        nullable=False,
+        default="Wireless Earbuds / Smartwatch",
+        server_default="Wireless Earbuds / Smartwatch",
+    )
+    calc_example_retail_price: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1290, server_default="1290"
+    )
+    calc_example_profit_min: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=220, server_default="220"
+    )
+    calc_example_profit_max: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=350, server_default="350"
+    )
+    auto_forward_eligible_min_delivered: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=5, server_default="5"
+    )
+    auto_forward_eligible_max_rto_percent: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=20, server_default="20"
+    )
+    auto_suspend_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    auto_suspend_min_orders: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=10, server_default="10"
+    )
+    auto_suspend_max_rto_percent: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=45, server_default="45"
+    )
+    new_partner_call_confirm_orders: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=3, server_default="3"
+    )
 
 
 class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -209,6 +312,8 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     nid_front_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     nid_back_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    nid_front_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    nid_back_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
     payout_method: Mapped[str] = mapped_column(
         String(24),
         nullable=False,
@@ -225,6 +330,26 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     bank_branch: Mapped[str | None] = mapped_column(String(120), nullable=True)
     auto_forward_orders: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
+    )
+    notification_preferences: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"),
+        nullable=True,
+    )
+    payout_account_change_pending: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    rto_alert_last_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    auto_forward_locked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    auto_forward_lock_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    auto_forward_locked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    auto_forward_locked_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
 
     pending_balance: Mapped[int] = mapped_column(
@@ -253,6 +378,12 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     approved_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    onboarding_dismissed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    onboarding_store_shared_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
     user: Mapped[User] = relationship(foreign_keys=[user_id])
@@ -381,3 +512,103 @@ class DropshipperTopupRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DropshipperAdminNote(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Internal staff notes on a dropshipper partner (audited, never exposed publicly)."""
+
+    __tablename__ = "dropshipper_admin_notes"
+    __table_args__ = (
+        Index("ix_dropshipper_admin_notes_profile_created", "profile_id", "created_at"),
+        Index("ix_dropshipper_admin_notes_dropshipper_id", "dropshipper_id"),
+    )
+
+    profile_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("dropshipper_profiles.id", ondelete="CASCADE"), nullable=False
+    )
+    dropshipper_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    author_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    body: Mapped[str] = mapped_column(String(2000), nullable=False)
+
+
+class DropshipCatalogImportBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Confirmed dropship catalog Excel import with before/after snapshot for one-click undo."""
+
+    __tablename__ = "dropship_catalog_import_batches"
+    __table_args__ = (Index("ix_ds_catalog_import_batches_created", "created_at"),)
+
+    filename: Mapped[str] = mapped_column(
+        String(255), nullable=False, default="", server_default=""
+    )
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    rows_updated: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    snapshot_json: Mapped[str] = mapped_column(
+        String(200_000), nullable=False, default="[]", server_default="[]"
+    )
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    undone_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
+
+class DropshipCatalogChangeBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Stores previous dropship pricing/toggle values for audited one-click undo."""
+
+    __tablename__ = "dropship_catalog_change_batches"
+    __table_args__ = (Index("ix_dropship_catalog_change_batches_created_at", "created_at"),)
+
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    action_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    summary: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
+    changes_json: Mapped[list[dict[str, object]]] = mapped_column(JSON, nullable=False)
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    undone_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
+
+class DropshipperPayoutAccountChangeRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Partner request to change their verified payout account (reviewed by admin)."""
+
+    __tablename__ = "dropshipper_payout_account_change_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected')", name="payout_change_status_known"
+        ),
+        Index("ix_ds_payout_change_dropshipper", "dropshipper_id"),
+        Index("ix_ds_payout_change_status", "status"),
+    )
+
+    dropshipper_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    profile_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("dropshipper_profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    payout_method: Mapped[str] = mapped_column(String(24), nullable=False)
+    payout_account_number: Mapped[str] = mapped_column(String(64), nullable=False)
+    payout_account_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    bank_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    bank_branch: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="pending", server_default="pending"
+    )
+    admin_note: Mapped[str] = mapped_column(
+        String(500), nullable=False, default="", server_default=""
+    )
+    processed_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+

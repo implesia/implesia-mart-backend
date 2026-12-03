@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from app.models.dropshipping import (
     DropshipperStatus,
@@ -32,6 +32,37 @@ class DropshippingSettingsRead(BaseModel):
     rto_fixed_fee: int
     platform_fee_percent: int
     packaging_fee_flat: int
+    subscription_grace_days: int = 3
+    subscription_expiry_policy: Literal["downgrade_to_free", "hold_new_orders"] = (
+        "downgrade_to_free"
+    )
+    expiry_reminder_days: str = "7,3,1"
+    pending_partner_remind_hours: int = 24
+    pending_partner_autocancel_hours: int = 48
+    launch_free_mode: bool = False
+    launch_notice_days: int = 14
+    launch_free_ends_at: datetime | None = None
+    notify_partners_on_low_stock: bool = False
+    low_stock_threshold: int = 5
+    default_reorder_lead_days: int = 7
+    onboarding_help_video_url: str | None = None
+    approval_review_time_bn: str = "২৪–৪৮ ঘণ্টার মধ্যে অ্যাডমিন যাচাই"
+    approval_review_time_en: str = "Admin review within 24–48 hours"
+    launch_mode_enabled: bool = False
+    launch_mode_note_bn: str = ""
+    launch_mode_note_en: str = ""
+    calc_example_title_bn: str = "ওয়্যারলেস ইয়ারবাডস / স্মার্টওয়াচ"
+    calc_example_title_en: str = "Wireless Earbuds / Smartwatch"
+    calc_example_retail_price: int = 1290
+    calc_example_profit_min: int = 220
+    calc_example_profit_max: int = 350
+    show_home_dual_strip: bool = True
+    auto_forward_eligible_min_delivered: int = 5
+    auto_forward_eligible_max_rto_percent: int = 20
+    auto_suspend_enabled: bool = False
+    auto_suspend_min_orders: int = 10
+    auto_suspend_max_rto_percent: int = 45
+    new_partner_call_confirm_orders: int = 3
     updated_at: datetime
 
 
@@ -50,6 +81,34 @@ class DropshippingSettingsUpdate(BaseModel):
     rto_fixed_fee: int | None = Field(default=None, ge=0, le=10_000)
     platform_fee_percent: int | None = Field(default=None, ge=0, le=100)
     packaging_fee_flat: int | None = Field(default=None, ge=0, le=10_000)
+    subscription_grace_days: int | None = Field(default=None, ge=0, le=60)
+    subscription_expiry_policy: Literal["downgrade_to_free", "hold_new_orders"] | None = None
+    expiry_reminder_days: str | None = Field(default=None, max_length=64)
+    pending_partner_remind_hours: int | None = Field(default=None, ge=1, le=168)
+    pending_partner_autocancel_hours: int | None = Field(default=None, ge=2, le=336)
+    launch_free_mode: bool | None = None
+    launch_notice_days: int | None = Field(default=None, ge=1, le=90)
+    notify_partners_on_low_stock: bool | None = None
+    low_stock_threshold: int | None = Field(default=None, ge=0, le=1000)
+    default_reorder_lead_days: int | None = Field(default=None, ge=1, le=90)
+    onboarding_help_video_url: str | None = Field(default=None, max_length=500)
+    approval_review_time_bn: str | None = Field(default=None, max_length=160)
+    approval_review_time_en: str | None = Field(default=None, max_length=160)
+    launch_mode_enabled: bool | None = None
+    launch_mode_note_bn: str | None = Field(default=None, max_length=300)
+    launch_mode_note_en: str | None = Field(default=None, max_length=300)
+    calc_example_title_bn: str | None = Field(default=None, max_length=160)
+    calc_example_title_en: str | None = Field(default=None, max_length=160)
+    calc_example_retail_price: int | None = Field(default=None, ge=0, le=500_000)
+    calc_example_profit_min: int | None = Field(default=None, ge=0, le=500_000)
+    calc_example_profit_max: int | None = Field(default=None, ge=0, le=500_000)
+    show_home_dual_strip: bool | None = None
+    auto_forward_eligible_min_delivered: int | None = Field(default=None, ge=0, le=10_000)
+    auto_forward_eligible_max_rto_percent: int | None = Field(default=None, ge=0, le=100)
+    auto_suspend_enabled: bool | None = None
+    auto_suspend_min_orders: int | None = Field(default=None, ge=1, le=10_000)
+    auto_suspend_max_rto_percent: int | None = Field(default=None, ge=1, le=100)
+    new_partner_call_confirm_orders: int | None = Field(default=None, ge=0, le=100)
 
 
 class DropshippingSettingsSummary(BaseModel):
@@ -63,6 +122,67 @@ class DropshippingSettingsSummary(BaseModel):
     rto_fixed_fee: int
     platform_fee_percent: int
     packaging_fee_flat: int
+    subscription_grace_days: int = 3
+    subscription_expiry_policy: Literal["downgrade_to_free", "hold_new_orders"] = (
+        "downgrade_to_free"
+    )
+    launch_free_mode: bool = False
+    launch_notice_days: int = 14
+    launch_free_ends_at: datetime | None = None
+    onboarding_help_video_url: str | None = None
+    show_home_dual_strip: bool = True
+    approval_review_time_bn: str = "২৪–৪৮ ঘণ্টার মধ্যে অ্যাডমিন যাচাই"
+    approval_review_time_en: str = "Admin review within 24–48 hours"
+
+
+class PublicDropshippingSettingsRead(BaseModel):
+    """Publicly safe dropshipping program settings for the marketing/apply pages."""
+
+    enabled: bool
+    registration_fee: int
+    payout_unlock_days: int
+    min_withdrawal_amount: int
+    require_cod_reconciled: bool
+    launch_free_mode: bool = False
+    launch_free_ends_at: datetime | None = None
+    rto_charge_mode: RtoChargeMode = RtoChargeMode.ORDER_SHIPPING
+    approval_review_time_bn: str = "২৪–৪৮ ঘণ্টার মধ্যে অ্যাডমিন যাচাই"
+    approval_review_time_en: str = "Admin review within 24–48 hours"
+    launch_mode_enabled: bool = False
+    launch_mode_note_bn: str = ""
+    launch_mode_note_en: str = ""
+    calc_example_title_bn: str = "ওয়্যারলেস ইয়ারবাডস / স্মার্টওয়াচ"
+    calc_example_title_en: str = "Wireless Earbuds / Smartwatch"
+    calc_example_retail_price: int = 1290
+    calc_example_profit_min: int = 220
+    calc_example_profit_max: int = 350
+    active_catalog_count: int = 0
+    active_partners_count: int | None = None
+    show_home_dual_strip: bool = True
+    payout_methods: list[PayoutMethod] = Field(
+        default_factory=lambda: [
+            PayoutMethod.BKASH,
+            PayoutMethod.NAGAD,
+            PayoutMethod.BANK,
+        ]
+    )
+
+
+class PublicCatalogPreviewItem(BaseModel):
+    """Strict public catalog preview: NEVER includes cost, wholesale, stock, or internal fields."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    title: str
+    image: str | None = None
+    retail_price: int
+    estimated_profit_min: int
+    estimated_profit_max: int
+
+
+class PublicCatalogPreviewResponse(BaseModel):
+    items: list[PublicCatalogPreviewItem]
 
 
 class DropshipperApplyRequest(BaseModel):
@@ -70,13 +190,14 @@ class DropshipperApplyRequest(BaseModel):
 
     shop_name: str = Field(min_length=2, max_length=160)
     shop_phone: str = Field(min_length=6, max_length=32)
+    email: EmailStr | None = None
     shop_slug: str | None = Field(default=None, max_length=80)
     shop_logo_url: str | None = Field(default=None, max_length=500)
     shop_address: str = Field(default="", max_length=400)
     business_url: str = Field(default="", max_length=300)
     nid_number: str = Field(default="", max_length=40)
-    nid_front_url: str | None = Field(default=None, max_length=500)
-    nid_back_url: str | None = Field(default=None, max_length=500)
+    nid_front_token: str | None = Field(default=None, max_length=2048)
+    nid_back_token: str | None = Field(default=None, max_length=2048)
     payout_method: PayoutMethod = PayoutMethod.BKASH
     payout_account_number: str = Field(min_length=4, max_length=64)
     payout_account_name: str = Field(default="", max_length=160)
@@ -84,17 +205,33 @@ class DropshipperApplyRequest(BaseModel):
     bank_branch: str | None = Field(default=None, max_length=120)
     auto_forward_orders: bool | None = None
 
+    @field_validator("email", mode="before")
+    @classmethod
+    def _clean_email(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip().lower()
+        return text or None
+
     @field_validator("shop_name", "shop_phone", "shop_address", "nid_number", "payout_account_name")
     @classmethod
     def _clean_text(cls, value: str) -> str:
         return clean_line(value, 400)
 
-    @field_validator("shop_logo_url", "nid_front_url", "nid_back_url")
+    @field_validator("shop_logo_url")
     @classmethod
     def _clean_media(cls, value: str | None) -> str | None:
         if value is None or not value.strip():
             return None
         return clean_media_ref(value)
+
+    @field_validator("nid_front_token", "nid_back_token")
+    @classmethod
+    def _clean_kyc_token(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
 
 class DropshipperProfileUpdate(BaseModel):
@@ -132,14 +269,19 @@ class DropshipperProfileRead(BaseModel):
     shop_address: str
     business_url: str
     nid_number: str
-    nid_front_url: str | None
-    nid_back_url: str | None
+    # Private KYC presence flags only — NEVER return public NID URLs or raw storage keys.
+    has_nid_front: bool = False
+    has_nid_back: bool = False
+    has_legacy_unmigrated_nid: bool = False
     payout_method: PayoutMethod
     payout_account_number: str
     payout_account_name: str
     bank_name: str | None
     bank_branch: str | None
     auto_forward_orders: bool = False
+    auto_forward_locked: bool = False
+    auto_forward_lock_reason: str | None = None
+    auto_forward_locked_at: datetime | None = None
     pending_balance: int
     available_balance: int
     locked_withdrawal_balance: int
@@ -160,8 +302,25 @@ class DropshipperMeResponse(BaseModel):
 
 
 class DropshipperUploadResponse(BaseModel):
-    url: str
     field: Literal["shop_logo", "nid_front", "nid_back"]
+    # Public URL is populated ONLY for shop_logo; always None for NID uploads.
+    url: str | None = None
+    # Opaque HMAC-signed upload token for nid_front / nid_back; never the raw private key.
+    upload_token: str | None = None
+    # Short-lived signed URL (<= 10 min) so the applicant can preview their own upload.
+    preview_url: str | None = None
+    expires_at: datetime | None = None
+
+
+class DropshipperNidSignedUrlsRead(BaseModel):
+    """Short-lived signed URLs (max 10 minutes) for private NID documents."""
+
+    profile_id: uuid.UUID
+    nid_front_url: str | None = None
+    nid_back_url: str | None = None
+    expires_at: datetime | None = None
+    expires_in_seconds: int
+    has_legacy_unmigrated_nid: bool = False
 
 
 class DropshipperCatalogVariant(BaseModel):
@@ -220,6 +379,12 @@ class AdminDropshipperPartnerRead(DropshipperProfileRead):
     user_email: str | None
     user_phone: str | None
     user_role: str
+    store_slug: str | None = None
+    store_published: bool = False
+    store_published_at: datetime | None = None
+    cancelled_count: int = 0
+    cancel_rate: float = 0.0
+    auto_forward_eligible: bool = False
 
 
 class AdminDropshipperListResponse(BaseModel):
@@ -255,6 +420,21 @@ class AdminSuspendPartnerRequest(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
+class AdminAutoForwardLockRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    locked: bool
+    reason: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def _reason_required_when_locking(self) -> "AdminAutoForwardLockRequest":
+        cleaned = self.reason.strip()
+        if self.locked and len(cleaned) < 3:
+            raise ValueError("Reason is required (at least 3 characters) when locking auto-forward")
+        self.reason = cleaned
+        return self
+
+
 # ---------------------------------------------------------------------------
 # Phase 32: Dropshipper Order Engine, Wallet Ledger, Payouts & Top-Ups
 # ---------------------------------------------------------------------------
@@ -275,9 +455,10 @@ class DropshipOrderQuoteRequest(BaseModel):
     items: list[DropshipOrderItemInput] = Field(min_length=1, max_length=50)
     district: str = Field(default="Dhaka", min_length=2, max_length=80)
     area: str = Field(default="", max_length=120)
-    delivery_zone: Literal[
-        "inside", "suburban", "outside", "dhaka_inside", "dhaka_suburb", "outside_dhaka"
-    ] | None = None
+    delivery_zone: (
+        Literal["inside", "suburban", "outside", "dhaka_inside", "dhaka_suburb", "outside_dhaka"]
+        | None
+    ) = None
 
     @field_validator("delivery_zone")
     @classmethod
@@ -596,3 +777,51 @@ class AdminWalletAdjustRequest(BaseModel):
         if value == 0:
             raise ValueError("Adjustment amount cannot be zero")
         return value
+
+
+class AdminDropshippingBadgesRead(BaseModel):
+    pending_applications: int
+    pending_payouts: int
+    pending_topups: int
+    pending_plan_payments: int
+    pending_account_changes: int
+    awaiting_partner_orders: int
+    total: int
+
+
+class PartnerNotificationPrefItem(BaseModel):
+    category: Literal[
+        "order_updates",
+        "incomplete_checkouts",
+        "store_updates",
+        "money_payouts",
+        "account_security",
+    ]
+    in_app: bool
+    push: bool
+    email: bool
+    locked: bool
+
+
+class PartnerNotificationPreferencesRead(BaseModel):
+    items: list[PartnerNotificationPrefItem]
+
+
+class PartnerNotificationPrefPatchItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: Literal[
+        "order_updates",
+        "incomplete_checkouts",
+        "store_updates",
+        "money_payouts",
+        "account_security",
+    ]
+    in_app: bool | None = None
+    push: bool | None = None
+
+
+class PartnerNotificationPreferencesUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[PartnerNotificationPrefPatchItem] = Field(min_length=1, max_length=10)

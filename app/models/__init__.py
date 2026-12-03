@@ -19,6 +19,7 @@ from app.models.about.story import (
 )
 from app.models.about.values import AboutValueItem, AboutValues
 from app.models.audit_event import AuditEvent
+from app.models.auth_token import AuthTokenPurpose, UserAuthToken
 from app.models.badge import Badge, ProductBadgeLink
 from app.models.blogs.categories import BlogCategories, BlogCategoryItem
 from app.models.blogs.cta import BlogCta
@@ -54,17 +55,28 @@ from app.models.dropshipper_hybrid import (
 from app.models.dropshipper_store import (
     DropshipperStore,
     DropshipperStoreProduct,
+    DropshipperStoreSlugRedirect,
     StoreTemplateId,
 )
 from app.models.dropshipper_subscription import (
+    AccountEventActorType,
+    AccountEventType,
     BillingCycle,
+    DropshipperAccountEvent,
     DropshipperPlan,
     DropshipperPlanPaymentRequest,
     DropshipperSubscription,
+    DropshipperSubscriptionPeriod,
     PlanPaymentStatus,
+    SubscriptionPeriodMethod,
+    SubscriptionPeriodStatus,
     SubscriptionStatus,
 )
 from app.models.dropshipping import (
+    DropshipCatalogChangeBatch,
+    DropshipCatalogImportBatch,
+    DropshipperAdminNote,
+    DropshipperPayoutAccountChangeRequest,
     DropshipperPayoutRequest,
     DropshipperProfile,
     DropshipperStatus,
@@ -113,9 +125,19 @@ from app.models.privacy.usage import PrivacyUsage, PrivacyUsageBadge, PrivacyUsa
 from app.models.product import Product, ProductSlugRedirect, ProductVariant
 from app.models.push_subscription import PushSubscription
 from app.models.refresh_token import RefreshToken
+from app.models.return_request import (
+    CustomerReturnRequest,
+    ReturnRequestStatus,
+    ReturnRequestType,
+)
 from app.models.review import ProductReview
 from app.models.role import Role
 from app.models.role_permission import RolePermission
+from app.models.scheduler import (
+    ScheduledJobConfig,
+    ScheduledJobRun,
+    ScheduledJobStatus,
+)
 from app.models.shipping.block import (
     ShippingBlock,
     ShippingBlockCard,
@@ -183,7 +205,9 @@ __all__ = [
     "AboutValueItem",
     "AboutValues",
     "AuditEvent",
+    "AuthTokenPurpose",
     "Badge",
+    "UserAuthToken",
     "BannerAccent",
     "Base",
     "BlogCategories",
@@ -215,12 +239,18 @@ __all__ = [
     "ContactSupportHour",
     "ContactSupportLink",
     "DeliverySettings",
+    "DropshipCatalogImportBatch",
     "DropshippingSettings",
+    "DropshipCatalogChangeBatch",
     "DropshipperProfile",
     "DropshipperStatus",
     "DropshipperTier",
     "DropshipperWalletTransaction",
+    "DropshipperAccountEvent",
+    "DropshipperAdminNote",
+    "DropshipperPayoutAccountChangeRequest",
     "DropshipperPayoutRequest",
+    "DropshipperSubscriptionPeriod",
     "DropshipperTopupRequest",
     "PayoutMethod",
     "PayoutRequestStatus",
@@ -244,15 +274,25 @@ __all__ = [
     "HomeFaqItem",
     "DropshipperStore",
     "DropshipperStoreProduct",
+    "DropshipperStoreSlugRedirect",
     "DropshipperExternalProduct",
     "DropshipperIncompleteOrder",
     "DropshipperAdSpend",
     "DropshipperPlan",
     "DropshipperSubscription",
     "DropshipperPlanPaymentRequest",
+    "DropshipperAccountEvent",
+    "ScheduledJobConfig",
+    "ScheduledJobRun",
+    "ScheduledJobStatus",
+    "DropshipperSubscriptionPeriod",
     "BillingCycle",
     "SubscriptionStatus",
     "PlanPaymentStatus",
+    "SubscriptionPeriodMethod",
+    "SubscriptionPeriodStatus",
+    "AccountEventActorType",
+    "AccountEventType",
     "IncompleteOrderStatus",
     "AdSpendPlatform",
     "HomeFeatured",
@@ -294,6 +334,9 @@ __all__ = [
     "StoreTemplateId",
     "PushSubscription",
     "RefreshToken",
+    "CustomerReturnRequest",
+    "ReturnRequestStatus",
+    "ReturnRequestType",
     "ShippingBlock",
     "ShippingBlockCard",
     "ShippingBlockNote",

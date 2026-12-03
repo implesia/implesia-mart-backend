@@ -137,6 +137,7 @@ async def get_dashboard_summary(
         customer_name=user.full_name,
         phone=user.phone,
         email=user.email,
+        email_verified_at=user.email_verified_at,
     )
 
 

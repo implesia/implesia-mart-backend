@@ -1,4 +1,146 @@
+# Daily Handoff & Cross-Device Sync — 2026-12-03
+
+## Testing readiness (`fix/testing-readiness`)
+
+- Migration `0138_fk_indexes_and_starter_templates.py` (`down_revision = "0137"`, single head `0138`): indexes on the eight foreign keys added in phases 4B–6B, and `max_templates = 1` for Starter rows that were still `NULL`. Paid plans stay `NULL` (unlimited). No deletes.
+- `POST /api/v1/admin/dropshipping/catalog/pricing-rules/preview` requires `dropshipping:write`.
+- Public dropshipping settings omit `rto_fixed_fee`. The storefront must not read that field from the public payload.
+- `testing` now contains `main`'s history. The only merge conflict was `app/models/dropshipping.py`, resolved by keeping testing's model.
+
+# Daily Handoff & Cross-Device Sync — 2026-12-02
+
+## Phase 3B — Background Scheduler, Expiry Reminders, Order Hold & Nightly Summary (`feat/p3b-scheduler-expiry`)
+
+- Migration `0129_scheduler_expiry_hold.py` (`down_revision = "0128"`, single head `0129`): adds `scheduled_job_configs`, `scheduled_job_runs`, `dropshipper_account_events`, expiry policy/reminder/timeout columns on `dropshipping_settings`, reminder/hold columns on `dropshipper_subscriptions`, and `orders.partner_reminded_24h_at`.
+- In-process async `scheduler_service.BackgroundScheduler` started in `app/main.py` lifespan with Redis distributed locks (skips & logs if Redis is down).
+- Unified `dropship_expiry_service.evaluate_subscription_lifecycle` shared by hourly job and lazy resolution; supports `downgrade_to_free` and `hold_new_orders` (never holds in launch mode, never blocks in-flight orders or withdrawals, releases on renewal).
+- Pending-partner 24h reminder + 48h auto-cancel through `order_service.update_order` (restores stock + coupon), plus 21:00 Asia/Dhaka nightly Telegram summary.
+- Cross-repo: ship with frontend `feat/p3b-scheduler-expiry`. No new env vars required.
+## Phase 4A — Subscription History, Dynamic Plans & Launch Free Mode (`feat/p4a-plans-history`)
+
+- Migration `0130_plans_history_launch_mode.py` (`down_revision = "0129"`, single head `0130`): adds append-only `dropshipper_subscription_periods` and `dropshipper_account_events`, additive plan columns (`name_bn`, `description_bn`, `monthly_price_tbd`, `yearly_price_tbd`, `max_templates`, `allow_ad_profit_analytics`, `allow_priority_support`, `is_public`, `highlight_badge`), and settings (`subscription_grace_days`, `launch_free_mode`, `launch_notice_days`, `launch_free_ends_at`).
+- Central `app/services/dropship_history_service.py` records all account/subscription/wallet events and strips secret/NID metadata keys.
+- Idempotent backfill script: `uv run python scripts/backfill_dropship_history.py` (`--dry-run` default, `--apply` to persist).
+- Launch Mode ("Free for all"): hides paid plans when ON, unlocks all features for approved partners, and starts a configurable `launch_notice_days` (default 14d) countdown when turned OFF before soft-downgrading without data loss.
+- Cross-repo: ship with frontend `feat/p4a-plans-history`. No new env vars required.
+## Admin Dropshipper Console (`feat/admin-dropshipper-console`)
+
+- Migration `0131_admin_dropshipper_console.py` (`down_revision = "0130"`, single head `0131`): adds `dropshipper_admin_notes`, `dropshipper_subscription_periods`, `dropshipper_account_events`, and `dropshipper_subscriptions.order_hold_active`.
+- Mounted `/api/v1/admin/dropshipping/console/*` behind RBAC `dropshipping:read`/`write` with audited writes (`grant-plan`, `notes`) and formula-safe `.xlsx` exports across partners, orders, subscriptions, events, wallet adjustments, partner performance, and inventory demand.
+- Cross-repo: ship with frontend `feat/admin-dropshipper-console`. No new env vars.
+## Dropship Inventory Reports & Catalog Excel Import (`feat/dropship-inventory-reports`)
+
+- Migration `0132_dropship_inventory_reports.py` (`down_revision = "0131"`, single head `0132`): adds `notify_partners_on_low_stock`, `low_stock_threshold`, `default_reorder_lead_days` on `dropshipping_settings` and `dropship_catalog_import_batches` for one-click undo.
+- Mounted `/api/v1/admin/dropshipping/inventory/*` (demand vs stock, per-partner products, held awaiting-partner orders, `.xlsx` exports, and validated catalog Excel template/preview/confirm/undo).
+- Partner storefront checkout (`public_create_order`) now rejects out-of-stock Implesia items (`409 out_of_stock`).
+- Cross-repo: ship with frontend `feat/dropship-inventory-reports`. No new env vars.
+## Phase 4B — Dropshipper Portal UX (`feat/p4b-portal-ux`)
+
+- Migration `0133_p4b_portal_ux.py` (`down_revision = "0132"`, single head `0133`): adds `dropshipping_settings.onboarding_help_video_url`, `dropshipper_profiles.onboarding_dismissed_at` / `onboarding_store_shared_at`, and `dropshipper_payout_account_change_requests`.
+- Mounted `/api/v1/dropshipper/onboarding*`, `/catalog/bulk-add`, `/orders/bulk-confirm`, `/billing/history`, and `/wallet/payout-account-change`.
+- Cross-repo: ship with frontend `feat/p4b-portal-ux`. No new env vars.
+## Phase 5A — Public Dropshipping Landing & Safe Catalog Preview (`feat/p5a-landing`)
+
+- Migration `0134_p5a_landing.py` (`down_revision = "0133"`, single head `0134`): adds landing review-time, launch-mode, and calculator-example columns on `dropshipping_settings` plus `dropshipper_plans.is_price_tbd`.
+- `GET /api/v1/public/dropshipping/catalog-preview`: rate-limited, 60s Redis-cached, exposes ONLY `id`, `title`, `image`, `retail_price`, `estimated_profit_min`, `estimated_profit_max` (never cost, wholesale, stock, or internal fields).
+- `GET /api/v1/public/dropshipping/settings`: includes live `active_catalog_count`, `active_partners_count` (only when `>= 10`), RTO summary, review-time text, and launch-mode flags.
+- Cross-repo: ship with frontend `feat/p5a-landing`. No new env vars required.
+## Phase 5B — Home Dual Strip Toggle & Review Time (`feat/p5b-nav-signup`)
+
+- Migration `0135_p5b_nav_signup.py` (`down_revision = "0134"`, single head `0135`): adds `show_home_dual_strip` (default `true`) and `approval_review_time_bn/en` on `dropshipping_settings`.
+- Exposed on admin settings read/update (audited + invalidates `pub:dropshipping:settings`), partner settings summary, and public settings.
+- Cross-repo: ship with frontend `feat/p5b-nav-signup`. No new env vars required.
+## Phase 6A — Admin Dropshipping Automation (`feat/p6a-admin-automation`)
+
+- Migration `0136_p6a_admin_automation.py` (`down_revision = "0135"`, single head `0136`): adds `dropship_catalog_change_batches` and 6 eligibility/risk columns on `dropshipping_settings` (`auto_suspend_enabled` default `false`).
+- Mounted 9 RBAC endpoints under `/api/v1/admin/dropshipping`: `/catalog/pricing-rules/preview`, `/catalog/pricing-rules/apply`, `/catalog/bulk-toggle`, `/catalog/batches`, `/catalog/batches/{batch_id}/undo`, `/payouts/export.xlsx`, `/payouts/bulk-paid/preview-xlsx`, `/payouts/bulk-paid`, and `/risk/evaluate-auto-suspend`.
+- Partner list exposes `cancelled_count`, `cancel_rate`, and advisory `auto_forward_eligible`; admin order desk exposes `call_to_confirm_flag` for the first N orders of new partners.
+- Cross-repo: ship with frontend `feat/p6a-admin-automation`. No new env vars required.
+## Phase 6B — Customer Self-Service, Product XML Feed & Consolidated Docs (`feat/p6b-customer-feed`)
+
+- Migration `0137_p6b_customer_feed.py` (`down_revision = "0136"`, single head `0137`): adds `customer_return_requests`.
+- Self-cancel (`POST /api/v1/customer/orders/{number}/cancel`, `"new"` only, canonical `order_service.update_order`), return/replacement (`POST /api/v1/customer/orders/{number}/return` + private photo upload via `private_kyc_storage` + Telegram alert + Admin Returns Queue `/api/v1/admin/orders/returns`, **no automatic refund**), reorder (`POST /api/v1/customer/orders/{number}/reorder` at live prices), and public XML product feed (`GET /api/v1/feeds/products.xml`, 60s Redis cached).
+- New env var: `RETURN_WINDOW_DAYS=3` (1–30 days).
+- Consolidated dropshipping rules reference added to `docs/BUSINESS_LOGIC.md`.
+- Cross-repo: ship with frontend `feat/p6b-customer-feed`.
+
+## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
+
+- Migration `0127_email_auth_tokens.py` (`down_revision = "0126"`, single head `0127`): adds nullable `users.email_verified_at` and `user_auth_tokens` table (SHA-256 token hashes only).
+- `app/services/email_service.py`: async `aiosmtplib` sender with central bilingual (`bn`/`en`) text + HTML template registry (`password_reset`, `password_changed`, `email_verification`; future steps add plan reminders here). Unconfigured `SMTP_HOST` skips safely (`ENVIRONMENT=local` prints console link only). Gmail SMTP limit: ~500 emails/day.
+- `app/services/auth_token_service.py` + `app/api/v1/endpoints/customer_auth.py`: forgot-password (generic 200, timing floor, Turnstile, IP + identifier rate limits, staff excluded), reset-password (single-use, full session revocation, `password_changed` email), and email verification.
+- Dropshipper apply (`POST /api/v1/dropshipper/apply`) requires email on account or in payload (`422 email_required_for_dropshipper`).
+- Cross-repo: ship with frontend `feat/p2-email-password-reset`.
+## Phase 3A — Dropshipping Notifications, Sidebar Badges & Preferences (`feat/p3a-notifications`)
+
+- Migration `0128_dropship_notification_prefs.py` (`down_revision = "0126"`, single head `0127`; renumber to `0128` if `feat/p2-email-password-reset` merges first).
+- Central service: `app/services/dropship_notification_service.py` + `STAFF_DROPSHIPPING_CHANNEL` (`rt:staff:dropshipping`) + optional `TELEGRAM_DROPSHIP_CHAT_IDS` fallback to `TELEGRAM_CHAT_IDS`.
+- Full notification matrix documented in `docs/BUSINESS_LOGIC.md`. Order routing alerts (`dropship_routing_service.py`) and retail flows untouched.
+- Cross-repo: ship with frontend `feat/p3a-notifications`.
+
+---
+
+# Daily Handoff & Cross-Device Sync — 2026-12-01
+
+## Dropship Order Routing (`feat/dropship-order-routing`)
+
+- Migration `0126_dropship_order_routing.py` (`down_revision = "0125"`, single head `0126`): adds `auto_forward_locked*` on `dropshipper_profiles` and `implesia_alerted_at`/`forwarded_source` on `orders`.
+- Shared guard + atomic single-alert claim live in `app/services/dropship_routing_service.py`.
+- Switch ON: immediate `sent_to_implesia` (`status=new`), 1 DROPSHIP Telegram/push/realtime alert (`auto-forwarded`), partner info notification; guard failure holds as `pending_partner` with partner reason alert and 0 Implesia alerts.
+- Switch OFF / Admin locked OFF: `pending_partner`, 0 Implesia alerts, excluded from `/admin/orders/new`, `/ready-to-pack`, and `/print-data`; partner gets Confirm & Send alert; manual confirm fires 1 `partner-confirmed` alert.
+- Cross-repo: ship with frontend `feat/dropship-order-routing`. No new env vars required.
+
+## Phase 0B — Private NID / KYC storage (`feat/p0b-private-kyc`)
+
+- Migration `0125` (`down_revision = "0124"`, single head `0125`) adds nullable `nid_front_key` and `nid_back_key` on `dropshipper_profiles`. Legacy `nid_front_url`/`nid_back_url` columns remain intact for safe rollback but are never written or returned.
+- NID photos go only to `S3_PRIVATE_BUCKET` (optional `KYC_S3_*` credentials fall back to `S3_*`) or local non-public `PRIVATE_MEDIA_ROOT` outside `MEDIA_ROOT` in dev/test. Production refuses NID uploads with `503 kyc_storage_not_configured` if unconfigured.
+- Signed URLs (strictly `<= 600s`) are served only via `GET /api/v1/admin/dropshipping/partners/{profile_id}/nid-urls` (`dropshipping:read`) and `GET /api/v1/dropshipper/me/nid-urls` (owner-only).
+- Migration script: `uv run python -m scripts.migrate_public_nid_to_private` (dry-run default) and `--apply` (verifies every copy before updating DB keys; never deletes public originals; outputs `public_originals_for_later_deletion`).
+- Cross-repo: frontend branch `feat/p0b-private-kyc` consumes `nid_front_token`/`nid_back_token` and the signed URL endpoints. Ship both branches together.
+
+## Phase 0A-2: Partner storefront Turnstile, white-label isolation & public settings (`feat/p0a-checkout-copy`)
+
+- No Alembic migration of its own. After the storefront publish merge, the single head is `0124` (`down_revision = "0123"`).
+- `POST /api/v1/public/stores/{slug}/orders` enforces `turnstile.verify_checkout` (fail-closed in production, skips on idempotency replay).
+- `notification_service.create_order_status_notification` returns `None` when `order.dropshipper_id is not None` (zero Implesia notifications/push for dropship orders even on phone match).
+- `customer_notify` uses partner brand name and `{ADMIN_BASE_URL}/s/{store_slug}/order-status?number=...` for dropship orders (never `"Implesia"` or `/order-status`).
+- Added public cached `GET /api/v1/public/dropshipping/settings` for live terms on `/dropshipping`.
+- Cross-repo: pair with frontend branch `feat/p0a-checkout-copy`.
+
+## Step 1: Storefront Publish & 404 Fix (`fix/storefront-publish-404`)
+
+- Single Alembic head `0124` (`down_revision = "0123"`).
+- Added `dropshipper_stores.published_at` (nullable) and `dropshipper_store_slug_redirects` (301 old-slug history).
+- Added explicit `POST /api/v1/dropshipper/store/publish`, `POST /unpublish`, `GET /readiness`, owner-only `GET /preview*`, and read-only admin `GET /api/v1/admin/dropshipping/store-diagnostic`.
+- Enforced ASCII slug transliteration for Bangla/non-ASCII shop names and approved-partner check on `incomplete-checkout`.
+- Cross-repo: pair with frontend branch `fix/storefront-publish-404`.
+---
+
+# Daily Handoff & Cross-Device Sync — 2026-11-29
+
+## Bilingual UI (bn/en) — backend half
+
+Migration `0123` (`down_revision` `0122`) adds nullable `users.preferred_language` and `users.admin_preferred_language`. `NULL` means “use the surface default”. Notifications keep using the existing `customer_notifications.language` column (Bangla when the user has no preference).
+
+Own-preference routes: `GET`/`PATCH /api/v1/auth/preferences` and `GET`/`PATCH /api/v1/customer/preferences`. Portal switch writes `preferred_language`. Admin switch writes `admin_preferred_language`.
+
+### How to add a translated string
+
+UI copy is not stored in this API. Add it in the frontend repo (`implesia-mart`) dictionaries only:
+
+1. Add the same key to the English dictionary and the Bangla dictionary.
+2. Use that key from the component (`t("section.key")`). Do not hardcode the sentence in the component.
+3. Keep COD, bKash, Nagad, Steadfast, and OTP as they are. Keep order numbers, phones, and amounts in Western digits. Show money as ৳.
+4. If a new API error must be translated, return a new stable `error.code` from `AppError(..., code="...")` and map that code in the frontend dictionary. Do not send Bangla in the API `message`.
+5. A notification that a customer or partner reads must be rendered with `notification_service.resolve_user_language` and stored with that `language` value.
+
+Cross-repo: the frontend branch `feat/bilingual-i18n` consumes this API. Do not ship one without the other. Do not deploy, and do not run this migration on production from this branch.
+
+---
+
 # Daily Handoff & Cross-Device Sync — 2026-11-25
+
+> **Status update (2026-11-24):** This handoff was written on 2026-11-22. Production is no longer waiting on migrations `0100`–`0107`. As of 24 Nov 2026 the production API is on `main` `87b65c2` at Alembic `0109`. For current planning and release facts, read the frontend repo: `docs/README.md`, `docs/planning/`, and `docs/ops/RELEASE_LOG.md`.
 
 > **Purpose:** Single source of truth for resuming work seamlessly between **Home Laptop** and **Office PC** via Git without copying local AI chat databases.
 > **Language Preference (Tushar):** Communicate with Tushar in **Bengali (বাংলা)** in chat sessions. Storefront & Customer Dashboard UI text is in **English**.

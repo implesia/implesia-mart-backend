@@ -18,15 +18,35 @@ RESERVED_STORE_SLUGS: frozenset[str] = frozenset(
     {
         "admin",
         "api",
+        "assets",
+        "about-us",
+        "blogs",
+        "cart",
+        "checkout",
+        "contact-us",
         "dashboard",
         "dropshipper",
-        "seller",
-        "checkout",
-        "products",
+        "dropshipping",
+        "faqs",
+        "health",
+        "implesia",
         "login",
+        "media",
+        "metrics",
+        "order-status",
+        "preview",
+        "privacy-policy",
+        "products",
         "register",
         "s",
+        "search",
+        "seller",
+        "shipping-returns",
+        "static",
         "store",
+        "stores",
+        "sustainability",
+        "www",
     }
 )
 
@@ -167,6 +187,53 @@ class StoreSectionConfig(BaseModel):
     order: int = Field(default=0, ge=0, le=100)
 
 
+StorePublishBlockerCode = Literal[
+    "partner_not_approved",
+    "partner_suspended",
+    "plan_hold",
+    "no_products",
+    "shop_name_missing",
+    "shop_phone_missing",
+]
+
+
+class StorePublishBlocker(BaseModel):
+    code: StorePublishBlockerCode
+    message: str
+    message_bn: str
+
+
+class StorePublishReadiness(BaseModel):
+    can_publish: bool
+    is_published: bool
+    published_at: datetime | None = None
+    partner_status: str
+    active_products_count: int
+    blockers: list[StorePublishBlocker] = Field(default_factory=list)
+
+
+class AdminStoreDiagnosticRead(BaseModel):
+    """Read-only diagnostic explaining why a storefront slug is or is not publicly visible."""
+
+    query_slug: str | None = None
+    matched_by: Literal["store_slug", "slug_redirect", "profile_shop_slug", "profile_id", "none"]
+    store_exists: bool
+    store_slug: str | None = None
+    redirect_from_slug: str | None = None
+    is_published: bool
+    published_at: datetime | None = None
+    profile_exists: bool
+    profile_id: uuid.UUID | None = None
+    profile_status: str | None = None
+    profile_shop_name: str | None = None
+    profile_shop_slug: str | None = None
+    slug_mismatch: bool = False
+    active_products_count: int = 0
+    public_visible: bool = False
+    failing_conditions: list[str] = Field(default_factory=list)
+    public_url: str | None = None
+
+
 class DropshipperStoreRead(BaseModel):
     """Owner-facing store configuration. Masks meta_capi_token via has_meta_capi_token."""
 
@@ -175,6 +242,8 @@ class DropshipperStoreRead(BaseModel):
     profile_id: uuid.UUID
     slug: str
     is_published: bool
+    published_at: datetime | None = None
+    publish_readiness: StorePublishReadiness | None = None
     template_id: StoreTemplateId
     theme_config: StoreThemeConfig
     brand_config: StoreBrandConfig
@@ -396,6 +465,7 @@ class PublicStorefrontRead(BaseModel):
     gtm_id: str | None
     ga4_measurement_id: str | None
     tiktok_pixel_id: str | None
+    orders_on_hold: bool = False
     plan_features: PublicStorePlanFeatures = Field(default_factory=PublicStorePlanFeatures)
 
 
@@ -496,11 +566,23 @@ class PublicStoreOrderCreateRequest(PublicStoreOrderQuoteRequest):
     address: str = Field(min_length=4, max_length=400)
     note: str = Field(default="", max_length=500)
     tracking: OrderTracking | None = None
+    # Widget token for public storefront checkout & landing funnel. Blank is treated
+    # as missing. Verified via siteverify when TURNSTILE_SECRET_KEY is set (and
+    # fail-closed in production). Not stored.
+    turnstile_token: str | None = Field(default=None, max_length=2048)
 
     @field_validator("customer_name", "phone", "district", "area", "address", "note")
     @classmethod
     def _clean_public_order(cls, value: str) -> str:
         return clean_line(value, 500)
+
+    @field_validator("turnstile_token", mode="before")
+    @classmethod
+    def _turnstile_token(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        text = value.strip()
+        return text or None
 
 
 class PublicStoreOrderCreateResponse(BaseModel):

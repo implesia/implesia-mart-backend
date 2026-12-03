@@ -41,6 +41,21 @@ def customer_login_account_key(request: Request) -> str:
     return f"customer-login:{ident}"
 
 
+def password_reset_identifier_key(request: Request) -> str:
+    """One bucket per identifier on forgot-password so rotating IPs cannot spam one user."""
+    raw = _json_object(request)
+    ident = str(raw.get("identifier") or "").strip().lower()
+    if not ident:
+        return f"password-reset-ident:{_rate_limit_key(request)}"
+    # Normalize common BD phone formatting so +88017... and 017... share one bucket.
+    digits = "".join(ch for ch in ident if ch.isdigit())
+    if digits.startswith("8801") and len(digits) == 13:
+        ident = digits[2:]
+    elif digits.startswith("01") and len(digits) == 11 and "@" not in ident:
+        ident = digits
+    return f"password-reset-ident:{ident}"
+
+
 def refresh_account_key(request: Request) -> str:
     """One bucket per account named in a signed refresh token."""
     token = str(_json_object(request).get("refresh_token") or "")

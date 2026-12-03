@@ -274,6 +274,7 @@ class AdminPartner360Overview(BaseModel):
     store_slug: str | None
     store_url: str | None
     store_published: bool
+    store_published_at: datetime | None = None
     implesia_orders_count: int
     external_orders_count: int
     wholesale_revenue_generated_bdt: int

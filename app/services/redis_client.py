@@ -267,10 +267,7 @@ class AsyncRedisClient:
             except (RedisError, OSError) as exc:
                 self._warn_once(f"last_seen_mget_failed: {exc}")
 
-        return {
-            uid: self._parse_iso_datetime(self._mem_last_seen.get(uid))
-            for uid in unique_ids
-        }
+        return {uid: self._parse_iso_datetime(self._mem_last_seen.get(uid)) for uid in unique_ids}
 
     async def is_user_online(self, user_id: str) -> bool:
         key = f"{_PRESENCE_PREFIX}{user_id}"
@@ -527,6 +524,66 @@ class AsyncRedisClient:
         except (RedisError, OSError) as exc:
             self._warn_once(f"publish_failed: {exc}")
             return False
+
+    async def acquire_job_lock(
+        self,
+        job_name: str,
+        *,
+        ttl_seconds: int = 300,
+    ) -> tuple[str | None, str | None]:
+        """Acquire a distributed lock for a scheduled job.
+
+        Returns ``(lock_token, skip_reason)``:
+        - ``(token, None)`` when lock acquired.
+        - ``(None, "locked")`` when another worker holds the lock.
+        - ``(None, "redis_unavailable")`` when a real Redis URL is configured but Redis is down.
+        """
+        key = f"lock:job:{job_name}"
+        token = secrets.token_hex(16)
+
+        if not _is_memory_url(settings.redis_url):
+            if not self._connected or self._client is None:
+                connected = await self.connect()
+                if not connected or self._client is None:
+                    logger.warning("scheduler_job_skipped_redis_down", job_name=job_name)
+                    return None, "redis_unavailable"
+            try:
+                ok = await self._client.set(key, token, nx=True, ex=ttl_seconds)
+                if ok:
+                    return token, None
+                return None, "locked"
+            except (RedisError, OSError) as exc:
+                logger.warning(
+                    "scheduler_job_lock_redis_error",
+                    job_name=job_name,
+                    error=type(exc).__name__,
+                )
+                return None, "redis_unavailable"
+
+        # memory:// mode (local tests): atomic in-process lock dict
+        now = time.monotonic()
+        entry = self._mem_kv.get(key)
+        if entry is not None and entry[0] > now:
+            return None, "locked"
+        self._mem_kv[key] = (now + ttl_seconds, token)
+        return token, None
+
+    async def release_job_lock(self, job_name: str, token: str) -> None:
+        """Release a previously acquired job lock if we still own the token."""
+        key = f"lock:job:{job_name}"
+        if not _is_memory_url(settings.redis_url):
+            if self._connected and self._client is not None:
+                try:
+                    current = await self._client.get(key)
+                    if current == token:
+                        await self._client.delete(key)
+                except (RedisError, OSError):
+                    pass
+            return
+
+        entry = self._mem_kv.get(key)
+        if entry is not None and entry[1] == token:
+            self._mem_kv.pop(key, None)
 
 
 redis_client = AsyncRedisClient()

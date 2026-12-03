@@ -185,6 +185,7 @@ def _read(
     history: CustomerHistory | None = None,
     duplicate: bool = False,
     activity: list[OrderActivityRead] | None = None,
+    call_to_confirm_flag: bool = False,
 ) -> OrderRead:
     paid = effective_paid(order)
     return OrderRead(
@@ -246,6 +247,12 @@ def _read(
         order_number=order.number,
         analytics_event_id=purchase_event_id(order.number),
         dropshipper_id=order.dropshipper_id,
+        channel=order.channel,
+        fulfillment_owner=order.fulfillment_owner,
+        partner_fulfillment_status=order.partner_fulfillment_status,
+        call_to_confirm_flag=call_to_confirm_flag,
+        sent_to_implesia_at=order.sent_to_implesia_at,
+        forwarded_source=order.forwarded_source,
         dropship_wholesale_total=order.dropship_wholesale_total,
         dropship_profit_amount=order.dropship_profit_amount,
         dropship_platform_fee=order.dropship_platform_fee,
@@ -917,6 +924,27 @@ async def list_orders(
         conditions.append(status_clause)
     if query.origin is not None:
         conditions.append(Order.origin == query.origin)
+    if query.channel == "dropship":
+        conditions.append(or_(Order.dropshipper_id.is_not(None), Order.channel == "dropship"))
+    elif query.channel == "retail":
+        conditions.append(Order.dropshipper_id.is_(None))
+        conditions.append(or_(Order.channel.is_(None), Order.channel != "dropship"))
+    if query.shop and query.shop.strip():
+        shop_term = query.shop.strip()
+        try:
+            shop_uuid = uuid.UUID(shop_term)
+        except ValueError:
+            shop_uuid = None
+        if shop_uuid is not None:
+            conditions.append(Order.dropshipper_id == shop_uuid)
+        else:
+            conditions.append(
+                func.lower(func.coalesce(Order.white_label_shop_name, "")).like(
+                    _like(shop_term), escape="\\"
+                )
+            )
+    if query.partner_status is not None:
+        conditions.append(Order.partner_fulfillment_status == query.partner_status)
     if query.payment_method is not None:
         conditions.append(Order.payment_method == query.payment_method)
     if query.call_status is not None:
@@ -1001,12 +1029,34 @@ async def list_orders(
     status_counts = {status.value: 0 for status in OrderStatus}
     for status, count in counted.all():
         status_counts[str(status)] = int(count)
+    ds_user_ids = {o.dropshipper_id for o in rows if o.dropshipper_id is not None}
+    ds_delivered_map: dict[uuid.UUID, int] = {}
+    call_confirm_threshold = 0
+    if ds_user_ids:
+        from app.models.dropshipping import DropshipperProfile, DropshippingSettings
+
+        ds_settings = await db.get(DropshippingSettings, 1)
+        call_confirm_threshold = ds_settings.new_partner_call_confirm_orders if ds_settings else 3
+        ds_rows = (
+            await db.execute(
+                select(DropshipperProfile.user_id, DropshipperProfile.delivered_count).where(
+                    DropshipperProfile.user_id.in_(ds_user_ids)
+                )
+            )
+        ).all()
+        ds_delivered_map = {uid: int(cnt) for uid, cnt in ds_rows}
+
     return AdminOrderList(
         items=[
             _read(
                 order,
                 history=histories[order.id],
                 duplicate=order.id in duplicates,
+                call_to_confirm_flag=(
+                    order.dropshipper_id is not None
+                    and call_confirm_threshold > 0
+                    and ds_delivered_map.get(order.dropshipper_id, 0) < call_confirm_threshold
+                ),
             )
             for order in rows
         ],
@@ -1034,6 +1084,7 @@ async def list_new_orders(db: AsyncSession, query: NewOrderQuery) -> NewOrderFee
     """
     now = datetime.now(UTC)
     since = _as_utc(query.since) if query.since is not None else now - _NEW_ORDER_WINDOW
+    visible_at = func.coalesce(Order.sent_to_implesia_at, Order.created_at)
     rows = (
         await db.execute(
             select(
@@ -1043,9 +1094,22 @@ async def list_new_orders(db: AsyncSession, query: NewOrderQuery) -> NewOrderFee
                 Order.total,
                 Order.payment_method,
                 Order.created_at,
+                Order.sent_to_implesia_at,
             )
-            .where(Order.created_at > since, Order.created_at <= now)
-            .order_by(Order.created_at.desc(), Order.id.desc())
+            .where(
+                visible_at > since,
+                visible_at <= now,
+                or_(
+                    Order.dropshipper_id.is_(None),
+                    Order.partner_fulfillment_status.is_(None),
+                    Order.partner_fulfillment_status == "sent_to_implesia",
+                ),
+                or_(
+                    Order.fulfillment_owner.is_(None),
+                    Order.fulfillment_owner == "implesia",
+                ),
+            )
+            .order_by(visible_at.desc(), Order.id.desc())
             .limit(query.limit)
         )
     ).all()
@@ -1058,7 +1122,7 @@ async def list_new_orders(db: AsyncSession, query: NewOrderQuery) -> NewOrderFee
                 customer_name=str(row.customer_name),
                 total=int(row.total),
                 payment_method=row.payment_method,
-                created_at=_as_utc(row.created_at),
+                created_at=_as_utc(row.sent_to_implesia_at or row.created_at),
             )
             for row in rows
         ],
@@ -1609,5 +1673,15 @@ async def update_order(
     if status_changed_to is not None and payload.notify_customer:
         await notification_service.create_order_status_notification(
             db, loaded, status_changed_to, language=payload.notification_language
+        )
+    if (
+        status_changed_to is not None
+        and loaded.dropshipper_id is not None
+        and status_changed_to.lower() in {"confirmed", "packed", "shipped", "cancelled"}
+    ):
+        from app.services import dropship_notification_service
+
+        await dropship_notification_service.notify_partner_order_status(
+            db, loaded, status_changed_to, commit=True
         )
     return await present(db, loaded, with_activity=True)

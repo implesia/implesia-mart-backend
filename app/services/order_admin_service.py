@@ -607,6 +607,15 @@ async def bulk_status(
                 target,
                 language=payload.notification_language,
             )
+    if target.lower() in {"confirmed", "packed", "shipped", "cancelled"}:
+        from app.services import dropship_notification_service
+
+        for order_id in changed_ids:
+            loaded_order = await order_service._load(db, order_id)
+            if loaded_order.dropshipper_id is not None:
+                await dropship_notification_service.notify_partner_order_status(
+                    db, loaded_order, target, commit=True
+                )
     return BulkStatusResult(results=results)
 
 
@@ -706,6 +715,11 @@ async def print_data(db: AsyncSession, ids: list[uuid.UUID]) -> PrintData:
         if order is None:
             missing.append(order_id)
             continue
+        if order.partner_fulfillment_status in ("pending_partner", "self_fulfilled") or (
+            order.fulfillment_owner == "partner"
+        ):
+            missing.append(order_id)
+            continue
         paid = order_service.effective_paid(order)
         origin = order.origin if order.origin in {"online", "offline"} else "online"
         orders.append(
@@ -758,6 +772,65 @@ async def ready_to_pack(db: AsyncSession, query: AdminOrderQuery) -> AdminOrderL
     """
     scoped = query.model_copy(update={"status": OrderStatus.CONFIRMED, "scope": "all"})
     return await order_service.list_orders(db, scoped, ready_to_pack_only=True)
+
+
+async def forward_to_implesia(
+    db: AsyncSession,
+    order_id: uuid.UUID,
+    *,
+    actor: User,
+    background: BackgroundTasks | None = None,
+) -> OrderRead:
+    """Admin override to forward a pending_partner dropship order to Implesia (audited)."""
+    from app.services import dropship_routing_service
+
+    order = await order_service._load(db, order_id)
+    if order.dropshipper_id is None:
+        raise UnprocessableError("Only dropship orders can be forwarded to Implesia")
+    if (order.fulfillment_owner or "implesia") != "implesia":
+        raise UnprocessableError("Self-fulfilled external orders cannot be forwarded to Implesia")
+    if order.partner_fulfillment_status == "sent_to_implesia":
+        return await order_service.get_order(db, order_id)
+    if order.status in (OrderStatus.CANCELLED.value, OrderStatus.RETURNED.value):
+        raise UnprocessableError("Cancelled or returned orders cannot be forwarded to Implesia")
+
+    now = datetime.now(UTC)
+    order.partner_fulfillment_status = "sent_to_implesia"
+    order.sent_to_implesia_at = now
+    order.forwarded_source = "admin"
+    order_service.log_activity(
+        db,
+        order.id,
+        actor.id,
+        ActivityAction.STATUS_CHANGED.value,
+        f"Admin forwarded dropship order to Implesia ({order.white_label_shop_name or ''})".strip(),
+        {
+            "partner_fulfillment_status": "sent_to_implesia",
+            "forwarded_by": "admin",
+            "forwarded_at": now.isoformat(),
+        },
+    )
+    await audit_service.record(
+        db,
+        actor_id=actor.id,
+        action=AuditAction.ORDER_FORWARDED_TO_IMPLESIA,
+        target_type="order",
+        target_id=str(order.id),
+        metadata={
+            "order_number": order.number,
+            "dropshipper_id": str(order.dropshipper_id),
+            "forwarded_by": "admin",
+        },
+    )
+    await db.commit()
+    loaded = await order_service._load(db, order_id)
+    await dropship_routing_service.notify_implesia_dropship_order(
+        db,
+        background,
+        loaded,
+        source="admin",
+    )
+    return await order_service.get_order(db, order_id)
 
 
 async def _period(db: AsyncSession, start: datetime, end: datetime, dialect: str) -> PeriodTotals:

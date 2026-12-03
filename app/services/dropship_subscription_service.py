@@ -1,4 +1,4 @@
-"""Phase 39 SaaS subscriptions: auto-renew, 7/3/1-day warnings, 3-day grace & soft downgrade."""
+"""Phase 39 + 4A SaaS subscriptions: dynamic plans, launch mode, history, grace & soft downgrade."""
 
 from __future__ import annotations
 
@@ -20,16 +20,21 @@ from app.core.exceptions import (
 from app.models.audit_event import AuditAction
 from app.models.dropshipper_hybrid import DropshipperExternalProduct
 from app.models.dropshipper_subscription import (
+    AccountEventActorType,
+    AccountEventType,
     BillingCycle,
     DropshipperPlan,
     DropshipperPlanPaymentRequest,
     DropshipperSubscription,
     PlanPaymentStatus,
+    SubscriptionPeriodMethod,
+    SubscriptionPeriodStatus,
     SubscriptionStatus,
 )
 from app.models.dropshipping import (
     DropshipperProfile,
     DropshipperWalletTransaction,
+    DropshippingSettings,
     WalletBucket,
     WalletEntryType,
 )
@@ -37,18 +42,22 @@ from app.models.order import Order, OrderOrigin
 from app.models.user import User
 from app.schemas.dropshipper_subscription import (
     AdminDropshipperPlanUpdate,
+    AdminGrantSubscriptionRequest,
+    DropshipperAccountEventRead,
     DropshipperPlanListResponse,
     DropshipperPlanRead,
+    DropshipperSubscriptionPeriodRead,
     DropshipperSubscriptionRead,
     DropshipperSubscriptionUsage,
     EffectivePlanResponse,
     ManualPlanPaymentCreateRequest,
+    PartnerHistoryResponse,
     PlanPaymentRequestListResponse,
     PlanPaymentRequestRead,
     PublicStorePlanFeatures,
     SubscribeWalletRequest,
 )
-from app.services import audit_service, notification_service, public_cache
+from app.services import audit_service, dropship_history_service, notification_service, public_cache
 
 GRACE_DAYS = 3
 
@@ -56,57 +65,86 @@ _DEFAULT_PLANS = (
     {
         "slug": "starter",
         "name": "Starter",
+        "name_bn": "স্টার্টার",
         "description": (
             "Free forever for Implesia Mart dropshipping with essential storefront tools."
         ),
+        "description_bn": ("ইমপ্লেসিয়া মার্ট ড্রপশিপিংয়ের জন্য আজীবন ফ্রি, প্রয়োজনীয় স্টোরফ্রন্ট টুলসহ।"),
         "monthly_price": 0,
         "yearly_price": 0,
+        "monthly_price_tbd": False,
+        "yearly_price_tbd": False,
         "max_external_products": 5,
         "max_monthly_offline_orders": 30,
+        "max_templates": 1,
         "allow_landing_funnel": False,
         "allow_incomplete_recovery": False,
         "allow_capi_and_gtm": False,
+        "allow_ad_profit_analytics": False,
         "allow_custom_domain": False,
         "allow_own_courier_api": False,
+        "allow_priority_support": False,
         "hide_powered_by": False,
+        "is_public": True,
+        "highlight_badge": None,
         "is_active": True,
         "sort_order": 1,
     },
     {
         "slug": "growth",
         "name": "Growth",
+        "name_bn": "গ্রোথ",
         "description": (
             "High-converting landing funnels, incomplete checkout recovery, Meta CAPI & GTM."
         ),
+        "description_bn": ("হাই-কনভার্টিং ল্যান্ডিং ফানেল, অসম্পূর্ণ চেকআউট রিকভারি, মেটা CAPI ও GTM।"),
         "monthly_price": 499,
         "yearly_price": 4990,
+        "monthly_price_tbd": False,
+        "yearly_price_tbd": False,
         "max_external_products": 100,
         "max_monthly_offline_orders": None,
+        "max_templates": None,
         "allow_landing_funnel": True,
         "allow_incomplete_recovery": True,
         "allow_capi_and_gtm": True,
+        "allow_ad_profit_analytics": True,
         "allow_custom_domain": False,
         "allow_own_courier_api": False,
+        "allow_priority_support": False,
         "hide_powered_by": True,
+        "is_public": True,
+        "highlight_badge": "Popular",
         "is_active": True,
         "sort_order": 2,
     },
     {
         "slug": "business",
         "name": "Business",
+        "name_bn": "বিজনেস",
         "description": (
             "Unlimited external products, custom domain, own courier API & full white-label."
         ),
+        "description_bn": (
+            "আনলিমিটেড এক্সটার্নাল প্রোডাক্ট, কাস্টম ডোমেইন, নিজস্ব কুরিয়ার API ও সম্পূর্ণ হোয়াইট-লেবেল।"
+        ),
         "monthly_price": 999,
         "yearly_price": 9990,
+        "monthly_price_tbd": False,
+        "yearly_price_tbd": False,
         "max_external_products": None,
         "max_monthly_offline_orders": None,
+        "max_templates": None,
         "allow_landing_funnel": True,
         "allow_incomplete_recovery": True,
         "allow_capi_and_gtm": True,
+        "allow_ad_profit_analytics": True,
         "allow_custom_domain": True,
         "allow_own_courier_api": True,
+        "allow_priority_support": True,
         "hide_powered_by": True,
+        "is_public": True,
+        "highlight_badge": "Pro",
         "is_active": True,
         "sort_order": 3,
     },
@@ -129,8 +167,49 @@ def _plan_price(plan: DropshipperPlan, billing_cycle: str) -> int:
     return plan.yearly_price if billing_cycle == BillingCycle.YEARLY.value else plan.monthly_price
 
 
+def _is_price_tbd(plan: DropshipperPlan, billing_cycle: str) -> bool:
+    return (
+        plan.yearly_price_tbd
+        if billing_cycle == BillingCycle.YEARLY.value
+        else plan.monthly_price_tbd
+    )
+
+
 def _period_delta(billing_cycle: str) -> timedelta:
     return timedelta(days=365) if billing_cycle == BillingCycle.YEARLY.value else timedelta(days=30)
+
+
+def is_launch_free_active(settings: DropshippingSettings, now: datetime) -> bool:
+    if settings.launch_free_mode:
+        return True
+    return settings.launch_free_ends_at is not None and now < _utc(settings.launch_free_ends_at)
+
+
+async def _get_settings(db: AsyncSession) -> DropshippingSettings:
+    settings = await db.get(DropshippingSettings, 1)
+    if settings is None:
+        settings = DropshippingSettings(id=1)
+        db.add(settings)
+        await db.flush()
+    return settings
+
+
+def _apply_launch_free_overlay(plan_read: DropshipperPlanRead) -> DropshipperPlanRead:
+    return plan_read.model_copy(
+        update={
+            "max_external_products": None,
+            "max_monthly_offline_orders": None,
+            "max_templates": None,
+            "allow_landing_funnel": True,
+            "allow_incomplete_recovery": True,
+            "allow_capi_and_gtm": True,
+            "allow_ad_profit_analytics": True,
+            "allow_custom_domain": True,
+            "allow_own_courier_api": True,
+            "allow_priority_support": True,
+            "hide_powered_by": True,
+        }
+    )
 
 
 def _to_plan_read(plan: DropshipperPlan) -> DropshipperPlanRead:
@@ -138,18 +217,28 @@ def _to_plan_read(plan: DropshipperPlan) -> DropshipperPlanRead:
         id=plan.id,
         slug=plan.slug,
         name=plan.name,
+        name_bn=plan.name_bn,
         description=plan.description,
-        monthly_price=plan.monthly_price,
-        yearly_price=plan.yearly_price,
+        description_bn=plan.description_bn,
+        monthly_price=None if plan.monthly_price_tbd else plan.monthly_price,
+        yearly_price=None if plan.yearly_price_tbd else plan.yearly_price,
+        monthly_price_tbd=plan.monthly_price_tbd,
+        yearly_price_tbd=plan.yearly_price_tbd,
         max_external_products=plan.max_external_products,
         max_monthly_offline_orders=plan.max_monthly_offline_orders,
+        max_templates=plan.max_templates,
         allow_landing_funnel=plan.allow_landing_funnel,
         allow_incomplete_recovery=plan.allow_incomplete_recovery,
         allow_capi_and_gtm=plan.allow_capi_and_gtm,
+        allow_ad_profit_analytics=plan.allow_ad_profit_analytics,
         allow_custom_domain=plan.allow_custom_domain,
         allow_own_courier_api=plan.allow_own_courier_api,
+        allow_priority_support=plan.allow_priority_support,
         hide_powered_by=plan.hide_powered_by,
+        is_public=plan.is_public,
+        highlight_badge=plan.highlight_badge,
         is_active=plan.is_active,
+        is_price_tbd=bool(getattr(plan, "is_price_tbd", False)),
         sort_order=plan.sort_order,
     )
 
@@ -169,6 +258,8 @@ def _to_sub_read(sub: DropshipperSubscription) -> DropshipperSubscriptionRead:
         warned_7d_at=sub.warned_7d_at,
         warned_3d_at=sub.warned_3d_at,
         warned_1d_at=sub.warned_1d_at,
+        order_hold_active=sub.order_hold_active,
+        order_hold_started_at=sub.order_hold_started_at,
     )
 
 
@@ -188,6 +279,15 @@ def _to_payment_read(req: DropshipperPlanPaymentRequest) -> PlanPaymentRequestRe
         admin_note=req.admin_note,
         processed_at=req.processed_at,
         created_at=req.created_at,
+    )
+
+
+def _is_paid_plan(plan: DropshipperPlan) -> bool:
+    return (
+        plan.monthly_price > 0
+        or plan.yearly_price > 0
+        or plan.monthly_price_tbd
+        or plan.yearly_price_tbd
     )
 
 
@@ -218,13 +318,36 @@ async def _get_starter_plan(db: AsyncSession) -> DropshipperPlan:
 
 async def list_public_plans(db: AsyncSession) -> DropshipperPlanListResponse:
     plans = await ensure_default_plans(db)
-    active = [p for p in plans if p.is_active]
-    return DropshipperPlanListResponse(items=[_to_plan_read(p) for p in active])
+    settings = await _get_settings(db)
+    now_dt = datetime.now(UTC)
+    launch_active = is_launch_free_active(settings, now_dt)
+
+    visible = [p for p in plans if p.is_active and p.is_public]
+    if settings.launch_free_mode:
+        visible = [p for p in visible if not _is_paid_plan(p)]
+
+    return DropshipperPlanListResponse(
+        items=[_to_plan_read(p) for p in visible],
+        launch_free_mode=settings.launch_free_mode,
+        launch_free_active=launch_active,
+        launch_free_ends_at=settings.launch_free_ends_at,
+        launch_notice_days=settings.launch_notice_days,
+        subscription_grace_days=settings.subscription_grace_days,
+    )
 
 
 async def list_admin_plans(db: AsyncSession) -> DropshipperPlanListResponse:
     plans = await ensure_default_plans(db)
-    return DropshipperPlanListResponse(items=[_to_plan_read(p) for p in plans])
+    settings = await _get_settings(db)
+    now_dt = datetime.now(UTC)
+    return DropshipperPlanListResponse(
+        items=[_to_plan_read(p) for p in plans],
+        launch_free_mode=settings.launch_free_mode,
+        launch_free_active=is_launch_free_active(settings, now_dt),
+        launch_free_ends_at=settings.launch_free_ends_at,
+        launch_notice_days=settings.launch_notice_days,
+        subscription_grace_days=settings.subscription_grace_days,
+    )
 
 
 async def admin_update_plan(
@@ -239,13 +362,29 @@ async def admin_update_plan(
         raise NotFoundError("Subscription plan not found")
 
     data = payload.model_dump(exclude_unset=True)
+
+    # Keep underlying NOT NULL integer columns intact while allowing null price -> TBD flag
+    if "monthly_price" in data:
+        if data["monthly_price"] is None:
+            data.pop("monthly_price")
+            data.setdefault("monthly_price_tbd", True)
+        elif "monthly_price_tbd" not in data:
+            data["monthly_price_tbd"] = False
+
+    if "yearly_price" in data:
+        if data["yearly_price"] is None:
+            data.pop("yearly_price")
+            data.setdefault("yearly_price_tbd", True)
+        elif "yearly_price_tbd" not in data:
+            data["yearly_price_tbd"] = False
+
     for field, val in data.items():
         setattr(plan, field, val)
 
     await audit_service.record(
         db,
         actor_id=actor.id,
-        action=AuditAction.DROPSHIPPING_SETTINGS_UPDATED,
+        action=AuditAction.DROPSHIPPER_PLAN_UPDATED,
         target_type="dropshipper_plan",
         target_id=plan.id,
         metadata={"plan_slug": plan.slug, **data},
@@ -298,10 +437,41 @@ async def resolve_effective_plan(
     *,
     now: datetime | None = None,
 ) -> EffectivePlanResponse:
-    """Resolve effective plan with 7/3/1d warnings, wallet auto-renew, 3d grace & soft downgrade."""
+    """Resolve effective plan with launch mode, unified reminders, wallet auto-renew,
+    grace period, account history and the configured post-grace expiry policy."""
+    from app.services import dropship_expiry_service
+
     starter = await _get_starter_plan(db)
+    settings = await _get_settings(db)
     usage = await _usage_counts(db, dropshipper_id)
     now_dt = _utc(now) if now is not None else datetime.now(UTC)
+    grace_days = max(0, settings.subscription_grace_days)
+    launch_active = is_launch_free_active(settings, now_dt)
+
+    def _finish(
+        plan_read: DropshipperPlanRead,
+        sub_read: DropshipperSubscriptionRead | None,
+        in_grace: bool,
+        days_rem: int | None,
+        *,
+        hold_active: bool = False,
+        hold_started_at: datetime | None = None,
+    ) -> EffectivePlanResponse:
+        final_plan = _apply_launch_free_overlay(plan_read) if launch_active else plan_read
+        return EffectivePlanResponse(
+            plan=final_plan,
+            subscription=sub_read,
+            in_grace_period=in_grace,
+            days_remaining=days_rem,
+            usage=usage,
+            order_hold_active=hold_active,
+            order_hold_started_at=hold_started_at if hold_active else None,
+            subscription_expiry_policy=settings.subscription_expiry_policy,
+            launch_free_mode=settings.launch_free_mode,
+            launch_free_active=launch_active,
+            launch_free_ends_at=settings.launch_free_ends_at,
+            subscription_grace_days=grace_days,
+        )
 
     sub = (
         await db.execute(
@@ -312,93 +482,34 @@ async def resolve_effective_plan(
     ).scalar_one_or_none()
 
     if sub is None:
-        return EffectivePlanResponse(
-            plan=_to_plan_read(starter),
-            subscription=None,
-            in_grace_period=False,
-            days_remaining=None,
-            usage=usage,
-        )
+        return _finish(_to_plan_read(starter), None, False, None)
 
     plan = sub.plan
     renewal_price = _plan_price(plan, sub.billing_cycle)
-    if renewal_price <= 0 or sub.current_period_end is None:
-        return EffectivePlanResponse(
-            plan=_to_plan_read(plan),
-            subscription=_to_sub_read(sub),
-            in_grace_period=False,
-            days_remaining=None,
-            usage=usage,
-        )
+    if (renewal_price <= 0 and plan.slug == "starter") or sub.current_period_end is None:
+        return _finish(_to_plan_read(plan), _to_sub_read(sub), False, None)
 
     period_end = _utc(sub.current_period_end)
-    dirty = False
 
-    # Case A: Active period — emit 7 / 3 / 1-day renewal warnings once each
+    # Case A: Active period — delegate to shared lifecycle evaluator so nothing is sent twice
     if now_dt <= period_end:
         rem_sec = (period_end - now_dt).total_seconds()
         days_rem = max(1, int((rem_sec + 86399) // 86400))
-
-        if days_rem <= 1 and sub.warned_1d_at is None:
-            sub.warned_1d_at = now_dt
-            dirty = True
-            await notification_service.create_dropshipper_notification(
-                db,
-                dropshipper_id,
-                title=f"{plan.name} Plan Expires Tomorrow",
-                message=(
-                    f"Your {plan.name} plan expires in 1 day — renew to keep Pro features active."
-                ),
-                notif_type="dropshipper_subscription",
-                url="/dropshipper/billing",
-            )
-        elif 1 < days_rem <= 3 and sub.warned_3d_at is None:
-            sub.warned_3d_at = now_dt
-            dirty = True
-            await notification_service.create_dropshipper_notification(
-                db,
-                dropshipper_id,
-                title=f"{plan.name} Plan Expiring in {days_rem} Days",
-                message=(
-                    f"Your {plan.name} plan expires in {days_rem} days — "
-                    "renew to keep Pro features active."
-                ),
-                notif_type="dropshipper_subscription",
-                url="/dropshipper/billing",
-            )
-        elif 3 < days_rem <= 7 and sub.warned_7d_at is None:
-            sub.warned_7d_at = now_dt
-            dirty = True
-            await notification_service.create_dropshipper_notification(
-                db,
-                dropshipper_id,
-                title=f"{plan.name} Plan Expiring in {days_rem} Days",
-                message=(
-                    f"Your {plan.name} plan expires in {days_rem} days — "
-                    "renew to keep Pro features active."
-                ),
-                notif_type="dropshipper_subscription",
-                url="/dropshipper/billing",
-            )
-
+        res = await dropship_expiry_service.evaluate_subscription_lifecycle(
+            db, sub, settings, now=now_dt
+        )
+        dirty = res["reminders_sent"] > 0
         if sub.status != SubscriptionStatus.ACTIVE.value:
             sub.status = SubscriptionStatus.ACTIVE.value
             dirty = True
-
         if dirty:
             await db.commit()
             await db.refresh(sub)
 
-        return EffectivePlanResponse(
-            plan=_to_plan_read(plan),
-            subscription=_to_sub_read(sub),
-            in_grace_period=False,
-            days_remaining=days_rem,
-            usage=usage,
-        )
+        return _finish(_to_plan_read(plan), _to_sub_read(sub), False, days_rem)
 
-    # Case B: Past current_period_end — attempt atomic wallet auto-renew first
-    if sub.auto_renew:
+    # Case B: Past current_period_end — attempt atomic wallet auto-renew first (if priced & active)
+    if sub.auto_renew and renewal_price > 0 and not _is_price_tbd(plan, sub.billing_cycle):
         profile = await _lock_profile(db, dropshipper_id)
         if profile is not None and profile.available_balance >= renewal_price:
             idem = f"sub_renew:{sub.id}:{period_end.date().isoformat()}"
@@ -418,11 +529,39 @@ async def resolve_effective_plan(
                     new_end = now_dt + _period_delta(sub.billing_cycle)
                     sub.current_period_start = now_dt
                     sub.current_period_end = new_end
-                    sub.grace_ends_at = new_end + timedelta(days=GRACE_DAYS)
+                    sub.grace_ends_at = new_end + timedelta(days=grace_days)
                     sub.status = SubscriptionStatus.ACTIVE.value
                     sub.warned_7d_at = None
                     sub.warned_3d_at = None
                     sub.warned_1d_at = None
+                    await dropship_expiry_service.release_order_hold_if_active(
+                        db, sub, actor_type="system", reason="Auto-renewed from wallet"
+                    )
+                await dropship_history_service.record_subscription_period(
+                    db,
+                    dropshipper_id=dropshipper_id,
+                    plan_id=plan.id,
+                    billing_cycle=sub.billing_cycle,
+                    period_start=now_dt,
+                    period_end=new_end,
+                    amount=renewal_price,
+                    payment_method=SubscriptionPeriodMethod.WALLET,
+                    payment_reference=idem,
+                    status=SubscriptionPeriodStatus.ACTIVE,
+                    reason="Auto-renewed from wallet",
+                )
+                await dropship_history_service.record_account_event(
+                    db,
+                    dropshipper_id=dropshipper_id,
+                    event_type=AccountEventType.PLAN_AUTO_RENEWED,
+                    actor_type=AccountEventActorType.SYSTEM,
+                    plan_id=plan.id,
+                    amount=renewal_price,
+                    method=SubscriptionPeriodMethod.WALLET.value,
+                    reference=idem,
+                    status=SubscriptionStatus.ACTIVE.value,
+                    metadata={"billing_cycle": sub.billing_cycle, "plan_slug": plan.slug},
+                )
                 await notification_service.create_dropshipper_notification(
                     db,
                     dropshipper_id,
@@ -437,46 +576,72 @@ async def resolve_effective_plan(
                 await db.commit()
                 await db.refresh(sub)
                 new_days = max(1, int(((new_end - now_dt).total_seconds() + 86399) // 86400))
-                return EffectivePlanResponse(
-                    plan=_to_plan_read(plan),
-                    subscription=_to_sub_read(sub),
-                    in_grace_period=False,
-                    days_remaining=new_days,
-                    usage=usage,
-                )
+                return _finish(_to_plan_read(plan), _to_sub_read(sub), False, new_days)
             except IntegrityError:
                 pass
 
-    # Case C: 3-Day Grace Period (features remain active with banner)
+    # Case C & D: Grace period or past grace -> unified lifecycle evaluator (notices + optional
+    # hold) plus append-only account history for every status transition.
+    prev_status = sub.status
+    await dropship_expiry_service.evaluate_subscription_lifecycle(db, sub, settings, now=now_dt)
     grace_end = (
-        _utc(sub.grace_ends_at) if sub.grace_ends_at else period_end + timedelta(days=GRACE_DAYS)
+        _utc(sub.grace_ends_at) if sub.grace_ends_at else period_end + timedelta(days=grace_days)
     )
-    if now_dt <= grace_end:
-        if sub.status != SubscriptionStatus.GRACE.value:
-            sub.status = SubscriptionStatus.GRACE.value
+    in_grace = now_dt <= grace_end
+    target_status = SubscriptionStatus.GRACE.value if in_grace else SubscriptionStatus.EXPIRED.value
+    if sub.status != target_status:
+        sub.status = target_status
+        if in_grace:
             sub.grace_ends_at = grace_end
-            await db.commit()
-            await db.refresh(sub)
-        return EffectivePlanResponse(
-            plan=_to_plan_read(plan),
-            subscription=_to_sub_read(sub),
-            in_grace_period=True,
-            days_remaining=0,
-            usage=usage,
-        )
+    if prev_status != sub.status:
+        if in_grace:
+            await dropship_history_service.record_account_event(
+                db,
+                dropshipper_id=dropshipper_id,
+                event_type=AccountEventType.GRACE_STARTED,
+                actor_type=AccountEventActorType.SYSTEM,
+                plan_id=plan.id,
+                status=SubscriptionStatus.GRACE.value,
+                metadata={
+                    "plan_slug": plan.slug,
+                    "grace_ends_at": grace_end.isoformat(),
+                    "grace_days": grace_days,
+                },
+            )
+        else:
+            await dropship_history_service.record_account_event(
+                db,
+                dropshipper_id=dropshipper_id,
+                event_type=AccountEventType.EXPIRED,
+                actor_type=AccountEventActorType.SYSTEM,
+                plan_id=plan.id,
+                status=SubscriptionStatus.EXPIRED.value,
+                metadata={"plan_slug": plan.slug},
+            )
+            await dropship_history_service.record_account_event(
+                db,
+                dropshipper_id=dropshipper_id,
+                event_type=AccountEventType.DOWNGRADED,
+                actor_type=AccountEventActorType.SYSTEM,
+                plan_id=starter.id,
+                status=SubscriptionStatus.ACTIVE.value,
+                reason="Soft downgrade to Starter after grace period",
+                metadata={"from_plan_slug": plan.slug, "to_plan_slug": starter.slug},
+            )
+    await db.commit()
+    await db.refresh(sub)
 
-    # Case D: Past Grace Period -> Soft Downgrade to Starter (Free)
-    if sub.status != SubscriptionStatus.EXPIRED.value:
-        sub.status = SubscriptionStatus.EXPIRED.value
-        await db.commit()
-        await db.refresh(sub)
+    if in_grace:
+        return _finish(_to_plan_read(plan), _to_sub_read(sub), True, 0)
 
-    return EffectivePlanResponse(
-        plan=_to_plan_read(starter),
-        subscription=_to_sub_read(sub),
-        in_grace_period=False,
-        days_remaining=0,
-        usage=usage,
+    hold_active = bool(sub.order_hold_active) and not settings.launch_free_mode
+    return _finish(
+        _to_plan_read(starter),
+        _to_sub_read(sub),
+        False,
+        0,
+        hold_active=hold_active,
+        hold_started_at=sub.order_hold_started_at,
     )
 
 
@@ -497,10 +662,21 @@ async def _activate_subscription(
     plan: DropshipperPlan,
     billing_cycle: str,
     auto_renew: bool,
-) -> DropshipperSubscription:
+    actor_type: str = "partner",
+    actor_user_id: uuid.UUID | None = None,
+    duration_days: int | None = None,
+) -> tuple[DropshipperSubscription, AccountEventType, datetime, datetime]:
+    """Upsert current subscription pointer and return (sub, lifecycle_event_type, start, end)."""
+    from app.services import dropship_expiry_service
+
+    settings = await _get_settings(db)
+    grace_days = max(0, settings.subscription_grace_days)
     now = datetime.now(UTC)
-    period_end = now + _period_delta(billing_cycle)
-    grace_end = period_end + timedelta(days=GRACE_DAYS)
+    delta = (
+        timedelta(days=duration_days) if duration_days is not None else _period_delta(billing_cycle)
+    )
+    period_end = now + delta
+    grace_end = period_end + timedelta(days=grace_days)
 
     sub = await db.scalar(
         select(DropshipperSubscription).where(
@@ -508,6 +684,7 @@ async def _activate_subscription(
         )
     )
     if sub is None:
+        event_type = AccountEventType.PLAN_PURCHASED
         sub = DropshipperSubscription(
             dropshipper_id=dropshipper_id,
             plan_id=plan.id,
@@ -520,6 +697,10 @@ async def _activate_subscription(
         )
         db.add(sub)
     else:
+        if sub.plan_id == plan.id:
+            event_type = AccountEventType.PLAN_RENEWED
+        else:
+            event_type = AccountEventType.PLAN_CHANGED
         sub.plan_id = plan.id
         sub.billing_cycle = billing_cycle
         sub.status = SubscriptionStatus.ACTIVE.value
@@ -530,8 +711,15 @@ async def _activate_subscription(
         sub.warned_7d_at = None
         sub.warned_3d_at = None
         sub.warned_1d_at = None
+        await dropship_expiry_service.release_order_hold_if_active(
+            db,
+            sub,
+            actor_type=actor_type,
+            actor_user_id=actor_user_id,
+            reason="Subscription renewed or payment approved",
+        )
     await db.flush()
-    return sub
+    return sub, event_type, now, period_end
 
 
 async def subscribe_with_wallet(
@@ -544,11 +732,18 @@ async def subscribe_with_wallet(
     if plan is None or not plan.is_active:
         raise NotFoundError("Selected subscription plan not found")
 
+    if _is_price_tbd(plan, payload.billing_cycle):
+        raise UnprocessableError(
+            "Pricing for this plan is coming soon and cannot be purchased yet",
+            code="plan_price_tbd",
+        )
+
     amount = _plan_price(plan, payload.billing_cycle)
     profile = await _lock_profile(db, user.id)
     if profile is None:
         raise PermissionDeniedError("Approved dropshipper profile required")
 
+    idem: str | None = None
     if amount > 0:
         if profile.available_balance < amount:
             raise UnprocessableError(
@@ -569,12 +764,37 @@ async def subscribe_with_wallet(
         )
         profile.available_balance -= amount
 
-    await _activate_subscription(
+    _sub, lifecycle_event, period_start, period_end = await _activate_subscription(
         db,
         dropshipper_id=user.id,
         plan=plan,
         billing_cycle=payload.billing_cycle,
         auto_renew=payload.auto_renew,
+    )
+    await dropship_history_service.record_subscription_period(
+        db,
+        dropshipper_id=user.id,
+        plan_id=plan.id,
+        billing_cycle=payload.billing_cycle,
+        period_start=period_start,
+        period_end=period_end,
+        amount=amount,
+        payment_method=SubscriptionPeriodMethod.WALLET,
+        payment_reference=idem,
+        status=SubscriptionPeriodStatus.ACTIVE,
+    )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=lifecycle_event,
+        actor_type=AccountEventActorType.PARTNER,
+        actor_user_id=user.id,
+        plan_id=plan.id,
+        amount=amount,
+        method=SubscriptionPeriodMethod.WALLET.value,
+        reference=idem,
+        status=SubscriptionStatus.ACTIVE.value,
+        metadata={"billing_cycle": payload.billing_cycle, "plan_slug": plan.slug},
     )
     await notification_service.create_dropshipper_notification(
         db,
@@ -597,6 +817,11 @@ async def create_manual_payment_request(
     plan = await db.get(DropshipperPlan, payload.plan_id)
     if plan is None or not plan.is_active:
         raise NotFoundError("Selected subscription plan not found")
+    if _is_price_tbd(plan, payload.billing_cycle):
+        raise UnprocessableError(
+            "Pricing for this plan is coming soon and cannot be purchased yet",
+            code="plan_price_tbd",
+        )
     amount = _plan_price(plan, payload.billing_cycle)
     if amount <= 0:
         raise UnprocessableError("Starter plan is free; no payment is required")
@@ -612,6 +837,24 @@ async def create_manual_payment_request(
         status=PlanPaymentStatus.PENDING.value,
     )
     db.add(req)
+    await db.flush()
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=AccountEventType.PLAN_PAYMENT_SUBMITTED,
+        actor_type=AccountEventActorType.PARTNER,
+        actor_user_id=user.id,
+        plan_id=plan.id,
+        amount=amount,
+        method=payload.payment_method,
+        reference=payload.transaction_id,
+        status=PlanPaymentStatus.PENDING.value,
+        metadata={
+            "payment_request_id": str(req.id),
+            "billing_cycle": payload.billing_cycle,
+            "plan_slug": plan.slug,
+        },
+    )
     await db.commit()
     loaded = (
         await db.execute(
@@ -620,6 +863,29 @@ async def create_manual_payment_request(
             .where(DropshipperPlanPaymentRequest.id == req.id)
         )
     ).scalar_one()
+    from app.services import dropship_notification_service
+
+    profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
+    )
+    shop_label = profile.shop_name if profile else user.full_name
+    await dropship_notification_service.notify_admin_dropship_event(
+        db,
+        event_type="plan_payment_submitted",
+        title=f"Plan Payment Submitted: ৳{loaded.amount} ({loaded.plan.name})",
+        body=(
+            f"{shop_label} submitted ৳{loaded.amount} for {loaded.plan.name} "
+            f"({loaded.billing_cycle}, TrxID: {loaded.transaction_id})."
+        ),
+        telegram_lines=[
+            f"Shop: {shop_label}",
+            f"Plan: {loaded.plan.name} ({loaded.billing_cycle})",
+            f"Amount: ৳{loaded.amount} via {loaded.payment_method}",
+            f"TrxID: {loaded.transaction_id}",
+        ],
+        admin_path="/admin/dropshipping/plans",
+        entity_id=str(loaded.id),
+    )
     return _to_payment_read(loaded)
 
 
@@ -649,6 +915,18 @@ async def update_auto_renew(
     if sub is None:
         raise NotFoundError("No active subscription found")
     sub.auto_renew = auto_renew
+    if not auto_renew:
+        await dropship_history_service.record_account_event(
+            db,
+            dropshipper_id=user.id,
+            event_type=AccountEventType.PLAN_CANCELLED,
+            actor_type=AccountEventActorType.PARTNER,
+            actor_user_id=user.id,
+            plan_id=sub.plan_id,
+            status=sub.status,
+            reason="Auto-renew disabled by partner",
+            metadata={"auto_renew": False},
+        )
     await db.commit()
     return await resolve_effective_plan(db, user.id)
 
@@ -693,23 +971,85 @@ async def admin_approve_plan_payment(
     req.processed_by = actor.id
     req.processed_at = datetime.now(UTC)
 
-    await _activate_subscription(
+    _sub, lifecycle_event, period_start, period_end = await _activate_subscription(
         db,
         dropshipper_id=req.dropshipper_id,
         plan=req.plan,
         billing_cycle=req.billing_cycle,
         auto_renew=True,
+        actor_type="admin",
+        actor_user_id=actor.id,
     )
-    await notification_service.create_dropshipper_notification(
+    await dropship_history_service.record_subscription_period(
         db,
-        req.dropshipper_id,
+        dropshipper_id=req.dropshipper_id,
+        plan_id=req.plan_id,
+        billing_cycle=req.billing_cycle,
+        period_start=period_start,
+        period_end=period_end,
+        amount=req.amount,
+        payment_method=req.payment_method,
+        payment_reference=req.transaction_id,
+        status=SubscriptionPeriodStatus.ACTIVE,
+        approved_by=actor.id,
+        reason=req.admin_note or None,
+    )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=req.dropshipper_id,
+        event_type=AccountEventType.PLAN_PAYMENT_APPROVED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        plan_id=req.plan_id,
+        amount=req.amount,
+        method=req.payment_method,
+        reference=req.transaction_id,
+        status=PlanPaymentStatus.APPROVED.value,
+        reason=req.admin_note or None,
+        metadata={
+            "payment_request_id": str(req.id),
+            "billing_cycle": req.billing_cycle,
+            "plan_slug": req.plan.slug,
+        },
+    )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=req.dropshipper_id,
+        event_type=lifecycle_event,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        plan_id=req.plan_id,
+        amount=req.amount,
+        method=req.payment_method,
+        reference=req.transaction_id,
+        status=SubscriptionStatus.ACTIVE.value,
+        reason=req.admin_note or None,
+        metadata={"billing_cycle": req.billing_cycle, "plan_slug": req.plan.slug},
+    )
+    from app.services import dropship_notification_service
+
+    partner_profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == req.dropshipper_id)
+    )
+    await dropship_notification_service.notify_partner_event(
+        db,
+        profile=partner_profile,
+        user_id=req.dropshipper_id,
+        category="money_payouts",
         title=f"{req.plan.name} Plan Payment Approved",
         message=(
             f"Your ৳{req.amount} payment (TrxID: {req.transaction_id}) was approved. "
             f"Your {req.plan.name} ({req.billing_cycle}) plan is now active!"
         ),
+        title_bn=f"{req.plan.name} প্ল্যান পেমেন্ট অনুমোদিত হয়েছে",
+        message_bn=(
+            f"আপনার ৳{req.amount} পেমেন্ট (TrxID: {req.transaction_id}) অনুমোদিত হয়েছে। "
+            f"আপনার {req.plan.name} ({req.billing_cycle}) প্ল্যান এখন সক্রিয়!"
+        ),
         notif_type="dropshipper_subscription",
         url="/dropshipper/billing",
+        is_money_event=True,
+        commit=False,
     )
     await audit_service.record(
         db,
@@ -758,13 +1098,40 @@ async def admin_reject_plan_payment(
     req.processed_by = actor.id
     req.processed_at = datetime.now(UTC)
 
-    await notification_service.create_dropshipper_notification(
+    await dropship_history_service.record_account_event(
         db,
-        req.dropshipper_id,
+        dropshipper_id=req.dropshipper_id,
+        event_type=AccountEventType.PLAN_PAYMENT_REJECTED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        plan_id=req.plan_id,
+        amount=req.amount,
+        method=req.payment_method,
+        reference=req.transaction_id,
+        status=PlanPaymentStatus.REJECTED.value,
+        reason=req.admin_note or None,
+        metadata={"payment_request_id": str(req.id), "plan_slug": req.plan.slug},
+    )
+    from app.services import dropship_notification_service
+
+    partner_profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == req.dropshipper_id)
+    )
+    await dropship_notification_service.notify_partner_event(
+        db,
+        profile=partner_profile,
+        user_id=req.dropshipper_id,
+        category="money_payouts",
         title="Plan Payment Rejected",
         message=f"Your plan payment (TrxID: {req.transaction_id}) was rejected: {req.admin_note}.",
+        title_bn="প্ল্যান পেমেন্ট বাতিল হয়েছে",
+        message_bn=(
+            f"আপনার প্ল্যান পেমেন্ট (TrxID: {req.transaction_id}) বাতিল করা হয়েছে: {req.admin_note}।"
+        ),
         notif_type="dropshipper_subscription",
         url="/dropshipper/billing",
+        is_money_event=True,
+        commit=False,
     )
     await audit_service.record(
         db,
@@ -787,3 +1154,162 @@ async def admin_reject_plan_payment(
         )
     ).scalar_one()
     return _to_payment_read(loaded)
+
+
+async def admin_grant_subscription(
+    db: AsyncSession,
+    *,
+    profile_id: uuid.UUID,
+    payload: AdminGrantSubscriptionRequest,
+    actor: User,
+) -> EffectivePlanResponse:
+    """Admin manually grants, extends, or changes a partner's subscription with audited reason."""
+    await ensure_default_plans(db)
+    profile = await db.get(DropshipperProfile, profile_id)
+    if profile is None:
+        raise NotFoundError("Dropshipper profile not found")
+
+    plan = await db.get(DropshipperPlan, payload.plan_id)
+    if plan is None:
+        raise NotFoundError("Subscription plan not found")
+
+    _sub, _evt, period_start, period_end = await _activate_subscription(
+        db,
+        dropshipper_id=profile.user_id,
+        plan=plan,
+        billing_cycle=payload.billing_cycle,
+        auto_renew=False,
+        actor_type="admin",
+        actor_user_id=actor.id,
+        duration_days=payload.duration_days,
+    )
+    await dropship_history_service.record_subscription_period(
+        db,
+        dropshipper_id=profile.user_id,
+        plan_id=plan.id,
+        billing_cycle=payload.billing_cycle,
+        period_start=period_start,
+        period_end=period_end,
+        amount=0,
+        payment_method=SubscriptionPeriodMethod.ADMIN_GRANT,
+        payment_reference=None,
+        status=SubscriptionPeriodStatus.ACTIVE,
+        approved_by=actor.id,
+        reason=payload.reason,
+    )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=profile.user_id,
+        event_type=AccountEventType.PLAN_GRANTED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        plan_id=plan.id,
+        amount=0,
+        method=SubscriptionPeriodMethod.ADMIN_GRANT.value,
+        status=SubscriptionStatus.ACTIVE.value,
+        reason=payload.reason,
+        metadata={
+            "profile_id": str(profile.id),
+            "plan_slug": plan.slug,
+            "billing_cycle": payload.billing_cycle,
+            "duration_days": payload.duration_days,
+        },
+    )
+    await audit_service.record(
+        db,
+        actor_id=actor.id,
+        action=AuditAction.DROPSHIPPER_PLAN_GRANTED,
+        target_type="dropshipper_profile",
+        target_id=profile.id,
+        metadata={
+            "dropshipper_id": str(profile.user_id),
+            "plan_id": str(plan.id),
+            "plan_slug": plan.slug,
+            "billing_cycle": payload.billing_cycle,
+            "duration_days": payload.duration_days,
+            "reason": payload.reason,
+        },
+    )
+    await notification_service.create_dropshipper_notification(
+        db,
+        profile.user_id,
+        title=f"{plan.name} Plan Granted",
+        message=(
+            f"Admin granted you the {plan.name} plan for {payload.duration_days} days. "
+            f"Reason: {payload.reason}"
+        ),
+        notif_type="dropshipper_subscription",
+        url="/dropshipper/billing",
+    )
+    await db.commit()
+    return await resolve_effective_plan(db, profile.user_id)
+
+
+async def get_partner_history_response(
+    db: AsyncSession,
+    *,
+    dropshipper_id: uuid.UUID,
+    event_type: str | None = None,
+) -> PartnerHistoryResponse:
+    periods, events, plans_by_id, users_by_id = await dropship_history_service.get_partner_history(
+        db, dropshipper_id=dropshipper_id, event_type=event_type
+    )
+
+    def _actor_label(uid: uuid.UUID | None) -> str | None:
+        if uid is None:
+            return None
+        u = users_by_id.get(uid)
+        if u is None:
+            return None
+        return u.full_name or u.email or u.phone
+
+    period_reads: list[DropshipperSubscriptionPeriodRead] = []
+    for p in periods:
+        pl = plans_by_id.get(p.plan_id)
+        period_reads.append(
+            DropshipperSubscriptionPeriodRead(
+                id=p.id,
+                dropshipper_id=p.dropshipper_id,
+                plan_id=p.plan_id,
+                plan_slug=pl.slug if pl else "unknown",
+                plan_name=pl.name if pl else "Unknown",
+                plan_name_bn=pl.name_bn if pl else "",
+                billing_cycle=p.billing_cycle,
+                period_start=p.period_start,
+                period_end=p.period_end,
+                amount=p.amount,
+                payment_method=p.payment_method,
+                payment_reference=p.payment_reference,
+                status=p.status,
+                approved_by=p.approved_by,
+                approved_by_name=_actor_label(p.approved_by),
+                reason=p.reason,
+                created_at=p.created_at,
+            )
+        )
+
+    event_reads: list[DropshipperAccountEventRead] = []
+    for e in events:
+        pl = plans_by_id.get(e.plan_id) if e.plan_id else None
+        event_reads.append(
+            DropshipperAccountEventRead(
+                id=e.id,
+                dropshipper_id=e.dropshipper_id,
+                event_type=e.event_type,
+                actor_type=e.actor_type,
+                actor_user_id=e.actor_user_id,
+                actor_name=_actor_label(e.actor_user_id),
+                occurred_at=e.occurred_at,
+                plan_id=e.plan_id,
+                plan_slug=pl.slug if pl else None,
+                plan_name=pl.name if pl else None,
+                amount=e.amount,
+                method=e.method,
+                reference=e.reference,
+                status=e.status,
+                reason=e.reason,
+                metadata=e.event_metadata or {},
+            )
+        )
+
+    return PartnerHistoryResponse(periods=period_reads, events=event_reads)
