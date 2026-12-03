@@ -64,6 +64,15 @@ Code: `app/models/dropshipping.py`, `app/schemas/dropshipping.py`, `app/services
 - `dropshipping_settings.show_home_dual_strip` (default `true`) controls whether the storefront home page displays the two-part retail/dropshipping strip below the hero. Admin updates are audited and invalidate `pub:dropshipping:settings`.
 - `dropshipping_settings.approval_review_time_bn` and `approval_review_time_en` are returned in public and partner settings so the apply pending screen displays live admin-configured review expectations.
 
+## Admin dropshipping automation & risk controls (Phase 6A)
+
+Code: `app/services/dropship_admin_automation_service.py`, `app/api/v1/endpoints/admin_dropshipping.py`, `app/services/dropshipping_service.py`, `app/services/order_service.py`.
+
+- **Bulk pricing rules & one-click undo**: supports `cost_plus_percent` (`cost * (1 + X%)`) and `retail_minus_percent` (`retail * (1 - Y%)`), optional `min_sell_percent_of_retail`, configurable rounding (`1/5/10/50/100`), and bulk enable/disable dropshipping for selected products or a category. Products missing `cost_price` are warned and skipped under `cost_plus_percent`. Every apply records previous values in `dropship_catalog_change_batches` for audited one-click undo.
+- **Payout batch `.xlsx` & bulk mark-paid**: pending payouts export to `.xlsx` with separate bKash/Nagad/Rocket/Bank columns and a blank `trx_id` column. Re-uploaded `.xlsx` files validate every row in preview before confirm. Confirming runs existing `admin_mark_payout_paid` per row (ledger settlement, audit log, partner notification).
+- **Advisory auto-forward eligibility**: `auto_forward_eligible` is true when `status == approved`, `not auto_forward_locked`, `delivered_count >= auto_forward_eligible_min_delivered`, and `rto_rate < auto_forward_eligible_max_rto_percent`. Auto order transfer remains the partner's own switch and is NEVER switched ON automatically.
+- **Risk controls**: partner list exposes `rto_rate` and `cancel_rate`; `auto_suspend_enabled` defaults to `False` (OFF) and when enabled suspends approved partners meeting `completed >= auto_suspend_min_orders` and `rto_rate >= auto_suspend_max_rto_percent`; admin order desk flags `call_to_confirm_flag=True` on dropship orders when partner `delivered_count < new_partner_call_confirm_orders`.
+
 ## Errors contract
 
 - Default error body: `{"error": {"code", "message", "details"}}`.

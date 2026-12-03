@@ -41,6 +41,12 @@
 - Migration `0135_p5b_nav_signup.py` (`down_revision = "0134"`, single head `0135`): adds `show_home_dual_strip` (default `true`) and `approval_review_time_bn/en` on `dropshipping_settings`.
 - Exposed on admin settings read/update (audited + invalidates `pub:dropshipping:settings`), partner settings summary, and public settings.
 - Cross-repo: ship with frontend `feat/p5b-nav-signup`. No new env vars required.
+## Phase 6A — Admin Dropshipping Automation (`feat/p6a-admin-automation`)
+
+- Migration `0136_p6a_admin_automation.py` (`down_revision = "0135"`, single head `0136`): adds `dropship_catalog_change_batches` and 6 eligibility/risk columns on `dropshipping_settings` (`auto_suspend_enabled` default `false`).
+- Mounted 9 RBAC endpoints under `/api/v1/admin/dropshipping`: `/catalog/pricing-rules/preview`, `/catalog/pricing-rules/apply`, `/catalog/bulk-toggle`, `/catalog/batches`, `/catalog/batches/{batch_id}/undo`, `/payouts/export.xlsx`, `/payouts/bulk-paid/preview-xlsx`, `/payouts/bulk-paid`, and `/risk/evaluate-auto-suspend`.
+- Partner list exposes `cancelled_count`, `cancel_rate`, and advisory `auto_forward_eligible`; admin order desk exposes `call_to_confirm_flag` for the first N orders of new partners.
+- Cross-repo: ship with frontend `feat/p6a-admin-automation`. No new env vars required.
 
 ## Phase 2 — Email Service, Password Reset & Email Verification (`feat/p2-email-password-reset`)
 

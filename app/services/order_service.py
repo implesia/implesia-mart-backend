@@ -185,6 +185,7 @@ def _read(
     history: CustomerHistory | None = None,
     duplicate: bool = False,
     activity: list[OrderActivityRead] | None = None,
+    call_to_confirm_flag: bool = False,
 ) -> OrderRead:
     paid = effective_paid(order)
     return OrderRead(
@@ -249,6 +250,7 @@ def _read(
         channel=order.channel,
         fulfillment_owner=order.fulfillment_owner,
         partner_fulfillment_status=order.partner_fulfillment_status,
+        call_to_confirm_flag=call_to_confirm_flag,
         sent_to_implesia_at=order.sent_to_implesia_at,
         forwarded_source=order.forwarded_source,
         dropship_wholesale_total=order.dropship_wholesale_total,
@@ -1027,12 +1029,34 @@ async def list_orders(
     status_counts = {status.value: 0 for status in OrderStatus}
     for status, count in counted.all():
         status_counts[str(status)] = int(count)
+    ds_user_ids = {o.dropshipper_id for o in rows if o.dropshipper_id is not None}
+    ds_delivered_map: dict[uuid.UUID, int] = {}
+    call_confirm_threshold = 0
+    if ds_user_ids:
+        from app.models.dropshipping import DropshipperProfile, DropshippingSettings
+
+        ds_settings = await db.get(DropshippingSettings, 1)
+        call_confirm_threshold = ds_settings.new_partner_call_confirm_orders if ds_settings else 3
+        ds_rows = (
+            await db.execute(
+                select(DropshipperProfile.user_id, DropshipperProfile.delivered_count).where(
+                    DropshipperProfile.user_id.in_(ds_user_ids)
+                )
+            )
+        ).all()
+        ds_delivered_map = {uid: int(cnt) for uid, cnt in ds_rows}
+
     return AdminOrderList(
         items=[
             _read(
                 order,
                 history=histories[order.id],
                 duplicate=order.id in duplicates,
+                call_to_confirm_flag=(
+                    order.dropshipper_id is not None
+                    and call_confirm_threshold > 0
+                    and ds_delivered_map.get(order.dropshipper_id, 0) < call_confirm_threshold
+                ),
             )
             for order in rows
         ],
