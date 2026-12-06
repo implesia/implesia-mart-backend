@@ -28,6 +28,7 @@ from app.services import (
     dropshipper_store_service,
     meta_capi,
     turnstile,
+    warranty_service,
 )
 from app.services.dropship_tracking_service import (
     PublicOrderTrackingRequest,
@@ -214,3 +215,40 @@ async def lookup_public_store_order_tracking(
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     return await dropship_tracking_service.lookup_public_store_order_tracking(db, slug, payload)
+
+
+@router.post(
+    "/{slug}/warranty-claims",
+    response_model=warranty_service.PublicWarrantyClaimRead,
+    status_code=status.HTTP_201_CREATED,
+)
+@limiter.limit("10/minute")
+async def submit_public_store_warranty_claim(
+    slug: str,
+    request: Request,
+    response: Response,
+    payload: warranty_service.PublicWarrantyClaimCreateRequest,
+    db: DbSession,
+) -> warranty_service.PublicWarrantyClaimRead:
+    del request
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return await warranty_service.submit_store_warranty_claim(db, slug, payload)
+
+
+@router.post(
+    "/{slug}/warranty-claims/status",
+    response_model=list[warranty_service.PublicWarrantyClaimRead],
+)
+@limiter.limit("20/minute")
+async def list_public_store_warranty_claims(
+    slug: str,
+    request: Request,
+    response: Response,
+    payload: warranty_service.PublicWarrantyClaimStatusLookupRequest,
+    db: DbSession,
+) -> list[warranty_service.PublicWarrantyClaimRead]:
+    del request
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return await warranty_service.list_store_order_warranty_claims(db, slug, payload)

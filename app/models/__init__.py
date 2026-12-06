@@ -182,8 +182,11 @@ from app.models.sustainability.quality import (
     SustainabilityQualityStep,
 )
 from app.models.user import User, UserRole
+from app.models.warranty_claim import WarrantyClaim, WarrantyClaimStatus
 
 __all__ = [
+    "WarrantyClaim",
+    "WarrantyClaimStatus",
     "Inquiry",
     "InquiryStatus",
     "InquiryType",

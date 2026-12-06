@@ -51,6 +51,7 @@ from app.api.v1.endpoints import (
     site_payment,
     site_settings,
     users,
+    warranty,
     webhooks,
     ws,
 )
@@ -153,6 +154,17 @@ api_router.include_router(
     dropshipper_portal_ux.router,
     prefix="/dropshipper",
     tags=["dropshipper:ux"],
+)
+api_router.include_router(
+    warranty.admin_router,
+    prefix="/admin",
+    tags=["admin:warranty"],
+    dependencies=_AUDITED,
+)
+api_router.include_router(
+    warranty.partner_router,
+    prefix="/dropshipper",
+    tags=["dropshipper:warranty"],
 )
 api_router.include_router(
     dropshipper_billing.public_router,

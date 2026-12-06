@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
@@ -6,6 +7,7 @@ from typing import Any
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -165,6 +167,49 @@ class Product(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     dropship_price: Mapped[int | None] = mapped_column(Integer, nullable=True)
     min_sell_price: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_sell_price: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # Phase 9 (F4): Admin-controlled Verified badge & per-product warranty terms.
+    is_verified: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false(), index=True
+    )
+    verified_checklist: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"), nullable=True
+    )
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verified_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    warranty_months: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    warranty_type: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="none", server_default="none"
+    )
+    warranty_covered_bn: Mapped[str] = mapped_column(
+        String(1000), nullable=False, default="", server_default=""
+    )
+    warranty_covered_en: Mapped[str] = mapped_column(
+        String(1000), nullable=False, default="", server_default=""
+    )
+    warranty_excluded_bn: Mapped[str] = mapped_column(
+        String(1000), nullable=False, default="", server_default=""
+    )
+    warranty_excluded_en: Mapped[str] = mapped_column(
+        String(1000), nullable=False, default="", server_default=""
+    )
+    warranty_claim_window_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=7, server_default="7"
+    )
+    warranty_required_proof: Mapped[list[str]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"),
+        nullable=False,
+        default=lambda: ["photo"],
+        server_default='["photo"]',
+    )
+    warranty_handler: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="implesia", server_default="implesia"
+    )
+
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     badge: Mapped[str | None] = mapped_column(String(32))
     image_src: Mapped[str] = mapped_column(

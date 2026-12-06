@@ -1314,7 +1314,11 @@ def _to_public_product(
     product: Product,
     category: Category | None,
     variants: list[ProductVariant],
+    *,
+    badge_mode: str = "neutral",
 ) -> PublicStoreProductRead:
+    from app.services.warranty_service import build_verified_badge_info, build_warranty_summary
+
     content = product.content if isinstance(product.content, dict) else {}
     description = str(content.get("description") or "")
     in_stock = product.status == StockStatus.AVAILABLE.value and (
@@ -1328,6 +1332,8 @@ def _to_public_product(
                 primary_img = m.url.strip()
                 break
     highlights, specs, faqs = _extract_pdp_blocks(content)
+    is_verified, verified_label = build_verified_badge_info(product, badge_mode=badge_mode)
+    warranty_summary = build_warranty_summary(product)
     return PublicStoreProductRead(
         id=sp.id,
         product_id=product.id,
@@ -1349,6 +1355,9 @@ def _to_public_product(
         highlights=highlights,
         specs=specs,
         faqs=faqs,
+        is_verified=is_verified,
+        verified_label=verified_label,
+        warranty_summary=warranty_summary,
         variants=[
             PublicStoreVariantRead(
                 id=v.id,
@@ -1432,7 +1441,13 @@ async def _list_products_for_store(
             variants_by_pid.setdefault(v.product_id, []).append(v)
 
     items = [
-        _to_public_product(sp, prod, cat, variants_by_pid.get(prod.id, []))
+        _to_public_product(
+            sp,
+            prod,
+            cat,
+            variants_by_pid.get(prod.id, []),
+            badge_mode=store.verified_badge_mode,
+        )
         for sp, prod, cat in rows
     ]
 
@@ -1566,7 +1581,9 @@ async def _get_product_for_store(
                 await db.scalars(select(ProductVariant).where(ProductVariant.product_id == prod.id))
             ).all()
         )
-        return _to_public_product(sp, prod, cat, variants)
+        return _to_public_product(
+            sp, prod, cat, variants, badge_mode=store.verified_badge_mode
+        )
 
     ext = await db.scalar(
         select(DropshipperExternalProduct).where(

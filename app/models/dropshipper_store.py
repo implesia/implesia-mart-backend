@@ -121,6 +121,11 @@ class DropshipperStore(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=True,
     )
 
+    # Phase 9 (F4): Verified badge branding mode ('neutral' default | 'implesia')
+    verified_badge_mode: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="neutral", server_default="neutral"
+    )
+
     profile: Mapped[DropshipperProfile] = relationship(foreign_keys=[profile_id])
 
 
