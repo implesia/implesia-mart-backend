@@ -66,6 +66,17 @@ DEFAULT_JOBS: tuple[dict[str, Any], ...] = (
         "run_minute_dhaka": 0,
         "description": "Nightly Telegram operations summary (default 21:00 Asia/Dhaka).",
     },
+    {
+        "job_name": "wallet_ledger_reconciliation",
+        "enabled": True,
+        "schedule_type": "daily_dhaka",
+        "interval_minutes": None,
+        "run_hour_dhaka": 3,
+        "run_minute_dhaka": 0,
+        "description": (
+            "Daily wallet ledger reconciliation against stored partner balances (alerts on drift)."
+        ),
+    },
 )
 
 
@@ -89,11 +100,23 @@ async def _run_nightly_summary(db: AsyncSession, now: datetime | None) -> dict[s
     return await dropship_expiry_service.run_nightly_telegram_summary_job(db, now=now)
 
 
+async def _run_wallet_reconciliation(db: AsyncSession, now: datetime | None) -> dict[str, int]:
+    from app.services import dropship_wallet_service
+
+    _ = now
+    report = await dropship_wallet_service.reconcile_all_wallets(db, notify_on_mismatch=True)
+    return {
+        "checked_partners": report.checked_partners,
+        "mismatches_count": report.mismatches_count,
+    }
+
+
 JOB_REGISTRY: dict[str, JobHandler] = {
     "plan_expiry_reminders": _run_plan_expiry,
     "admin_expiry_digest": _run_admin_digest,
     "pending_partner_orders": _run_pending_partner,
     "nightly_telegram_summary": _run_nightly_summary,
+    "wallet_ledger_reconciliation": _run_wallet_reconciliation,
 }
 
 

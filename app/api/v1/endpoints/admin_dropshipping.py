@@ -30,6 +30,7 @@ from app.schemas.dropshipping import (
     AdminDropshippingOverview,
     AdminPayoutMarkPaidRequest,
     AdminPayoutRejectRequest,
+    AdminPayoutRunOverviewRead,
     AdminRejectPartnerRequest,
     AdminSuspendPartnerRequest,
     AdminTopupApproveRequest,
@@ -41,6 +42,7 @@ from app.schemas.dropshipping import (
     DropshipperTopupRead,
     DropshippingSettingsRead,
     DropshippingSettingsUpdate,
+    WalletReconciliationReportRead,
 )
 from app.services import (
     dropship_admin_automation_service,
@@ -214,16 +216,33 @@ async def set_partner_auto_forward_lock(
 # ---------------------------------------------------------------------------
 
 
+@router.get("/payouts/overview", response_model=AdminPayoutRunOverviewRead)
+async def admin_dropshipping_payouts_overview(
+    db: DbSession,
+    _actor: RequireDropshippingRead,
+) -> AdminPayoutRunOverviewRead:
+    return await dropship_wallet_service.admin_payouts_overview(db)
+
+
+@router.post("/wallets/reconcile", response_model=WalletReconciliationReportRead)
+async def admin_reconcile_dropshipping_wallets(
+    db: DbSession,
+    _actor: RequireDropshippingWrite,
+) -> WalletReconciliationReportRead:
+    return await dropship_wallet_service.reconcile_all_wallets(db, notify_on_mismatch=True)
+
+
 @router.get("/payouts", response_model=AdminDropshipperPayoutListResponse)
 async def admin_list_dropshipping_payouts(
     db: DbSession,
     _actor: RequireDropshippingRead,
     status: str | None = Query(default=None),
+    scheduled_date: str | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> AdminDropshipperPayoutListResponse:
     return await dropship_wallet_service.admin_list_payouts(
-        db, status=status, page=page, page_size=page_size
+        db, status=status, scheduled_date=scheduled_date, page=page, page_size=page_size
     )
 
 

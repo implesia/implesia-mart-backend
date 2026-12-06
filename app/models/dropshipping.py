@@ -252,6 +252,18 @@ class DropshippingSettings(TimestampMixin, Base):
     new_partner_call_confirm_orders: Mapped[int] = mapped_column(
         Integer, nullable=False, default=3, server_default="3"
     )
+    payout_weekdays: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="mon,thu", server_default="mon,thu"
+    )
+    payout_cutoff_hour_dhaka: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=14, server_default="14"
+    )
+    payout_holidays: Mapped[str] = mapped_column(
+        String(500), nullable=False, default="", server_default=""
+    )
+    payout_account_change_cooldown_hours: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=48, server_default="48"
+    )
 
 
 class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -427,6 +439,7 @@ class DropshipperWalletTransaction(UUIDPrimaryKeyMixin, Base):
     entry_type: Mapped[str] = mapped_column(String(32), nullable=False)
     amount: Mapped[int] = mapped_column(Integer, nullable=False)
     balance_bucket: Mapped[str] = mapped_column(String(24), nullable=False)
+    running_balance: Mapped[int | None] = mapped_column(Integer, nullable=True)
     unlock_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     unlocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
@@ -452,6 +465,13 @@ class DropshipperPayoutRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         Index("ix_dropshipper_payout_requests_dropshipper_id", "dropshipper_id"),
         Index("ix_dropshipper_payout_requests_status", "status"),
+        Index("ix_dropshipper_payout_requests_scheduled_date", "scheduled_payout_date"),
+        Index(
+            "ix_dropshipper_payout_requests_idempotency_key",
+            "dropshipper_id",
+            "idempotency_key",
+            unique=True,
+        ),
     )
 
     dropshipper_id: Mapped[uuid.UUID] = mapped_column(
@@ -479,6 +499,10 @@ class DropshipperPayoutRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scheduled_payout_date: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancel_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
 
 
 class DropshipperTopupRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):

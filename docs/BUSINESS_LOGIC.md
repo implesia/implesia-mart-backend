@@ -11,6 +11,15 @@ Rules enforced by the API, per feature. Code locations are given so the rule can
 - Users and audit events need `superadmin`.
 - Shoppers may browse and check out as guests (guest carts use the `X-Cart-Token` header) or sign in with a `customer` role account (`Authorization: Bearer …`) for persistent account carts, order history, notifications, and verified product reviews.
 
+## Transparent Wallet Ledger & Fixed Payout Schedule (Phase 2 / F5)
+
+Code: `app/services/dropship_wallet_service.py`, `app/services/dropship_payout_schedule_service.py`, `app/services/scheduler_service.py`, `scripts/backfill_wallet_running_balances.py`.
+
+- **Immutable append-only ledger**: every wallet movement creates a `DropshipperWalletTransaction` row with a unique `idempotency_key` and `running_balance` (bucket balance after the entry). Existing profit formulas and return/RTO rules are unchanged. Historical rows can be backfilled safely with `scripts/backfill_wallet_running_balances.py` (dry-run by default; `--apply` fills only `NULL` `running_balance` cells).
+- **Daily ledger reconciliation**: `wallet_ledger_reconciliation` (03:00 Asia/Dhaka) and `POST /api/v1/admin/dropshipping/wallets/reconcile` replay every partner's append-only ledger across `pending`, `available`, and `locked` buckets and alert admin on any mismatch against `DropshipperProfile` counters.
+- **Fixed payout schedule & security**: configured in `dropshipping_settings` (`payout_weekdays="mon,thu"`, `payout_cutoff_hour_dhaka=14`, `payout_holidays=""`, `payout_account_change_cooldown_hours=48`), plus optional per-plan `dropshipper_plans.min_withdrawal_amount` override. Payout requests go strictly to the partner's verified payout account (`422 payout_account_not_verified` on mismatch), respect account-change pending/cooldown blocks (`422 payout_account_change_pending` / `payout_account_change_cooldown`), deduplicate via `Idempotency-Key`, queue onto `scheduled_payout_date` (skipping holidays), and allow partner self-cancel strictly before cutoff (`POST /api/v1/dropshipper/payouts/{id}/cancel`). Account numbers are masked (`017****5678`) in logs, notifications, and audit metadata.
+- **Order returned after release (debt rule)**: if an order is returned after its pending profit was already unlocked, the RTO shipping fee is deducted from `available_balance` (allowed down to `negative_wallet_limit`, default `-200 BDT`, below which new orders are blocked until cleared by future earnings or a top-up).
+
 ## Email service, password reset & email verification
 
 Code: `app/services/email_service.py`, `app/services/auth_token_service.py`, `app/models/auth_token.py`, `app/api/v1/endpoints/customer_auth.py`.

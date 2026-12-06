@@ -20,6 +20,7 @@ from app.models.audit_event import AuditAction
 from app.models.courier import CourierShipment
 from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
 from app.models.dropshipping import (
+    DropshipperPayoutAccountChangeRequest,
     DropshipperPayoutRequest,
     DropshipperProfile,
     DropshipperStatus,
@@ -44,6 +45,8 @@ from app.schemas.dropshipping import (
     AdminDropshipperTopupRead,
     AdminPayoutMarkPaidRequest,
     AdminPayoutRejectRequest,
+    AdminPayoutRunDaySummary,
+    AdminPayoutRunOverviewRead,
     AdminTopupApproveRequest,
     AdminTopupRejectRequest,
     AdminWalletAdjustRequest,
@@ -57,10 +60,14 @@ from app.schemas.dropshipping import (
     DropshipperWalletSummary,
     DropshipperWalletTransactionListResponse,
     DropshipperWalletTransactionRead,
+    WalletOrderBreakdownRead,
+    WalletReconciliationMismatch,
+    WalletReconciliationReportRead,
 )
 from app.services import (
     audit_service,
     dropship_history_service,
+    dropship_payout_schedule_service,
     dropshipping_service,
     notification_service,
 )
@@ -134,15 +141,21 @@ async def _insert_ledger_tx(db: AsyncSession, tx: DropshipperWalletTransaction) 
         return False
 
 
-def _tx_to_read(tx: DropshipperWalletTransaction) -> DropshipperWalletTransactionRead:
+def _tx_to_read(
+    tx: DropshipperWalletTransaction,
+    *,
+    order_number: str | None = None,
+) -> DropshipperWalletTransactionRead:
     return DropshipperWalletTransactionRead(
         id=tx.id,
         order_id=tx.order_id,
+        order_number=order_number,
         payout_id=tx.payout_id,
         topup_id=tx.topup_id,
         entry_type=WalletEntryType(tx.entry_type),
         amount=tx.amount,
         balance_bucket=WalletBucket(tx.balance_bucket),
+        running_balance=tx.running_balance,
         unlock_at=tx.unlock_at,
         unlocked_at=tx.unlocked_at,
         note=tx.note,
@@ -150,7 +163,17 @@ def _tx_to_read(tx: DropshipperWalletTransaction) -> DropshipperWalletTransactio
     )
 
 
-def _payout_to_read(payout: DropshipperPayoutRequest) -> DropshipperPayoutRead:
+def _payout_to_read(
+    payout: DropshipperPayoutRequest,
+    *,
+    settings: DropshippingSettings | None = None,
+    now: datetime | None = None,
+) -> DropshipperPayoutRead:
+    can_cancel = (
+        dropship_payout_schedule_service.can_partner_cancel_payout(payout, settings, now=now)
+        if settings is not None
+        else (payout.status == PayoutRequestStatus.PENDING.value)
+    )
     return DropshipperPayoutRead(
         id=payout.id,
         dropshipper_id=payout.dropshipper_id,
@@ -164,9 +187,33 @@ def _payout_to_read(payout: DropshipperPayoutRequest) -> DropshipperPayoutRead:
         transaction_id=payout.transaction_id,
         admin_note=payout.admin_note,
         processed_at=payout.processed_at,
+        scheduled_payout_date=payout.scheduled_payout_date,
+        cancelled_at=payout.cancelled_at,
+        cancel_reason=payout.cancel_reason,
+        cancelled_by_partner=payout.cancelled_at is not None,
+        can_cancel=can_cancel,
         created_at=payout.created_at,
         updated_at=payout.updated_at,
     )
+
+
+async def _effective_min_withdrawal(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    settings: DropshippingSettings,
+) -> int:
+    """Resolve effective minimum withdrawal amount (allows higher plans to have a lower minimum)."""
+    from app.services import dropship_subscription_service
+
+    global_min = int(settings.min_withdrawal_amount)
+    try:
+        eff = await dropship_subscription_service.resolve_effective_plan(db, user_id)
+        plan_min = getattr(eff.plan, "min_withdrawal_amount", None)
+        if plan_min is not None and int(plan_min) >= 0:
+            return int(plan_min)
+    except Exception:  # noqa: BLE001
+        pass
+    return global_min
 
 
 def _topup_to_read(topup: DropshipperTopupRequest) -> DropshipperTopupRead:
@@ -236,6 +283,7 @@ async def on_dropship_order_delivered(db: AsyncSession, order: Order) -> bool:
         return False
 
     profile.pending_balance += profit
+    tx.running_balance = profile.pending_balance
     profile.delivered_count += 1
     if profit > 0:
         profile.total_earned += profit
@@ -316,6 +364,7 @@ async def on_dropship_order_returned(db: AsyncSession, order: Order) -> bool:
     rto_inserted = await _insert_ledger_tx(db, rto_tx)
     if rto_inserted:
         profile.available_balance -= rto_fee
+        rto_tx.running_balance = profile.available_balance
         profile.returned_count += 1
 
     # Reverse any un-unlocked pending profit credit if the order was delivered then returned
@@ -341,6 +390,7 @@ async def on_dropship_order_returned(db: AsyncSession, order: Order) -> bool:
         if await _insert_ledger_tx(db, reversal_tx):
             pending_tx.unlocked_at = now
             profile.pending_balance -= pending_tx.amount
+            reversal_tx.running_balance = profile.pending_balance
             if pending_tx.amount > 0:
                 profile.total_earned = max(0, profile.total_earned - pending_tx.amount)
 
@@ -440,6 +490,7 @@ async def settle_matured_pending_profits(
             tx.unlocked_at = current_time
             profile.pending_balance -= tx.amount
             profile.available_balance += tx.amount
+            unlock_tx.running_balance = profile.available_balance
             unlocked_total += tx.amount
 
     if unlocked_total != 0:
@@ -469,6 +520,8 @@ async def get_wallet_summary(
     rto_rate = (
         round((profile.returned_count / total_completed) * 100, 2) if total_completed else 0.0
     )
+    eff_min = await _effective_min_withdrawal(db, user.id, settings)
+    sched = dropship_payout_schedule_service.compute_next_payout_schedule(settings, now=now)
 
     return DropshipperWalletSummary(
         pending_balance=profile.pending_balance,
@@ -486,9 +539,14 @@ async def get_wallet_summary(
         trusted_delivery_threshold=settings.trusted_delivery_threshold,
         negative_wallet_limit=settings.negative_wallet_limit,
         min_withdrawal_amount=settings.min_withdrawal_amount,
+        effective_min_withdrawal_amount=eff_min,
         payout_unlock_days=settings.payout_unlock_days,
         is_blocked_negative_wallet=profile.available_balance < settings.negative_wallet_limit,
         unlocked_just_now=unlocked,
+        next_payout_date=sched.next_payout_date,
+        next_payout_cutoff_at=sched.cutoff_at,
+        payout_weekdays=sched.weekdays,
+        payout_cutoff_hour_dhaka=sched.cutoff_hour_dhaka,
     )
 
 
@@ -512,8 +570,9 @@ async def list_wallet_transactions(
         await db.scalar(select(func.count(DropshipperWalletTransaction.id)).where(*conds)) or 0
     )
     rows = (
-        await db.scalars(
-            select(DropshipperWalletTransaction)
+        await db.execute(
+            select(DropshipperWalletTransaction, Order.number)
+            .outerjoin(Order, Order.id == DropshipperWalletTransaction.order_id)
             .where(*conds)
             .order_by(DropshipperWalletTransaction.created_at.desc())
             .offset((page - 1) * page_size)
@@ -522,7 +581,7 @@ async def list_wallet_transactions(
     ).all()
 
     return DropshipperWalletTransactionListResponse(
-        items=[_tx_to_read(tx) for tx in rows],
+        items=[_tx_to_read(tx, order_number=order_number) for tx, order_number in rows],
         total=total,
         page=page,
         page_size=page_size,
@@ -534,8 +593,11 @@ async def create_payout_request(
     db: AsyncSession,
     user: User,
     payload: DropshipperPayoutCreateRequest,
+    *,
+    idempotency_key: str | None = None,
+    now: datetime | None = None,
 ) -> DropshipperPayoutRead:
-    await settle_matured_pending_profits(db, user.id)
+    await settle_matured_pending_profits(db, user.id, now=now)
 
     settings = await _get_settings(db)
     if not settings.enabled:
@@ -545,29 +607,92 @@ async def create_payout_request(
     if profile is None or profile.status != DropshipperStatus.APPROVED.value:
         raise PermissionDeniedError("Only approved dropshippers can request payouts")
 
-    if payload.amount < settings.min_withdrawal_amount:
-        raise UnprocessableError(f"Minimum withdrawal amount is ৳{settings.min_withdrawal_amount}")
+    effective_idem = (idempotency_key or payload.idempotency_key or "").strip() or None
+    if effective_idem is not None:
+        existing_payout = await db.scalar(
+            select(DropshipperPayoutRequest).where(
+                DropshipperPayoutRequest.dropshipper_id == user.id,
+                DropshipperPayoutRequest.idempotency_key == effective_idem,
+            )
+        )
+        if existing_payout is not None:
+            return _payout_to_read(existing_payout, settings=settings, now=now)
+
+    eff_min = await _effective_min_withdrawal(db, user.id, settings)
+    if payload.amount < eff_min:
+        raise UnprocessableError(
+            f"Minimum withdrawal amount is ৳{eff_min}",
+            code="payout_below_minimum",
+        )
     if profile.available_balance < payload.amount:
         raise UnprocessableError(
-            f"Insufficient available balance (৳{profile.available_balance} available)"
+            f"Insufficient available balance (৳{profile.available_balance} available)",
+            code="insufficient_available_balance",
         )
 
-    method = payload.payout_method.value if payload.payout_method else profile.payout_method
-    account_number = (
-        payload.payout_account_number.strip()
-        if payload.payout_account_number
-        else profile.payout_account_number
-    )
-    if not account_number:
-        raise UnprocessableError("Payout account number is required")
+    # Verified payout account enforcement (never allow arbitrary unverified account override)
+    if not (profile.payout_account_number or "").strip():
+        raise UnprocessableError(
+            "Verified payout account number is required before requesting a payout",
+            code="payout_account_not_verified",
+        )
+    if (
+        payload.payout_method is not None
+        and payload.payout_method.value != profile.payout_method
+    ) or (
+        payload.payout_account_number is not None
+        and payload.payout_account_number.strip() != profile.payout_account_number.strip()
+    ):
+        raise UnprocessableError(
+            "Payouts can only be sent to your verified payout account. "
+            "Submit a payout account change request to update it.",
+            code="payout_account_not_verified",
+        )
 
-    account_name = (
-        payload.payout_account_name.strip()
-        if payload.payout_account_name is not None
-        else profile.payout_account_name
+    # Respect payout-account change request pending/cooldown rule
+    current_utc = _utc_aware(now) if now is not None else datetime.now(UTC)
+    pending_change = await db.scalar(
+        select(DropshipperPayoutAccountChangeRequest.id).where(
+            DropshipperPayoutAccountChangeRequest.dropshipper_id == user.id,
+            DropshipperPayoutAccountChangeRequest.status == "pending",
+        )
     )
-    bank_name = payload.bank_name if payload.bank_name is not None else profile.bank_name
-    bank_branch = payload.bank_branch if payload.bank_branch is not None else profile.bank_branch
+    if pending_change is not None:
+        raise UnprocessableError(
+            "You have a pending payout account change request. "
+            "Wait for admin review before requesting a withdrawal.",
+            code="payout_account_change_pending",
+        )
+    cooldown_hours = max(0, int(getattr(settings, "payout_account_change_cooldown_hours", 48) or 0))
+    if cooldown_hours > 0:
+        recent_approved = await db.scalar(
+            select(DropshipperPayoutAccountChangeRequest.processed_at)
+            .where(
+                DropshipperPayoutAccountChangeRequest.dropshipper_id == user.id,
+                DropshipperPayoutAccountChangeRequest.status == "approved",
+                DropshipperPayoutAccountChangeRequest.processed_at.is_not(None),
+            )
+            .order_by(DropshipperPayoutAccountChangeRequest.processed_at.desc())
+            .limit(1)
+        )
+        if recent_approved is not None:
+            elapsed = current_utc - _utc_aware(recent_approved)
+            if elapsed < timedelta(hours=cooldown_hours):
+                raise UnprocessableError(
+                    f"Payouts are paused for {cooldown_hours} hours after a payout account change "
+                    "for security.",
+                    code="payout_account_change_cooldown",
+                )
+
+    method = profile.payout_method
+    account_number = profile.payout_account_number.strip()
+    account_name = profile.payout_account_name
+    bank_name = profile.bank_name
+    bank_branch = profile.bank_branch
+    masked_acc = dropship_payout_schedule_service.mask_payout_account(account_number)
+    sched = dropship_payout_schedule_service.compute_next_payout_schedule(
+        settings, now=current_utc
+    )
 
     payout = DropshipperPayoutRequest(
         dropshipper_id=user.id,
@@ -578,9 +703,14 @@ async def create_payout_request(
         payout_account_name=account_name,
         bank_name=bank_name,
         bank_branch=bank_branch,
+        scheduled_payout_date=sched.next_payout_date,
+        idempotency_key=effective_idem,
     )
     db.add(payout)
     await db.flush()
+
+    profile.available_balance -= payload.amount
+    profile.locked_withdrawal_balance += payload.amount
 
     lock_tx = DropshipperWalletTransaction(
         dropshipper_id=user.id,
@@ -588,13 +718,14 @@ async def create_payout_request(
         entry_type=WalletEntryType.DEBIT_WITHDRAWAL_LOCK.value,
         amount=-payload.amount,
         balance_bucket=WalletBucket.LOCKED.value,
+        running_balance=profile.available_balance,
         idempotency_key=f"payout:{payout.id}:lock",
-        note=f"Withdrawal request locked (৳{payload.amount} via {method})",
+        note=(
+            f"Withdrawal request locked (৳{payload.amount} via {method}, "
+            f"scheduled {sched.next_payout_date})"
+        ),
     )
     await _insert_ledger_tx(db, lock_tx)
-
-    profile.available_balance -= payload.amount
-    profile.locked_withdrawal_balance += payload.amount
 
     await dropship_history_service.record_account_event(
         db,
@@ -605,7 +736,11 @@ async def create_payout_request(
         amount=payload.amount,
         method=method,
         status=PayoutRequestStatus.PENDING.value,
-        metadata={"payout_id": str(payout.id)},
+        metadata={
+            "payout_id": str(payout.id),
+            "scheduled_payout_date": sched.next_payout_date,
+            "account_masked": masked_acc,
+        },
     )
     await db.commit()
     await db.refresh(payout)
@@ -618,12 +753,13 @@ async def create_payout_request(
         title=f"Payout Request: ৳{payout.amount} ({profile.shop_name})",
         body=(
             f"{profile.shop_name} requested ৳{payout.amount} via "
-            f"{payout.payout_method.upper()} ({payout.payout_account_number})."
+            f"{payout.payout_method.upper()} ({masked_acc}) for {sched.next_payout_date}."
         ),
         telegram_lines=[
-            f"Shop: {profile.shop_name} ({profile.shop_phone})",
+            f"Shop: {profile.shop_name}",
             f"Amount: ৳{payout.amount}",
-            f"Method: {payout.payout_method.upper()} ({payout.payout_account_number})",
+            f"Method: {payout.payout_method.upper()} ({masked_acc})",
+            f"Scheduled Run: {sched.next_payout_date}",
         ],
         admin_path="/admin/dropshipping/payouts",
         entity_id=str(payout.id),
@@ -633,23 +769,23 @@ async def create_payout_request(
         profile=profile,
         user_id=user.id,
         category="money_payouts",
-        title=f"Payout Requested: ৳{payout.amount}",
+        title=f"Payout Queued for {sched.next_payout_date}: ৳{payout.amount}",
         message=(
             f"Your withdrawal request of ৳{payout.amount} to "
-            f"{payout.payout_method.upper()} ({payout.payout_account_number}) is pending review."
+            f"{payout.payout_method.upper()} ({masked_acc}) is queued for {sched.next_payout_date}."
         ),
-        title_bn=f"পেআউট অনুরোধ জমা হয়েছে: ৳{payout.amount}",
+        title_bn=f"পেআউট অনুরোধ জমা ({sched.next_payout_date}): ৳{payout.amount}",
         message_bn=(
             f"আপনার ৳{payout.amount} উত্তোলনের অনুরোধ "
-            f"({payout.payout_method.upper()} - {payout.payout_account_number}) "
-            "পর্যালোচনার অপেক্ষায় আছে।"
+            f"({payout.payout_method.upper()} - {masked_acc}) "
+            f"{sched.next_payout_date} তারিখের পেআউট রানে যুক্ত হয়েছে।"
         ),
         notif_type="dropshipper_payout",
         url="/dropshipper/wallet",
         is_money_event=True,
         commit=True,
     )
-    return _payout_to_read(payout)
+    return _payout_to_read(payout, settings=settings, now=current_utc)
 
 
 async def list_my_payouts(
@@ -663,6 +799,7 @@ async def list_my_payouts(
     if unlocked != 0:
         await db.commit()
 
+    settings = await _get_settings(db)
     cond = DropshipperPayoutRequest.dropshipper_id == user.id
     total = int(await db.scalar(select(func.count(DropshipperPayoutRequest.id)).where(cond)) or 0)
     rows = (
@@ -675,7 +812,7 @@ async def list_my_payouts(
         )
     ).all()
     return DropshipperPayoutListResponse(
-        items=[_payout_to_read(p) for p in rows],
+        items=[_payout_to_read(p, settings=settings) for p in rows],
         total=total,
         page=page,
         page_size=page_size,
@@ -774,12 +911,16 @@ async def admin_list_payouts(
     db: AsyncSession,
     *,
     status: str | None = None,
+    scheduled_date: str | None = None,
     page: int = 1,
     page_size: int = 20,
 ) -> AdminDropshipperPayoutListResponse:
+    settings = await _get_settings(db)
     conds: list[Any] = []
     if status:
         conds.append(DropshipperPayoutRequest.status == status)
+    if scheduled_date:
+        conds.append(DropshipperPayoutRequest.scheduled_payout_date == scheduled_date.strip())
 
     total = int(await db.scalar(select(func.count(DropshipperPayoutRequest.id)).where(*conds)) or 0)
     rows = (
@@ -799,7 +940,7 @@ async def admin_list_payouts(
 
     items = [
         AdminDropshipperPayoutRead(
-            **_payout_to_read(payout).model_dump(),
+            **_payout_to_read(payout, settings=settings).model_dump(),
             shop_name=profile.shop_name,
             shop_phone=profile.shop_phone,
             user_full_name=user.full_name,
@@ -850,6 +991,7 @@ async def admin_mark_payout_paid(
 
     profile.locked_withdrawal_balance = max(0, profile.locked_withdrawal_balance - payout.amount)
     profile.total_withdrawn += payout.amount
+    paid_tx.running_balance = profile.locked_withdrawal_balance
 
     payout.status = PayoutRequestStatus.PAID.value
     payout.transaction_id = payload.transaction_id.strip()
@@ -857,6 +999,7 @@ async def admin_mark_payout_paid(
     payout.processed_by = actor.id
     payout.processed_at = datetime.now(UTC)
 
+    masked_acc = dropship_payout_schedule_service.mask_payout_account(payout.payout_account_number)
     await audit_service.record(
         db,
         actor_id=actor.id,
@@ -867,6 +1010,7 @@ async def admin_mark_payout_paid(
             "dropshipper_id": str(payout.dropshipper_id),
             "amount": payout.amount,
             "transaction_id": payout.transaction_id,
+            "account_masked": masked_acc,
         },
     )
     from app.services import dropship_notification_service
@@ -879,11 +1023,11 @@ async def admin_mark_payout_paid(
         title=f"Payout Paid: ৳{payout.amount}",
         message=(
             f"Your withdrawal of ৳{payout.amount} has been sent to "
-            f"{payout.payout_account_number} (TrxID: {payout.transaction_id})."
+            f"{masked_acc} (TrxID: {payout.transaction_id})."
         ),
         title_bn=f"পেআউট পাঠানো হয়েছে: ৳{payout.amount}",
         message_bn=(
-            f"আপনার ৳{payout.amount} উত্তোলনের টাকা {payout.payout_account_number} নম্বরে "
+            f"আপনার ৳{payout.amount} উত্তোলনের টাকা {masked_acc} নম্বরে "
             f"পাঠানো হয়েছে (TrxID: {payout.transaction_id})।"
         ),
         notif_type="dropshipper_payout",
@@ -902,7 +1046,7 @@ async def admin_mark_payout_paid(
         reference=payout.transaction_id,
         status=PayoutRequestStatus.PAID.value,
         reason=payout.admin_note or None,
-        metadata={"payout_id": str(payout.id)},
+        metadata={"payout_id": str(payout.id), "account_masked": masked_acc},
     )
     await db.commit()
     await db.refresh(payout)
@@ -944,6 +1088,7 @@ async def admin_reject_payout(
 
     profile.locked_withdrawal_balance = max(0, profile.locked_withdrawal_balance - payout.amount)
     profile.available_balance += payout.amount
+    refund_tx.running_balance = profile.available_balance
 
     payout.status = PayoutRequestStatus.REJECTED.value
     payout.admin_note = payload.reason.strip()
@@ -1080,6 +1225,7 @@ async def admin_approve_topup(
         raise ConflictError("Top-up was already processed")
 
     profile.available_balance += topup.amount
+    credit_tx.running_balance = profile.available_balance
     topup.status = TopupRequestStatus.APPROVED.value
     topup.admin_note = payload.admin_note.strip()
     topup.processed_by = actor.id
@@ -1227,6 +1373,7 @@ async def admin_adjust_wallet(
     )
     await _insert_ledger_tx(db, adj_tx)
     profile.available_balance += payload.amount
+    adj_tx.running_balance = profile.available_balance
 
     await audit_service.record(
         db,
@@ -1271,3 +1418,388 @@ async def admin_adjust_wallet(
     await db.commit()
     await db.refresh(profile)
     return dropshipping_service._profile_read(profile)
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 (F5): Partner Cancel, Order Breakdown, Statement Export, Overview & Reconciliation
+# ---------------------------------------------------------------------------
+
+
+async def cancel_my_payout(
+    db: AsyncSession,
+    user: User,
+    payout_id: uuid.UUID,
+    *,
+    reason: str = "Cancelled by partner before cutoff",
+    now: datetime | None = None,
+) -> DropshipperPayoutRead:
+    """Allow a partner to cancel their own pending payout strictly before its cutoff time."""
+    stmt = select(DropshipperPayoutRequest).where(
+        DropshipperPayoutRequest.id == payout_id,
+        DropshipperPayoutRequest.dropshipper_id == user.id,
+    )
+    if not _is_sqlite(db):
+        stmt = stmt.with_for_update()
+    payout = (await db.execute(stmt)).scalar_one_or_none()
+    if payout is None:
+        raise NotFoundError("Payout request not found")
+    if payout.status != PayoutRequestStatus.PENDING.value:
+        raise ConflictError(f"Payout request is already {payout.status}")
+
+    settings = await _get_settings(db)
+    current_utc = _utc_aware(now) if now is not None else datetime.now(UTC)
+    if not dropship_payout_schedule_service.can_partner_cancel_payout(
+        payout, settings, now=current_utc
+    ):
+        raise UnprocessableError(
+            "Payout cutoff time has passed; this request can no longer be cancelled.",
+            code="payout_cutoff_passed",
+        )
+
+    profile = await _lock_profile_by_user(db, user.id)
+    if profile is None:
+        raise NotFoundError("Dropshipper profile not found")
+
+    clean_reason = (reason or "Cancelled by partner before cutoff").strip()[:300]
+    refund_tx = DropshipperWalletTransaction(
+        dropshipper_id=user.id,
+        payout_id=payout.id,
+        entry_type=WalletEntryType.WITHDRAWAL_REFUND.value,
+        amount=payout.amount,
+        balance_bucket=WalletBucket.AVAILABLE.value,
+        idempotency_key=f"payout:{payout.id}:partner_cancel",
+        note=f"Payout cancelled by partner: {clean_reason}",
+        created_by=user.id,
+    )
+    inserted = await _insert_ledger_tx(db, refund_tx)
+    if not inserted:
+        raise ConflictError("Payout was already cancelled")
+
+    profile.locked_withdrawal_balance = max(0, profile.locked_withdrawal_balance - payout.amount)
+    profile.available_balance += payout.amount
+    refund_tx.running_balance = profile.available_balance
+
+    payout.status = PayoutRequestStatus.REJECTED.value
+    payout.cancelled_at = current_utc
+    payout.cancel_reason = clean_reason
+    payout.admin_note = clean_reason
+    payout.processed_at = current_utc
+
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=user.id,
+        event_type=AccountEventType.PAYOUT_REJECTED,
+        actor_type=AccountEventActorType.PARTNER,
+        actor_user_id=user.id,
+        amount=payout.amount,
+        method=payout.payout_method,
+        status=PayoutRequestStatus.REJECTED.value,
+        reason=clean_reason,
+        metadata={"payout_id": str(payout.id), "cancelled_by_partner": True},
+    )
+    await db.commit()
+    await db.refresh(payout)
+    return _payout_to_read(payout, settings=settings, now=current_utc)
+
+
+async def get_transaction_order_breakdown(
+    db: AsyncSession,
+    user: User,
+    tx_id: uuid.UUID,
+) -> WalletOrderBreakdownRead:
+    """Return partner-safe per-order profit calculation breakdown for a wallet ledger row."""
+    tx = await db.scalar(
+        select(DropshipperWalletTransaction).where(
+            DropshipperWalletTransaction.id == tx_id,
+            DropshipperWalletTransaction.dropshipper_id == user.id,
+        )
+    )
+    if tx is None:
+        raise NotFoundError("Wallet transaction not found")
+    if tx.order_id is None:
+        raise UnprocessableError("This ledger entry is not linked to an order")
+
+    order = await db.scalar(
+        select(Order).where(Order.id == tx.order_id, Order.dropshipper_id == user.id)
+    )
+    if order is None:
+        raise NotFoundError("Linked order not found")
+
+    return WalletOrderBreakdownRead(
+        transaction_id=tx.id,
+        order_id=order.id,
+        order_number=order.number,
+        order_status=order.status,
+        selling_subtotal=int(order.subtotal or 0),
+        wholesale_subtotal=int(order.dropship_wholesale_total or 0),
+        shipping=int(order.shipping or 0),
+        platform_fee=int(order.dropship_platform_fee or 0),
+        packaging_fee=0,
+        net_profit=int(order.dropship_profit_amount or 0),
+        delivered_at=order.delivered_at,
+        returned_at=order.returned_at,
+        created_at=order.created_at,
+    )
+
+
+async def export_partner_statement_xlsx(
+    db: AsyncSession,
+    user: User,
+    *,
+    date_from: str | None = None,
+    date_to: str | None = None,
+) -> bytes:
+    """Export a partner's wallet ledger statement as an XLSX workbook (Asia/Dhaka timestamps)."""
+    import io
+
+    from openpyxl import Workbook
+
+    from app.services.dropship_payout_schedule_service import DHAKA_TZ
+
+    conds: list[Any] = [DropshipperWalletTransaction.dropshipper_id == user.id]
+    if date_from:
+        try:
+            start_dt = datetime.fromisoformat(f"{date_from.strip()}T00:00:00").replace(
+                tzinfo=DHAKA_TZ
+            )
+            conds.append(DropshipperWalletTransaction.created_at >= start_dt.astimezone(UTC))
+        except ValueError:
+            pass
+    if date_to:
+        try:
+            end_dt = datetime.fromisoformat(f"{date_to.strip()}T23:59:59").replace(tzinfo=DHAKA_TZ)
+            conds.append(DropshipperWalletTransaction.created_at <= end_dt.astimezone(UTC))
+        except ValueError:
+            pass
+
+    rows = (
+        await db.execute(
+            select(DropshipperWalletTransaction, Order.number)
+            .outerjoin(Order, Order.id == DropshipperWalletTransaction.order_id)
+            .where(*conds)
+            .order_by(DropshipperWalletTransaction.created_at.desc())
+            .limit(5000)
+        )
+    ).all()
+
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "Wallet Statement"
+    ws.append(
+        [
+            "Date (Asia/Dhaka)",
+            "Type",
+            "Bucket",
+            "Order #",
+            "Amount (BDT)",
+            "Running Balance (BDT)",
+            "Note",
+        ]
+    )
+    for tx, order_number in rows:
+        created_dhaka = _utc_aware(tx.created_at).astimezone(DHAKA_TZ).strftime("%Y-%m-%d %H:%M")
+        ws.append(
+            [
+                created_dhaka,
+                tx.entry_type,
+                tx.balance_bucket,
+                order_number or "",
+                tx.amount,
+                tx.running_balance if tx.running_balance is not None else "",
+                tx.note,
+            ]
+        )
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+async def admin_payouts_overview(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+) -> AdminPayoutRunOverviewRead:
+    """Admin overview of total wallet liabilities, next payout run totals, and overdue requests."""
+    settings = await _get_settings(db)
+    current_utc = _utc_aware(now) if now is not None else datetime.now(UTC)
+    sched = dropship_payout_schedule_service.compute_next_payout_schedule(settings, now=current_utc)
+    today_dhaka_str = (
+        current_utc.astimezone(dropship_payout_schedule_service.DHAKA_TZ).date().isoformat()
+    )
+
+    sums = (
+        await db.execute(
+            select(
+                func.coalesce(func.sum(DropshipperProfile.pending_balance), 0),
+                func.coalesce(func.sum(DropshipperProfile.available_balance), 0),
+                func.coalesce(func.sum(DropshipperProfile.locked_withdrawal_balance), 0),
+            )
+        )
+    ).one()
+    total_pending = int(sums[0] or 0)
+    total_available = int(sums[1] or 0)
+    total_locked = int(sums[2] or 0)
+
+    pending_payouts = (
+        await db.scalars(
+            select(DropshipperPayoutRequest).where(
+                DropshipperPayoutRequest.status == PayoutRequestStatus.PENDING.value
+            )
+        )
+    ).all()
+
+    next_run_count = 0
+    next_run_total = 0
+    overdue_count = 0
+    overdue_total = 0
+    by_date: dict[str, list[int]] = {}
+
+    for p in pending_payouts:
+        sdate = p.scheduled_payout_date or sched.next_payout_date
+        if sdate not in by_date:
+            by_date[sdate] = [0, 0]
+        by_date[sdate][0] += 1
+        by_date[sdate][1] += int(p.amount)
+
+        if sdate == sched.next_payout_date:
+            next_run_count += 1
+            next_run_total += int(p.amount)
+        elif sdate < today_dhaka_str:
+            overdue_count += 1
+            overdue_total += int(p.amount)
+
+    upcoming_runs = [
+        AdminPayoutRunDaySummary(
+            scheduled_date=d,
+            pending_count=vals[0],
+            pending_total=vals[1],
+        )
+        for d, vals in sorted(by_date.items())
+    ]
+
+    return AdminPayoutRunOverviewRead(
+        total_pending_liability=total_pending,
+        total_available_liability=total_available,
+        total_locked_liability=total_locked,
+        total_liability=total_pending + total_available + total_locked,
+        next_payout_date=sched.next_payout_date,
+        next_payout_cutoff_at=sched.cutoff_at,
+        next_run_count=next_run_count,
+        next_run_total=next_run_total,
+        overdue_count=overdue_count,
+        overdue_total=overdue_total,
+        upcoming_runs=upcoming_runs,
+    )
+
+
+def compute_ledger_bucket_totals(
+    txs: list[DropshipperWalletTransaction],
+) -> tuple[int, int, int]:
+    """Replay append-only ledger rows into (pending, available, locked) bucket totals."""
+    pending = 0
+    available = 0
+    locked = 0
+    for tx in txs:
+        et = tx.entry_type
+        amt = int(tx.amount)
+        if et == WalletEntryType.CREDIT_PENDING.value:
+            pending += amt
+        elif et == WalletEntryType.UNLOCK_AVAILABLE.value:
+            pending -= amt
+            available += amt
+        elif et == WalletEntryType.DEBIT_RTO.value:
+            if tx.balance_bucket == WalletBucket.PENDING.value:
+                pending += amt
+            else:
+                available += amt
+        elif et == WalletEntryType.DEBIT_WITHDRAWAL_LOCK.value:
+            available += amt  # amt is negative (-A)
+            locked -= amt  # -(-A) = +A
+        elif et == WalletEntryType.WITHDRAWAL_PAID.value:
+            locked += amt  # amt is negative (-A)
+        elif et == WalletEntryType.WITHDRAWAL_REFUND.value:
+            locked -= amt  # amt is positive (+A)
+            available += amt
+        else:
+            # CREDIT_TOPUP, ADMIN_ADJUSTMENT, SUBSCRIPTION_PAYMENT
+            available += amt
+    return pending, available, locked
+
+
+async def reconcile_all_wallets(
+    db: AsyncSession,
+    *,
+    notify_on_mismatch: bool = True,
+) -> WalletReconciliationReportRead:
+    """Compare stored profile balances against append-only ledger sums and alert admin on drift."""
+    profiles = list((await db.scalars(select(DropshipperProfile))).all())
+    mismatches: list[WalletReconciliationMismatch] = []
+
+    for profile in profiles:
+        txs = list(
+            (
+                await db.scalars(
+                    select(DropshipperWalletTransaction)
+                    .where(DropshipperWalletTransaction.dropshipper_id == profile.user_id)
+                    .order_by(DropshipperWalletTransaction.created_at.asc())
+                )
+            ).all()
+        )
+        # Skip legacy profiles with zero ledger rows and zero stored balances
+        if (
+            not txs
+            and profile.pending_balance == 0
+            and profile.available_balance == 0
+            and profile.locked_withdrawal_balance == 0
+        ):
+            continue
+
+        l_pending, l_available, l_locked = compute_ledger_bucket_totals(txs)
+        if (
+            profile.pending_balance != l_pending
+            or profile.available_balance != l_available
+            or profile.locked_withdrawal_balance != l_locked
+        ):
+            mismatches.append(
+                WalletReconciliationMismatch(
+                    dropshipper_id=profile.user_id,
+                    shop_name=profile.shop_name,
+                    stored_pending=profile.pending_balance,
+                    ledger_pending=l_pending,
+                    stored_available=profile.available_balance,
+                    ledger_available=l_available,
+                    stored_locked=profile.locked_withdrawal_balance,
+                    ledger_locked=l_locked,
+                )
+            )
+
+    if mismatches and notify_on_mismatch:
+        from app.services import dropship_notification_service
+
+        await dropship_notification_service.notify_admin_dropship_event(
+            db,
+            event_type="wallet_reconciliation_mismatch",
+            title=f"Wallet Ledger Reconciliation Alert: {len(mismatches)} mismatch(es)",
+            body=(
+                f"Daily wallet reconciliation detected {len(mismatches)} partner wallet(s) "
+                "whose stored balance differs from the append-only ledger."
+            ),
+            telegram_lines=[
+                f"Mismatched wallets: {len(mismatches)} / {len(profiles)}",
+                *[
+                    f"- {m.shop_name}: avail {m.stored_available} vs ledger {m.ledger_available}"
+                    for m in mismatches[:5]
+                ],
+            ],
+            admin_path="/admin/dropshipping/payouts",
+            entity_id=f"reconcile-{datetime.now(UTC).strftime('%Y%m%d')}",
+        )
+
+    return WalletReconciliationReportRead(
+        checked_partners=len(profiles),
+        mismatches_count=len(mismatches),
+        mismatches=mismatches,
+    )
+

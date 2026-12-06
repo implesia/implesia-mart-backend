@@ -246,6 +246,10 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         auto_suspend_min_orders=row.auto_suspend_min_orders,
         auto_suspend_max_rto_percent=row.auto_suspend_max_rto_percent,
         new_partner_call_confirm_orders=row.new_partner_call_confirm_orders,
+        payout_weekdays=row.payout_weekdays,
+        payout_cutoff_hour_dhaka=row.payout_cutoff_hour_dhaka,
+        payout_holidays=row.payout_holidays,
+        payout_account_change_cooldown_hours=row.payout_account_change_cooldown_hours,
         updated_at=row.updated_at,
     )
 
