@@ -63,6 +63,15 @@ Generated from the FastAPI routers (`app/api/v1/router.py` and `app/api/v1/endpo
 | GET | `/admin/customers/risk-check` | staff (`orders:read`) | Query `phone`, optional `refresh_courier=false`. Returns unified `AdminOrderRiskRead` (own-DB + courier + bilingual reasons + `call_first` + `advance_required`). Audited with masked phone. |
 | GET | `/dropshipper/risk-check` | approved dropshipper | Query `phone`. Returns partner-safe `PartnerOrderRiskRead` (aggregate counts + bilingual reasons only; zero raw courier payload or cross-store PII). Audited with masked phone. |
 | POST | `/admin/orders/{order_id}/risk-advance-override` | staff (`orders:write`) | Body `{"reason": "..."}` (min 3 chars). Records audited override allowing a high-risk order to proceed when `risk_require_advance_on_high=true`. |
+## Transparent Wallet & Fixed Payout Schedule (`/api/v1/...`)
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| GET | `/dropshipper/wallet/transactions/{tx_id}/order-breakdown` | approved dropshipper | Partner-safe per-order profit breakdown (selling, wholesale, fees, net profit; zero internal cost/supplier). |
+| GET | `/dropshipper/wallet/statement.xlsx` | approved dropshipper | Downloads partner wallet statement XLSX (optional `date_from`, `date_to` in Asia/Dhaka). |
+| POST | `/dropshipper/payouts/{payout_id}/cancel` | approved dropshipper | Cancels own pending payout strictly before scheduled cutoff; refunds locked -> available. |
+| GET | `/admin/dropshipping/payouts/overview` | staff (`dropshipping:read`) | Total partner liability (pending + available + locked), next payout run date/total, overdue count/total, and upcoming run-date breakdown. |
+| POST | `/admin/dropshipping/wallets/reconcile` | staff (`dropshipping:write`) | Runs ledger vs stored balance reconciliation across all partners and alerts admin on mismatch. |
 
 ## Customer Password Reset & Email Verification (`/api/v1/customer/...`)
 

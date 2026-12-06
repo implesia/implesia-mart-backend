@@ -1,8 +1,9 @@
 """Dropshipper order, tracking, fraud-check, wallet, payout & top-up endpoints."""
 
+import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request, Response, status
 
 from app.api.deps import DbSession, RequireApprovedDropshipper, no_store
 from app.core.config import settings
@@ -15,6 +16,7 @@ from app.schemas.dropshipping import (
     DropshipOrderQuoteRequest,
     DropshipOrderQuoteResponse,
     DropshipOrderTrackingResponse,
+    DropshipperPayoutCancelRequest,
     DropshipperPayoutCreateRequest,
     DropshipperPayoutListResponse,
     DropshipperPayoutRead,
@@ -23,6 +25,7 @@ from app.schemas.dropshipping import (
     DropshipperTopupRead,
     DropshipperWalletSummary,
     DropshipperWalletTransactionListResponse,
+    WalletOrderBreakdownRead,
 )
 from app.services import dropship_order_service, dropship_tracking_service, dropship_wallet_service
 from app.services.order_risk_service import PartnerOrderRiskRead
@@ -152,13 +155,56 @@ async def list_dropshipper_wallet_transactions(
     )
 
 
+@router.get(
+    "/wallet/transactions/{tx_id}/order-breakdown",
+    response_model=WalletOrderBreakdownRead,
+)
+async def get_dropshipper_wallet_order_breakdown(
+    tx_id: uuid.UUID,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> WalletOrderBreakdownRead:
+    return await dropship_wallet_service.get_transaction_order_breakdown(db, user, tx_id)
+
+
+@router.get("/wallet/statement.xlsx")
+async def download_dropshipper_wallet_statement_xlsx(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+) -> Response:
+    content = await dropship_wallet_service.export_partner_statement_xlsx(
+        db, user, date_from=date_from, date_to=date_to
+    )
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="implesia-wallet-statement.xlsx"'},
+    )
+
+
 @router.post("/payouts", response_model=DropshipperPayoutRead, status_code=status.HTTP_201_CREATED)
 async def create_dropshipper_payout(
     payload: DropshipperPayoutCreateRequest,
     db: DbSession,
     user: RequireApprovedDropshipper,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> DropshipperPayoutRead:
-    return await dropship_wallet_service.create_payout_request(db, user, payload)
+    return await dropship_wallet_service.create_payout_request(
+        db, user, payload, idempotency_key=idempotency_key
+    )
+
+
+@router.post("/payouts/{payout_id}/cancel", response_model=DropshipperPayoutRead)
+async def cancel_dropshipper_payout(
+    payout_id: uuid.UUID,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+    payload: DropshipperPayoutCancelRequest | None = None,
+) -> DropshipperPayoutRead:
+    reason = payload.reason if payload is not None else "Cancelled by partner before cutoff"
+    return await dropship_wallet_service.cancel_my_payout(db, user, payout_id, reason=reason)
 
 
 @router.get("/payouts", response_model=DropshipperPayoutListResponse)

@@ -530,6 +530,7 @@ async def resolve_effective_plan(
                     db.add(tx)
                     await db.flush()
                     profile.available_balance -= renewal_price
+                    tx.running_balance = profile.available_balance
                     new_end = now_dt + _period_delta(sub.billing_cycle)
                     sub.current_period_start = now_dt
                     sub.current_period_end = new_end
@@ -755,18 +756,19 @@ async def subscribe_with_wallet(
                 f"required: ৳{amount}). Top up your wallet or pay via bKash/Bangla QR."
             )
         idem = f"sub_wallet:{user.id}:{plan.id}:{uuid.uuid4().hex[:12]}"
+        profile.available_balance -= amount
         db.add(
             DropshipperWalletTransaction(
                 dropshipper_id=user.id,
                 entry_type=WalletEntryType.SUBSCRIPTION_PAYMENT.value,
                 amount=-amount,
                 balance_bucket=WalletBucket.AVAILABLE.value,
+                running_balance=profile.available_balance,
                 idempotency_key=idem,
                 note=f"Subscribed to {plan.name} ({payload.billing_cycle}) plan",
                 created_by=user.id,
             )
         )
-        profile.available_balance -= amount
 
     _sub, lifecycle_event, period_start, period_end = await _activate_subscription(
         db,

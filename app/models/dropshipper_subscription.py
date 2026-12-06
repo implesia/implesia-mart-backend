@@ -117,6 +117,7 @@ class DropshipperPlan(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     slug: Mapped[str] = mapped_column(String(32), nullable=False)
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     name_bn: Mapped[str] = mapped_column(String(80), nullable=False, default="", server_default="")
+    min_withdrawal_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
     description: Mapped[str] = mapped_column(
         String(400), nullable=False, default="", server_default=""
     )

@@ -254,6 +254,10 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         risk_velocity_24h_limit=row.risk_velocity_24h_limit,
         risk_require_advance_on_high=bool(row.risk_require_advance_on_high),
         risk_cache_retention_hours=row.risk_cache_retention_hours,
+        payout_weekdays=row.payout_weekdays,
+        payout_cutoff_hour_dhaka=row.payout_cutoff_hour_dhaka,
+        payout_holidays=row.payout_holidays,
+        payout_account_change_cooldown_hours=row.payout_account_change_cooldown_hours,
         updated_at=row.updated_at,
     )
 

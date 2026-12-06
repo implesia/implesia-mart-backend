@@ -71,6 +71,10 @@ class DropshippingSettingsRead(BaseModel):
     risk_velocity_24h_limit: int = 3
     risk_require_advance_on_high: bool = False
     risk_cache_retention_hours: int = 72
+    payout_weekdays: str = "mon,thu"
+    payout_cutoff_hour_dhaka: int = 14
+    payout_holidays: str = ""
+    payout_account_change_cooldown_hours: int = 48
     updated_at: datetime
 
 
@@ -125,6 +129,10 @@ class DropshippingSettingsUpdate(BaseModel):
     risk_velocity_24h_limit: int | None = Field(default=None, ge=1, le=50)
     risk_require_advance_on_high: bool | None = None
     risk_cache_retention_hours: int | None = Field(default=None, ge=1, le=720)
+    payout_weekdays: str | None = Field(default=None, max_length=32)
+    payout_cutoff_hour_dhaka: int | None = Field(default=None, ge=0, le=23)
+    payout_holidays: str | None = Field(default=None, max_length=500)
+    payout_account_change_cooldown_hours: int | None = Field(default=None, ge=0, le=720)
 
 
 class DropshippingSettingsSummary(BaseModel):
@@ -628,19 +636,26 @@ class DropshipperWalletSummary(BaseModel):
     trusted_delivery_threshold: int
     negative_wallet_limit: int
     min_withdrawal_amount: int
+    effective_min_withdrawal_amount: int = 500
     payout_unlock_days: int
     is_blocked_negative_wallet: bool
     unlocked_just_now: int = 0
+    next_payout_date: str | None = None
+    next_payout_cutoff_at: datetime | None = None
+    payout_weekdays: list[str] = Field(default_factory=lambda: ["mon", "thu"])
+    payout_cutoff_hour_dhaka: int = 14
 
 
 class DropshipperWalletTransactionRead(BaseModel):
     id: uuid.UUID
     order_id: uuid.UUID | None
+    order_number: str | None = None
     payout_id: uuid.UUID | None
     topup_id: uuid.UUID | None
     entry_type: WalletEntryType
     amount: int
     balance_bucket: WalletBucket
+    running_balance: int | None = None
     unlock_at: datetime | None
     unlocked_at: datetime | None
     note: str
@@ -655,6 +670,24 @@ class DropshipperWalletTransactionListResponse(BaseModel):
     pages: int
 
 
+class WalletOrderBreakdownRead(BaseModel):
+    """Partner-safe per-order profit breakdown (never exposes internal Implesia cost/supplier)."""
+
+    transaction_id: uuid.UUID
+    order_id: uuid.UUID
+    order_number: str
+    order_status: str
+    selling_subtotal: int
+    wholesale_subtotal: int
+    shipping: int
+    platform_fee: int
+    packaging_fee: int
+    net_profit: int
+    delivered_at: datetime | None = None
+    returned_at: datetime | None = None
+    created_at: datetime
+
+
 class DropshipperPayoutCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -665,6 +698,13 @@ class DropshipperPayoutCreateRequest(BaseModel):
     bank_name: str | None = Field(default=None, max_length=120)
     bank_branch: str | None = Field(default=None, max_length=120)
     auto_forward_orders: bool | None = None
+    idempotency_key: str | None = Field(default=None, min_length=4, max_length=160)
+
+
+class DropshipperPayoutCancelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(default="Cancelled by partner before cutoff", max_length=300)
 
 
 class DropshipperPayoutRead(BaseModel):
@@ -680,6 +720,11 @@ class DropshipperPayoutRead(BaseModel):
     transaction_id: str | None
     admin_note: str
     processed_at: datetime | None
+    scheduled_payout_date: str | None = None
+    cancelled_at: datetime | None = None
+    cancel_reason: str | None = None
+    cancelled_by_partner: bool = False
+    can_cancel: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -688,6 +733,43 @@ class AdminDropshipperPayoutRead(DropshipperPayoutRead):
     shop_name: str
     shop_phone: str
     user_full_name: str
+
+
+class AdminPayoutRunDaySummary(BaseModel):
+    scheduled_date: str
+    pending_count: int
+    pending_total: int
+
+
+class AdminPayoutRunOverviewRead(BaseModel):
+    total_pending_liability: int
+    total_available_liability: int
+    total_locked_liability: int
+    total_liability: int
+    next_payout_date: str
+    next_payout_cutoff_at: datetime
+    next_run_count: int
+    next_run_total: int
+    overdue_count: int
+    overdue_total: int
+    upcoming_runs: list[AdminPayoutRunDaySummary] = Field(default_factory=list)
+
+
+class WalletReconciliationMismatch(BaseModel):
+    dropshipper_id: uuid.UUID
+    shop_name: str
+    stored_pending: int
+    ledger_pending: int
+    stored_available: int
+    ledger_available: int
+    stored_locked: int
+    ledger_locked: int
+
+
+class WalletReconciliationReportRead(BaseModel):
+    checked_partners: int
+    mismatches_count: int
+    mismatches: list[WalletReconciliationMismatch] = Field(default_factory=list)
 
 
 class DropshipperPayoutListResponse(BaseModel):
