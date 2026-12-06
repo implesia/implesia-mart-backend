@@ -36,6 +36,7 @@ from app.api.v1.endpoints import (
     dropshipper_orders,
     dropshipper_portal_ux,
     dropshipper_store,
+    dropshipper_storefront_engine,
     feeds,
     inquiries,
     orders,
@@ -182,6 +183,11 @@ api_router.include_router(
     dropshipper_store.router,
     prefix="/dropshipper",
     tags=["dropshipper:store"],
+)
+api_router.include_router(
+    dropshipper_storefront_engine.router,
+    prefix="/dropshipper",
+    tags=["dropshipper:store:engine"],
 )
 api_router.include_router(
     public_stores.router,

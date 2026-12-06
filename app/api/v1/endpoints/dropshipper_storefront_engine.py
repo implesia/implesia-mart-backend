@@ -1,0 +1,100 @@
+"""Partner Storefront Builder Engine endpoints (/api/v1/dropshipper/store/builder/*)."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from fastapi import APIRouter, Depends
+
+from app.api.deps import DbSession, RequireApprovedDropshipper, no_store
+from app.services import storefront_engine_service as svc
+from app.services.storefront_engine_service import (
+    ApplyTemplateRequest,
+    DraftSaveRequest,
+    PublishDraftRequest,
+    StoreTemplateRead,
+    StoreVersionDetailRead,
+    StoreVersionSummaryRead,
+)
+
+router = APIRouter(dependencies=[Depends(no_store)])
+
+
+@router.get("/store/builder/registry")
+async def get_builder_section_registry(
+    user: RequireApprovedDropshipper,
+) -> dict[str, list[dict[str, Any]]]:
+    del user
+    return {"sections": svc.get_section_registry_metadata()}
+
+
+@router.get("/store/builder/templates", response_model=list[StoreTemplateRead])
+async def list_builder_templates(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> list[StoreTemplateRead]:
+    return await svc.list_templates(db, user)
+
+
+@router.get("/store/builder/draft", response_model=StoreVersionDetailRead)
+async def get_builder_draft(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> StoreVersionDetailRead:
+    return await svc.get_draft(db, user)
+
+
+@router.put("/store/builder/draft", response_model=StoreVersionDetailRead)
+async def save_builder_draft(
+    payload: DraftSaveRequest,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> StoreVersionDetailRead:
+    return await svc.save_draft(db, user, payload)
+
+
+@router.delete("/store/builder/draft")
+async def discard_builder_draft(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> dict[str, bool]:
+    return await svc.discard_draft(db, user)
+
+
+@router.post("/store/builder/publish", response_model=StoreVersionDetailRead)
+async def publish_builder_draft(
+    payload: PublishDraftRequest,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> StoreVersionDetailRead:
+    return await svc.publish_draft(db, user, note=payload.note)
+
+
+@router.post("/store/builder/apply-template", response_model=StoreVersionDetailRead)
+async def apply_builder_template(
+    payload: ApplyTemplateRequest,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> StoreVersionDetailRead:
+    return await svc.apply_template(db, user, payload.template_key)
+
+
+@router.get("/store/builder/versions", response_model=list[StoreVersionSummaryRead])
+async def list_builder_versions(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> list[StoreVersionSummaryRead]:
+    return await svc.list_versions(db, user)
+
+
+@router.post(
+    "/store/builder/versions/{version_id}/restore",
+    response_model=StoreVersionDetailRead,
+)
+async def restore_builder_version(
+    version_id: uuid.UUID,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> StoreVersionDetailRead:
+    return await svc.restore_version_as_draft(db, user, version_id)

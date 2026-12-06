@@ -467,6 +467,7 @@ class PublicStorefrontRead(BaseModel):
     tiktok_pixel_id: str | None
     orders_on_hold: bool = False
     plan_features: PublicStorePlanFeatures = Field(default_factory=PublicStorePlanFeatures)
+    published_version: dict[str, Any] | None = None
 
 
 class PublicStoreVariantRead(BaseModel):

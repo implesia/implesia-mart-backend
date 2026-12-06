@@ -33,6 +33,10 @@ class DropshipperPlanRead(BaseModel):
     allow_own_courier_api: bool
     allow_priority_support: bool = False
     hide_powered_by: bool
+    max_custom_pages: int = 0
+    allow_multi_page_templates: bool = False
+    max_sections_per_page: int = 12
+    max_published_versions: int = 10
     is_public: bool = True
     highlight_badge: str | None = None
     is_active: bool

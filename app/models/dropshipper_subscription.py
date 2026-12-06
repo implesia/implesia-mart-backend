@@ -165,6 +165,19 @@ class DropshipperPlan(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     hide_powered_by: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
+    # Phase 6 storefront builder limits (defaults preserve current behaviour)
+    max_custom_pages: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    allow_multi_page_templates: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    max_sections_per_page: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=12, server_default="12"
+    )
+    max_published_versions: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=10, server_default="10"
+    )
     is_public: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
     )

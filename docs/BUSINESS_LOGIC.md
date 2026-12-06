@@ -21,6 +21,16 @@ Code: `app/services/email_service.py`, `app/services/auth_token_service.py`, `ap
 - **Single-use hashed tokens (`user_auth_tokens`)**: tokens have ≥32 random bytes (`secrets.token_urlsafe(32)`), only the SHA-256 hex digest is stored, expiry defaults to `PASSWORD_RESET_TOKEN_TTL_MINUTES` (30 min) for reset and `EMAIL_VERIFICATION_TOKEN_TTL_MINUTES` (1440 min) for verification, issuing a new token revokes all older unused tokens of the same `(user_id, purpose)`, and using a token marks `used_at` (single use).
 - **Reset completion (`POST /api/v1/customer/auth/reset-password`)**: enforces existing password policy (6–72 chars), updates password hash, marks token used, revokes ALL active user sessions and refresh tokens (`refresh_token_service.revoke_user_sessions`), records `PASSWORD_RESET_COMPLETED` audit event, and sends a bilingual `password_changed` email with Asia/Dhaka timestamp.
 - **Email on file & verification**: registering with an email schedules a verification email; changing or clearing email via `PATCH /api/v1/customer/profile` resets `users.email_verified_at = NULL`; `POST /api/v1/dropshipper/apply` requires an email either already on `user.email` or supplied in the apply payload (`422 email_required_for_dropshipper`).
+
+## Storefront Section Engine & Versioned Draft/Publish (Phase 6)
+
+Code: `app/models/storefront_engine.py`, `app/services/storefront_section_registry.py`, `app/services/storefront_engine_service.py`, `app/api/v1/endpoints/dropshipper_storefront_engine.py`, `scripts/backfill_storefront_versions.py`.
+
+- **Templates & Entitlements**: `store_templates` holds display metadata and tier (`free` | `business`). Every write path uses `resolve_storefront_entitlements` + `assert_can_use_template` + `assert_page_limits`. Free templates are available on all plans; Business/multi-page templates and custom pages (`max_custom_pages`) require the Business plan (or active Launch Mode).
+- **Versioning**: Each store has at most one `draft` version (`store_versions`). Publishing creates an immutable `published` version, archives the prior published version, updates `dropshipper_stores.published_version_id`, and retains up to `plan.max_published_versions` (default 10) historical versions.
+- **Server-side Validation & Sanitization**: Every section is validated against the 23-type `SECTION_REGISTRY` (14 general + 9 PDP): known types, valid variants, `allowed_pages`, `max_sections_per_page`, block caps, link kind safety (`page_ref`, `product`, `category`, `https`, `tel`, `mailto`, `whatsapp`), `/media/...` image storage restriction, and strict allow-list HTML sanitization (strips `<script>`, `<iframe>`, `on*` inline handlers, `javascript:`/`data:` URLs).
+- **Legacy Compatibility**: `GET /api/v1/public/stores/{slug}` attaches `published_version` when `published_version_id` is set and returns `None` otherwise so existing stores render from legacy columns unchanged. `scripts/backfill_storefront_versions.py` (dry-run by default, `--apply` to commit) idempotently maps legacy stores to Version 1 without touching legacy columns.
+
 ## Dropshipping notification matrix (Phase 3A)
 
 Code: `app/services/dropship_notification_service.py`, `app/services/dropship_routing_service.py`, `app/services/telegram_notify.py`, `app/services/ws_manager.py`.

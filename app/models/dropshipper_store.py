@@ -101,6 +101,26 @@ class DropshipperStore(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     ga4_measurement_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     tiktok_pixel_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
+    # Phase 6 versioned storefront pointers (legacy columns above remain untouched for fallback)
+    published_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(
+            "store_versions.id",
+            name="fk_dropshipper_stores_published_version_id",
+            ondelete="SET NULL",
+            use_alter=True,
+        ),
+        nullable=True,
+    )
+    draft_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(
+            "store_versions.id",
+            name="fk_dropshipper_stores_draft_version_id",
+            ondelete="SET NULL",
+            use_alter=True,
+        ),
+        nullable=True,
+    )
+
     profile: Mapped[DropshipperProfile] = relationship(foreign_keys=[profile_id])
 
 

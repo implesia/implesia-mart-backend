@@ -155,6 +155,14 @@ from app.models.site_contact import SiteContact
 from app.models.site_footer import SiteFooter
 from app.models.site_header import SiteHeader
 from app.models.site_settings import SiteSettings
+from app.models.storefront_engine import (
+    StorePage,
+    StorePageType,
+    StoreTemplate,
+    StoreTemplateTier,
+    StoreVersion,
+    StoreVersionStatus,
+)
 from app.models.sustainability.commitment import (
     SustainabilityCommitment,
     SustainabilityCommitmentItem,
@@ -275,6 +283,12 @@ __all__ = [
     "DropshipperStore",
     "DropshipperStoreProduct",
     "DropshipperStoreSlugRedirect",
+    "StoreTemplate",
+    "StoreTemplateTier",
+    "StoreVersion",
+    "StoreVersionStatus",
+    "StorePage",
+    "StorePageType",
     "DropshipperExternalProduct",
     "DropshipperIncompleteOrder",
     "DropshipperAdSpend",

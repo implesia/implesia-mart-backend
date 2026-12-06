@@ -1010,7 +1010,11 @@ async def _get_published_store_by_slug(
 
 
 async def public_get_store(db: AsyncSession, slug: str) -> PublicStorefrontRead:
-    from app.services import dropship_expiry_service, dropship_subscription_service
+    from app.services import (
+        dropship_expiry_service,
+        dropship_subscription_service,
+        storefront_engine_service,
+    )
 
     store, _profile, _owner = await _get_published_store_by_slug(db, slug)
     res = _store_to_public(store)
@@ -1019,6 +1023,8 @@ async def public_get_store(db: AsyncSession, slug: str) -> PublicStorefrontRead:
     )
     on_hold, _ = await dropship_expiry_service.is_partner_on_order_hold(db, store.dropshipper_id)
     res.orders_on_hold = on_hold
+    pub_ver = await storefront_engine_service.get_public_published_version(db, store)
+    res.published_version = pub_ver.model_dump() if pub_ver is not None else None
     return res
 
 

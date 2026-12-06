@@ -40,6 +40,20 @@ Generated from the FastAPI routers (`app/api/v1/router.py` and `app/api/v1/endpo
 | GET | `/metrics` | metrics token (setting `METRICS_TOKEN`) | Prometheus metrics |
 | GET, HEAD | `/media/{folder}/{name}` | public | With R2 configured, `307` to `MEDIA_PUBLIC_BASE_URL/{folder}/{name}`. Otherwise the file on disk. Stored values stay `/media/...`. |
 
+## Storefront Builder Engine (`/api/v1/dropshipper/store/builder/*`)
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| GET | `/dropshipper/store/builder/registry` | approved dropshipper | Returns the 23 v1 section specs (variants, allowed pages, field schemas). |
+| GET | `/dropshipper/store/builder/templates` | approved dropshipper | Lists active storefront templates with `locked` computed per plan entitlement. |
+| GET | `/dropshipper/store/builder/draft` | approved dropshipper | Returns active draft version (lazily created from published version or legacy store). |
+| PUT | `/dropshipper/store/builder/draft` | approved dropshipper | Validates & sanitizes style tokens, pages, and sections; enforces plan limits. |
+| DELETE | `/dropshipper/store/builder/draft` | approved dropshipper | Discards active draft version. |
+| POST | `/dropshipper/store/builder/publish` | approved dropshipper | Promotes draft to an immutable published version, archives prior, prunes beyond plan retention. |
+| POST | `/dropshipper/store/builder/apply-template` | approved dropshipper | Applies template preset to draft while preserving matching section content; enforces entitlement. |
+| GET | `/dropshipper/store/builder/versions` | approved dropshipper | Lists version history (draft, published, archived). |
+| POST | `/dropshipper/store/builder/versions/{version_id}/restore` | approved dropshipper | Clones a historical version into the active draft. |
+
 ## Customer Password Reset & Email Verification (`/api/v1/customer/...`)
 
 | Method | Path | Access | Notes |
