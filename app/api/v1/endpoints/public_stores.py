@@ -27,6 +27,7 @@ from app.services import (
     dropshipper_hybrid_service,
     dropshipper_store_service,
     meta_capi,
+    storefront_domain_service,
     storefront_pages_service,
     turnstile,
     warranty_service,
@@ -36,6 +37,7 @@ from app.services.dropship_tracking_service import (
     PublicOrderTrackingResponse,
 )
 from app.services.dropshipper_store_service import StoreSlugRedirectError
+from app.services.storefront_domain_service import PublicHostResolveResponse
 
 router = APIRouter()
 
@@ -51,6 +53,20 @@ def _slug_redirect_response(target_slug: str, suffix: str = "") -> JSONResponse:
             "Cache-Control": "no-store",
         },
     )
+
+
+@router.get("/resolve-host", response_model=PublicHostResolveResponse)
+@limiter.limit(settings.rate_limit_domain_lookup)
+async def resolve_public_store_host(
+    request: Request,
+    response: Response,
+    db: DbSession,
+    host: str = Query(min_length=3, max_length=253),
+) -> PublicHostResolveResponse:
+    del request
+    resolved = await storefront_domain_service.public_resolve_host(db, host)
+    response.headers["Cache-Control"] = "public, max-age=60, s-maxage=60"
+    return resolved
 
 
 @router.get("/{slug}", response_model=PublicStorefrontRead)

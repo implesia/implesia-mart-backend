@@ -207,6 +207,27 @@ class Settings(BaseSettings):
     courier_check_generic_api_key: SecretStr = SecretStr("")
     courier_check_generic_auth_header: str = "Authorization"
 
+    # Phase 14: Business custom domains via Cloudflare for SaaS.
+    # Default "mock" provider works locally and in tests without external API calls.
+    # Never print or log CF_SAAS_API_TOKEN.
+    cf_saas_provider: Literal["mock", "cloudflare"] = "mock"
+    cf_saas_zone_id: str = ""
+    cf_saas_api_token: SecretStr = SecretStr("")
+    cf_saas_cname_target: str = "shops.implesiamart.com"
+    cf_saas_fallback_origin: str = ""
+    cf_saas_reserved_domains: CsvList = Field(
+        default_factory=lambda: [
+            "implesia.com",
+            "implesiamart.com",
+            "implesiamart.com.bd",
+            "localhost",
+        ]
+    )
+    cf_saas_pending_retention_days: int = Field(default=14, ge=1, le=90)
+    rate_limit_domain_writes: str = "15/hour"
+    rate_limit_domain_check: str = "30/hour"
+    rate_limit_domain_lookup: str = "300/minute"
+
     @model_validator(mode="after")
     def _production_secret_key(self) -> Self:
         if self.environment != "production":

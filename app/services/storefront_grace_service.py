@@ -102,6 +102,8 @@ async def evaluate_store_premium_grace(
         else (draft_ver.template_key if draft_ver else store.template_id)
     )
 
+    from app.services import storefront_domain_service as domain_svc
+
     if has_premium:
         restored = False
         if store.downgraded_from_template_key:
@@ -112,12 +114,21 @@ async def evaluate_store_premium_grace(
                 draft_ver.template_key = restore_key
             store.downgraded_from_template_key = None
             restored = True
+        reactivated_domains = await domain_svc.reactivate_store_custom_domains(db, store.id)
+        if reactivated_domains > 0:
+            restored = True
         store.premium_grace_ends_at = None
         store.premium_grace_reminded_day = None
         await db.flush()
-        return {"action": "restored" if restored else "entitled", "template_key": active_key}
+        return {
+            "action": "restored" if restored else "entitled",
+            "template_key": active_key,
+            "reactivated_domains": reactivated_domains,
+        }
 
-    if not await _is_template_premium(db, active_key):
+    is_premium_tpl = await _is_template_premium(db, active_key)
+    has_active_domains = await domain_svc.store_has_active_custom_domains(db, store.id)
+    if not is_premium_tpl and not has_active_domains:
         return {"action": "free_template", "template_key": active_key}
 
     grace_end = _as_utc(store.premium_grace_ends_at)
@@ -149,25 +160,28 @@ async def evaluate_store_premium_grace(
             "reminder_day": sent_day,
         }
 
-    # Grace expired -> safely switch to last_free_template_key without deleting any data
+    # Grace expired -> safely switch to last_free_template_key & suspend custom domains
     fallback_key = (
         store.last_free_template_key
         if store.last_free_template_key in FREE_TEMPLATE_KEYS
         else "modern_tech"
     )
-    store.downgraded_from_template_key = active_key
-    store.template_id = fallback_key
-    if pub_ver is not None:
-        pub_ver.template_key = fallback_key
-    if draft_ver is not None:
-        draft_ver.template_key = fallback_key
+    if is_premium_tpl:
+        store.downgraded_from_template_key = active_key
+        store.template_id = fallback_key
+        if pub_ver is not None:
+            pub_ver.template_key = fallback_key
+        if draft_ver is not None:
+            draft_ver.template_key = fallback_key
+    suspended_domains = await domain_svc.suspend_store_custom_domains(db, store.id, now=ts)
     store.premium_grace_ends_at = None
     store.premium_grace_reminded_day = None
     await db.flush()
     return {
         "action": "downgraded_to_free",
         "from_template": active_key,
-        "to_template": fallback_key,
+        "to_template": fallback_key if is_premium_tpl else active_key,
+        "suspended_domains": suspended_domains,
     }
 
 

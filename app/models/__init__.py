@@ -155,6 +155,11 @@ from app.models.site_contact import SiteContact
 from app.models.site_footer import SiteFooter
 from app.models.site_header import SiteHeader
 from app.models.site_settings import SiteSettings
+from app.models.storefront_domain import (
+    CustomDomainSslStatus,
+    CustomDomainStatus,
+    StorefrontCustomDomain,
+)
 from app.models.storefront_engine import (
     StorePage,
     StorePageType,
@@ -401,6 +406,9 @@ __all__ = [
     "Message",
     "ProductReview",
     "Role",
+    "CustomDomainSslStatus",
+    "CustomDomainStatus",
+    "StorefrontCustomDomain",
     "RolePermission",
     "User",
     "UserRole",

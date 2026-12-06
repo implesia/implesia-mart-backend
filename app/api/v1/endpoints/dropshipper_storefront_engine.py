@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from app.api.deps import (
     DbSession,
@@ -14,6 +14,9 @@ from app.api.deps import (
     RequireViewer,
     no_store,
 )
+from app.core.config import settings
+from app.rate_limit import limiter
+from app.services import storefront_domain_service as domain_svc
 from app.services import storefront_engine_service as svc
 from app.services import storefront_grace_service as grace_svc
 from app.services import storefront_pages_service as pages_svc
@@ -201,6 +204,74 @@ async def get_partner_builder_grace_status(
     user: RequireApprovedDropshipper,
 ) -> grace_svc.PartnerGraceStatusRead:
     return await grace_svc.get_partner_grace_status(db, user)
+
+
+@router.get(
+    "/store/domains",
+    response_model=list[domain_svc.CustomDomainRead],
+)
+async def list_partner_custom_domains(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> list[domain_svc.CustomDomainRead]:
+    return await domain_svc.list_partner_domains(db, user)
+
+
+@router.post(
+    "/store/domains",
+    response_model=domain_svc.CustomDomainRead,
+)
+@limiter.limit(settings.rate_limit_domain_writes)
+async def add_partner_custom_domain(
+    request: Request,
+    payload: domain_svc.CustomDomainCreateRequest,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> domain_svc.CustomDomainRead:
+    del request
+    return await domain_svc.add_partner_domain(db, user, payload)
+
+
+@router.post(
+    "/store/domains/{domain_id}/check",
+    response_model=domain_svc.CustomDomainRead,
+)
+@limiter.limit(settings.rate_limit_domain_check)
+async def check_partner_custom_domain(
+    request: Request,
+    domain_id: uuid.UUID,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> domain_svc.CustomDomainRead:
+    del request
+    return await domain_svc.check_partner_domain_now(db, user, domain_id)
+
+
+@router.post(
+    "/store/domains/{domain_id}/primary",
+    response_model=domain_svc.CustomDomainRead,
+)
+@limiter.limit(settings.rate_limit_domain_writes)
+async def set_partner_primary_custom_domain(
+    request: Request,
+    domain_id: uuid.UUID,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> domain_svc.CustomDomainRead:
+    del request
+    return await domain_svc.set_partner_primary_domain(db, user, domain_id)
+
+
+@router.delete("/store/domains/{domain_id}")
+@limiter.limit(settings.rate_limit_domain_writes)
+async def remove_partner_custom_domain(
+    request: Request,
+    domain_id: uuid.UUID,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> dict[str, bool]:
+    del request
+    return await domain_svc.remove_partner_domain(db, user, domain_id)
 
 
 admin_router = APIRouter(dependencies=[Depends(no_store)])

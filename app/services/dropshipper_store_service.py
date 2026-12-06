@@ -1014,6 +1014,7 @@ async def public_get_store(db: AsyncSession, slug: str) -> PublicStorefrontRead:
     from app.services import (
         dropship_expiry_service,
         dropship_subscription_service,
+        storefront_domain_service,
         storefront_engine_service,
     )
 
@@ -1026,6 +1027,9 @@ async def public_get_store(db: AsyncSession, slug: str) -> PublicStorefrontRead:
     res.orders_on_hold = on_hold
     pub_ver = await storefront_engine_service.get_public_published_version(db, store)
     res.published_version = pub_ver.model_dump() if pub_ver is not None else None
+    res.primary_custom_domain = await storefront_domain_service.get_primary_active_domain_for_store(
+        db, store.id
+    )
     return res
 
 
