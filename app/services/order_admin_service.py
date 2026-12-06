@@ -967,6 +967,24 @@ async def search_customers(db: AsyncSession, q: str) -> CustomerSearch:
     )
 
 
+async def _is_dropship_order_protected(db: AsyncSession, order: Order) -> bool:
+    """Return True if an order belongs to dropshipping or has partner wallet ledger entries."""
+    if order.dropshipper_id is not None:
+        return True
+    if (order.channel or "").lower() == "dropship":
+        return True
+    if (order.origin or "").lower() in {"dropship", "dropship_storefront"}:
+        return True
+    from app.models.dropshipping import DropshipperWalletTransaction
+
+    ledger_id = await db.scalar(
+        select(DropshipperWalletTransaction.id)
+        .where(DropshipperWalletTransaction.order_id == order.id)
+        .limit(1)
+    )
+    return ledger_id is not None
+
+
 async def delete_impact(db: AsyncSession, order_id: uuid.UUID) -> OrderDeleteImpact:
     order = await order_service._load(db, order_id)
     effective_paid = (
@@ -1021,7 +1039,15 @@ async def delete_impact(db: AsyncSession, order_id: uuid.UUID) -> OrderDeleteImp
         )
         or 0
     )
-    if order.delivered_at is not None and order.status != OrderStatus.RETURNED.value:
+    dropship_protected = await _is_dropship_order_protected(db, order)
+    delete_blocked_reason: str | None = None
+    if dropship_protected:
+        delete_blocked_reason = (
+            "Dropshipping orders cannot be hard-deleted because they are linked to partner "
+            "financial ledgers. Cancel the order instead."
+        )
+        warning = delete_blocked_reason
+    elif order.delivered_at is not None and order.status != OrderStatus.RETURNED.value:
         warning = (
             "Deleting this delivered order will permanently remove its revenue, COGS, and profit "
             "from Sales, Profit & Loss, Channel, and Supplier reports."
@@ -1055,6 +1081,8 @@ async def delete_impact(db: AsyncSession, order_id: uuid.UUID) -> OrderDeleteImp
         reviews_count=reviews_count,
         notifications_count=notifications_count,
         report_impact_warning=warning,
+        can_delete=not dropship_protected,
+        delete_blocked_reason=delete_blocked_reason,
     )
 
 
@@ -1156,6 +1184,13 @@ async def delete_order(
     ).scalar_one_or_none()
     if order is None:
         raise NotFoundError("Order not found")
+
+    if await _is_dropship_order_protected(db, order):
+        raise UnprocessableError(
+            "Dropshipping orders cannot be hard-deleted because they are linked to partner "
+            "financial ledgers. Cancel the order instead.",
+            code="dropship_order_hard_delete_forbidden",
+        )
 
     order_number = order.number
     redemption_id = await db.scalar(

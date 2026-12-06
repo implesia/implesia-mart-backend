@@ -872,6 +872,8 @@ class OrderDeleteImpact(BaseModel):
     reviews_count: int
     notifications_count: int
     report_impact_warning: str
+    can_delete: bool = True
+    delete_blocked_reason: str | None = None
 
 
 class OrderDeleteRequest(BaseModel):

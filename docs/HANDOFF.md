@@ -188,3 +188,23 @@ Cross-repo: the frontend branch `feat/bilingual-i18n` consumes this API. Do not 
 ## 3. Next Milestone Backlog
 - **SaaS Dropshipping / Seller Portal (Milestone 2/3):** Seller registration & KYC → Admin approval → Seller Portal (catalog sync, orders, commissions, payouts, seller live chat).
 - **SSL Wireless SMS Credentials:** Add provider adapter + production credentials when ready.
+
+
+## Phase 0 (MP00) — Read-Only Staging/Prod Smoke Checks (DevOps Runbook, 2026-12-06)
+
+No database migration in Phase 0 (Alembic head stays `0138`). Run the read-only smoke check script against staging or production after deploy (GET requests only, never writes data, never prints tokens or phone numbers):
+
+```bash
+SMOKE_ADMIN_TOKEN="<staff-jwt>" \
+SMOKE_PARTNER_TOKEN="<partner-jwt>" \
+uv run python scripts/smoke_check_readonly.py \
+  --api-base https://implesia-mart-api-staging.72.60.199.155.sslip.io \
+  --site-base https://implesia-mart-staging.implesiaitltd.workers.dev \
+  --published-slug <known-live-store-slug> \
+  --unpublished-slug nonexistent-smoke-check-store-404
+```
+
+Verifies:
+1. Admin & partner dropshipping APIs return **no** public `/media` NID URLs.
+2. Published `/s/<slug>` (and `/api/v1/public/stores/<slug>`) returns `200`; unpublished/unknown returns `404`.
+3. Admin Orders filters (`status`, `date_from`/`date_to`, `search`) return `200` with valid list shape.
