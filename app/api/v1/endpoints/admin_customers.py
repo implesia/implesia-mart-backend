@@ -4,11 +4,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from app.api.deps import DbSession, no_store, require_module_access
+from app.api.deps import CurrentUser, DbSession, no_store, require_module_access
 from app.core.config import settings
 from app.rate_limit import courier_check_account_key, limiter
 from app.schemas.customer_report import CourierCheck, CustomerReport
-from app.services import customer_report_service
+from app.services import customer_report_service, order_risk_service
+from app.services.order_risk_service import AdminOrderRiskRead
 
 router = APIRouter(
     dependencies=[
@@ -38,3 +39,24 @@ async def refresh_customer_courier_check(
 ) -> CourierCheck:
     del request
     return await customer_report_service.refresh_courier(db, phone)
+
+
+@router.get("/risk-check", response_model=AdminOrderRiskRead)
+@limiter.limit(settings.rate_limit_courier_check)
+@limiter.limit(settings.rate_limit_courier_check, key_func=courier_check_account_key)
+async def admin_customer_risk_check(
+    request: Request,
+    db: DbSession,
+    actor: CurrentUser,
+    phone: Annotated[str, Query(min_length=1, max_length=40)],
+    refresh: bool = Query(default=False),
+) -> AdminOrderRiskRead:
+    """Unified staff risk assessment: own-DB cross-store aggregates + courier signals."""
+    del request
+    return await order_risk_service.assess_phone_risk(
+        db,
+        phone,
+        refresh_courier=refresh,
+        actor=actor,
+        include_raw_courier=True,
+    )

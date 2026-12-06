@@ -246,6 +246,14 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         auto_suspend_min_orders=row.auto_suspend_min_orders,
         auto_suspend_max_rto_percent=row.auto_suspend_max_rto_percent,
         new_partner_call_confirm_orders=row.new_partner_call_confirm_orders,
+        risk_min_finished_parcels=row.risk_min_finished_parcels,
+        risk_high_success_below_pct=row.risk_high_success_below_pct,
+        risk_medium_success_below_pct=row.risk_medium_success_below_pct,
+        risk_own_db_rto_high_count=row.risk_own_db_rto_high_count,
+        risk_own_db_rto_medium_count=row.risk_own_db_rto_medium_count,
+        risk_velocity_24h_limit=row.risk_velocity_24h_limit,
+        risk_require_advance_on_high=bool(row.risk_require_advance_on_high),
+        risk_cache_retention_hours=row.risk_cache_retention_hours,
         updated_at=row.updated_at,
     )
 

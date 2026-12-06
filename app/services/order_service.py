@@ -1576,6 +1576,14 @@ async def update_order(
     status_changed_to: str | None = None
     if payload.status is not None and payload.status.value != order.status:
         target = payload.status.value
+        if target in {OrderStatus.CONFIRMED.value, OrderStatus.SHIPPED.value}:
+            from app.services import order_risk_service
+
+            await order_risk_service.enforce_high_risk_advance_policy(
+                db,
+                order,
+                pending_paid_amount=payload.paid_amount,
+            )
         try:
             became_cancelled = await change_status(db, order, target, actor_id=actor_id)
         except ConflictError:

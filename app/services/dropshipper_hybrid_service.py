@@ -448,6 +448,9 @@ async def send_order_to_implesia(
         order=order,
         exclude_order_id=order.id,
     )
+    from app.services import order_risk_service
+
+    await order_risk_service.enforce_high_risk_advance_policy(db, order)
 
     # If inventory was not held when the order was initially parked as pending_partner, claim it now
     if not order.inventory_held:

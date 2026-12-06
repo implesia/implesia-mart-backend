@@ -40,6 +40,10 @@ from app.schemas.order import (
     PrintedResult,
 )
 from app.services import customer_self_service, order_admin_service, order_service
+from app.services.order_risk_service import (
+    RiskAdvanceOverrideRequest,
+    RiskAdvanceOverrideResponse,
+)
 
 # The new-order feed stays open to a viewer with orders read_only.
 # The rest of this router treats that same grant as not enough (see deps).
@@ -211,6 +215,27 @@ async def delete_order(
 ) -> OrderDeleteResult:
     del request
     return await order_admin_service.delete_order(db, order_id, payload, actor=actor)
+
+
+@router.post(
+    "/{order_id}/risk-advance-override",
+    response_model=RiskAdvanceOverrideResponse,
+)
+@limiter.limit(settings.rate_limit_product_writes)
+async def override_order_risk_advance(
+    request: Request,
+    db: DbSession,
+    actor: _OrdersWrite,
+    order_id: uuid.UUID,
+    payload: RiskAdvanceOverrideRequest = Body(...),
+) -> RiskAdvanceOverrideResponse:
+    """Audited admin override for the high-risk advance delivery charge gate."""
+    from app.services import order_risk_service
+
+    del request
+    return await order_risk_service.admin_override_risk_advance(
+        db, order_id, actor=actor, reason=payload.reason
+    )
 
 
 @router.get("/{order_id}", response_model=OrderRead)

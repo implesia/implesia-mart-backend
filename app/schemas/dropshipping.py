@@ -63,6 +63,14 @@ class DropshippingSettingsRead(BaseModel):
     auto_suspend_min_orders: int = 10
     auto_suspend_max_rto_percent: int = 45
     new_partner_call_confirm_orders: int = 3
+    risk_min_finished_parcels: int = 3
+    risk_high_success_below_pct: int = 50
+    risk_medium_success_below_pct: int = 80
+    risk_own_db_rto_high_count: int = 2
+    risk_own_db_rto_medium_count: int = 1
+    risk_velocity_24h_limit: int = 3
+    risk_require_advance_on_high: bool = False
+    risk_cache_retention_hours: int = 72
     updated_at: datetime
 
 
@@ -109,6 +117,14 @@ class DropshippingSettingsUpdate(BaseModel):
     auto_suspend_min_orders: int | None = Field(default=None, ge=1, le=10_000)
     auto_suspend_max_rto_percent: int | None = Field(default=None, ge=1, le=100)
     new_partner_call_confirm_orders: int | None = Field(default=None, ge=0, le=100)
+    risk_min_finished_parcels: int | None = Field(default=None, ge=1, le=50)
+    risk_high_success_below_pct: int | None = Field(default=None, ge=0, le=100)
+    risk_medium_success_below_pct: int | None = Field(default=None, ge=0, le=100)
+    risk_own_db_rto_high_count: int | None = Field(default=None, ge=1, le=50)
+    risk_own_db_rto_medium_count: int | None = Field(default=None, ge=1, le=50)
+    risk_velocity_24h_limit: int | None = Field(default=None, ge=1, le=50)
+    risk_require_advance_on_high: bool | None = None
+    risk_cache_retention_hours: int | None = Field(default=None, ge=1, le=720)
 
 
 class DropshippingSettingsSummary(BaseModel):

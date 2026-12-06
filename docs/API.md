@@ -56,6 +56,13 @@ Generated from the FastAPI routers (`app/api/v1/router.py` and `app/api/v1/endpo
 | POST | `/dropshipper/store/builder/preview-token` | approved dropshipper | Generates an HMAC-SHA256 signed expiring draft preview token (30m TTL). |
 | GET | `/public/stores/{slug}/reviews` | public | Returns real published `ProductReview` entries for products listed in the store (optional `product_slug`, empty list when none). |
 | GET | `/public/stores/{slug}/draft-preview` | public (signed token) | Verifies `?token=...`, returns draft `PublicStorefrontRead` with `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow`. |
+## Fake-Order & Return-Risk Check (`/api/v1/...`)
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| GET | `/admin/customers/risk-check` | staff (`orders:read`) | Query `phone`, optional `refresh_courier=false`. Returns unified `AdminOrderRiskRead` (own-DB + courier + bilingual reasons + `call_first` + `advance_required`). Audited with masked phone. |
+| GET | `/dropshipper/risk-check` | approved dropshipper | Query `phone`. Returns partner-safe `PartnerOrderRiskRead` (aggregate counts + bilingual reasons only; zero raw courier payload or cross-store PII). Audited with masked phone. |
+| POST | `/admin/orders/{order_id}/risk-advance-override` | staff (`orders:write`) | Body `{"reason": "..."}` (min 3 chars). Records audited override allowing a high-risk order to proceed when `risk_require_advance_on_high=true`. |
 
 ## Customer Password Reset & Email Verification (`/api/v1/customer/...`)
 

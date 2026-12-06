@@ -252,6 +252,30 @@ class DropshippingSettings(TimestampMixin, Base):
     new_partner_call_confirm_orders: Mapped[int] = mapped_column(
         Integer, nullable=False, default=3, server_default="3"
     )
+    risk_min_finished_parcels: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=3, server_default="3"
+    )
+    risk_high_success_below_pct: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=50, server_default="50"
+    )
+    risk_medium_success_below_pct: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=80, server_default="80"
+    )
+    risk_own_db_rto_high_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=2, server_default="2"
+    )
+    risk_own_db_rto_medium_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
+    risk_velocity_24h_limit: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=3, server_default="3"
+    )
+    risk_require_advance_on_high: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    risk_cache_retention_hours: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=72, server_default="72"
+    )
 
 
 class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
