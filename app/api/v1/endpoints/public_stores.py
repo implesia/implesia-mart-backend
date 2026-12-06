@@ -23,10 +23,15 @@ from app.schemas.dropshipper_store import (
     PublicStoreReviewListResponse,
 )
 from app.services import (
+    dropship_tracking_service,
     dropshipper_hybrid_service,
     dropshipper_store_service,
     meta_capi,
     turnstile,
+)
+from app.services.dropship_tracking_service import (
+    PublicOrderTrackingRequest,
+    PublicOrderTrackingResponse,
 )
 from app.services.dropshipper_store_service import StoreSlugRedirectError
 
@@ -194,3 +199,18 @@ async def get_public_store_draft_preview(
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     return await dropshipper_store_service.public_get_draft_preview(db, slug, token)
+
+
+@router.post("/{slug}/order-tracking", response_model=PublicOrderTrackingResponse)
+@limiter.limit("20/minute")
+async def lookup_public_store_order_tracking(
+    slug: str,
+    request: Request,
+    response: Response,
+    payload: PublicOrderTrackingRequest,
+    db: DbSession,
+) -> PublicOrderTrackingResponse:
+    del request
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return await dropship_tracking_service.lookup_public_store_order_tracking(db, slug, payload)

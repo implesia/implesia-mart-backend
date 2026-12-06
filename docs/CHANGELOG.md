@@ -2,6 +2,11 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 8 (F3B) — Customer Order-Tracking Page on Partner Store Theme (2026-12-06). Branch `feat/gf-f3b-order-tracking` (chained from `feat/mp07-render-pdp`, no new migration).**
+  - Created `app/services/dropship_tracking_service.py`: HMAC-SHA256 signed order tracking tokens (`create_order_tracking_token` / `verify_order_tracking_token`), Bangla + English status timeline mapper (`map_order_status_to_timeline` with Asia/Dhaka timestamps and safe fallback for unknown internal statuses), privacy-safe store-scoped lookup (`lookup_public_store_order_tracking` via signed token OR `order_number + phone` with constant-time BD phone matching, generic anti-enumeration 404, zero Implesia/wholesale/cost/internal notes leakage, `show_powered_by` from `hide_powered_by` plan flag), and partner share link generator (`get_partner_order_tracking_link`).
+  - Added rate-limited `POST /api/v1/public/stores/{slug}/order-tracking` (`20/minute`, `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`) and `GET /api/v1/dropshipper/orders/{order_number}/tracking-link`.
+  - Files touched: `app/services/dropship_tracking_service.py`, `app/api/v1/endpoints/public_stores.py`, `app/api/v1/endpoints/dropshipper_orders.py`, `tests/test_mp08_order_tracking.py`, `docs/CHANGELOG.md`.
+
 - **Phase 7 (Template Phase 2) — Schema-Driven Storefront Rendering, PDP Redesign, Real Reviews & Signed Draft Preview (2026-12-06). Branch `feat/mp07-render-pdp` (chained from `feat/mp06-engine`, no new migration).**
   - Fixed `image_src` fallback in `_to_public_product` (`app/services/dropshipper_store_service.py`) to resolve the first image from `content.gallery` when `product.image_src` is empty.
   - Extended `PublicStoreProductRead` with `highlights`, `specs`, `faqs` (extracted from `product.content`) plus growth-feature slots `is_verified`, `verified_label`, `warranty_summary`.

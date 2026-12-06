@@ -24,7 +24,7 @@ from app.schemas.dropshipping import (
     DropshipperWalletSummary,
     DropshipperWalletTransactionListResponse,
 )
-from app.services import dropship_order_service, dropship_wallet_service
+from app.services import dropship_order_service, dropship_tracking_service, dropship_wallet_service
 
 router = APIRouter(dependencies=[Depends(no_store)])
 
@@ -85,6 +85,18 @@ async def get_dropship_order_tracking(
     user: RequireApprovedDropshipper,
 ) -> DropshipOrderTrackingResponse:
     return await dropship_order_service.get_order_tracking(db, user, order_number)
+
+
+@router.get(
+    "/orders/{order_number}/tracking-link",
+    response_model=dropship_tracking_service.PartnerOrderTrackingLinkResponse,
+)
+async def get_dropship_order_tracking_link(
+    order_number: str,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> dropship_tracking_service.PartnerOrderTrackingLinkResponse:
+    return await dropship_tracking_service.get_partner_order_tracking_link(db, user, order_number)
 
 
 @router.get("/fraud-check", response_model=CourierCheck)
