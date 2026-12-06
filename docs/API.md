@@ -53,6 +53,9 @@ Generated from the FastAPI routers (`app/api/v1/router.py` and `app/api/v1/endpo
 | POST | `/dropshipper/store/builder/apply-template` | approved dropshipper | Applies template preset to draft while preserving matching section content; enforces entitlement. |
 | GET | `/dropshipper/store/builder/versions` | approved dropshipper | Lists version history (draft, published, archived). |
 | POST | `/dropshipper/store/builder/versions/{version_id}/restore` | approved dropshipper | Clones a historical version into the active draft. |
+| POST | `/dropshipper/store/builder/preview-token` | approved dropshipper | Generates an HMAC-SHA256 signed expiring draft preview token (30m TTL). |
+| GET | `/public/stores/{slug}/reviews` | public | Returns real published `ProductReview` entries for products listed in the store (optional `product_slug`, empty list when none). |
+| GET | `/public/stores/{slug}/draft-preview` | public (signed token) | Verifies `?token=...`, returns draft `PublicStorefrontRead` with `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow`. |
 
 ## Customer Password Reset & Email Verification (`/api/v1/customer/...`)
 

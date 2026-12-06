@@ -20,6 +20,7 @@ from app.schemas.dropshipper_store import (
     PublicStoreOrderQuoteResponse,
     PublicStoreProductListResponse,
     PublicStoreProductRead,
+    PublicStoreReviewListResponse,
 )
 from app.services import (
     dropshipper_hybrid_service,
@@ -160,3 +161,36 @@ async def capture_incomplete_checkout(
 ) -> PublicIncompleteCheckoutResponse:
     del request
     return await dropshipper_hybrid_service.upsert_public_incomplete_checkout(db, slug, payload)
+
+
+@router.get("/{slug}/reviews", response_model=PublicStoreReviewListResponse)
+@limiter.limit(settings.rate_limit_default)
+async def list_public_store_reviews(
+    slug: str,
+    request: Request,
+    db: DbSession,
+    product_slug: str | None = Query(default=None, max_length=160),
+    limit: int = Query(default=12, ge=1, le=50),
+) -> PublicStoreReviewListResponse:
+    del request
+    return await dropshipper_store_service.public_list_reviews(
+        db,
+        slug,
+        product_slug=product_slug,
+        limit=limit,
+    )
+
+
+@router.get("/{slug}/draft-preview", response_model=PublicStorefrontRead)
+@limiter.limit("30/minute")
+async def get_public_store_draft_preview(
+    slug: str,
+    request: Request,
+    response: Response,
+    db: DbSession,
+    token: str = Query(min_length=16, max_length=1024),
+) -> PublicStorefrontRead:
+    del request
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return await dropshipper_store_service.public_get_draft_preview(db, slug, token)

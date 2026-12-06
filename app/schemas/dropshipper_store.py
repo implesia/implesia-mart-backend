@@ -511,6 +511,13 @@ class PublicStoreProductRead(BaseModel):
     image_src: str
     media: list[PublicStoreMediaItem]
     variants: list[PublicStoreVariantRead]
+    highlights: list[str] = Field(default_factory=list)
+    specs: list[dict[str, str]] = Field(default_factory=list)
+    faqs: list[dict[str, str]] = Field(default_factory=list)
+    # Growth-feature slots (Phase 9 verified badge & warranty summary; hidden when null/false)
+    is_verified: bool = False
+    verified_label: str | None = None
+    warranty_summary: str | None = None
 
 
 class PublicStoreProductListResponse(BaseModel):
@@ -519,6 +526,25 @@ class PublicStoreProductListResponse(BaseModel):
     page: int
     page_size: int
     pages: int
+
+
+class PublicStoreReviewItem(BaseModel):
+    id: uuid.UUID
+    product_id: uuid.UUID
+    product_slug: str
+    product_title: str
+    reviewer_name: str
+    rating: int
+    headline: str
+    comment: str
+    is_verified_purchase: bool
+    created_at: datetime
+
+
+class PublicStoreReviewListResponse(BaseModel):
+    items: list[PublicStoreReviewItem]
+    total: int
+    average_rating: float = 0.0
 
 
 class PublicStoreOrderItemInput(BaseModel):

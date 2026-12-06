@@ -1102,3 +1102,123 @@ def get_section_registry_metadata() -> list[dict[str, Any]]:
         }
         for spec in SECTION_REGISTRY.values()
     ]
+
+
+# ---------------------------------------------------------------------------
+# Signed Expiring Draft Preview Token (Phase 7 — noindex, no-store)
+# ---------------------------------------------------------------------------
+
+
+def _sign_preview_payload(payload_b64: str) -> str:
+    import hashlib
+    import hmac
+
+    from app.core.config import settings
+
+    secret = settings.secret_key.encode("utf-8")
+    return hmac.new(secret, f"sf-preview:{payload_b64}".encode(), hashlib.sha256).hexdigest()
+
+
+async def create_draft_preview_token(
+    db: AsyncSession,
+    user: User,
+    *,
+    ttl_minutes: int = 30,
+) -> dict[str, Any]:
+    import base64
+    import json
+    from datetime import timedelta
+
+    store = await _get_partner_store(db, user)
+    draft = await _get_or_create_draft(db, store, user.id)
+    await db.commit()
+
+    expires_at = datetime.now(UTC) + timedelta(minutes=max(5, min(ttl_minutes, 120)))
+    raw = json.dumps(
+        {
+            "slug": store.slug,
+            "store_id": str(store.id),
+            "version_id": str(draft.id),
+            "exp": int(expires_at.timestamp()),
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+    payload_b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    sig = _sign_preview_payload(payload_b64)
+    token = f"{payload_b64}.{sig}"
+    return {
+        "token": token,
+        "slug": store.slug,
+        "preview_path": f"/preview/store/{store.slug}?token={token}",
+        "expires_at": expires_at.isoformat(),
+    }
+
+
+async def verify_and_resolve_draft_preview_version(
+    db: AsyncSession,
+    slug: str,
+    token: str,
+) -> tuple[DropshipperStore, PublicStoreVersionRead]:
+    import base64
+    import hmac
+    import json
+
+    parts = token.strip().split(".")
+    if len(parts) != 2:
+        raise PermissionDeniedError("Invalid preview token.", code="invalid_preview_token")
+    payload_b64, sig = parts
+    expected = _sign_preview_payload(payload_b64)
+    if not hmac.compare_digest(sig, expected):
+        raise PermissionDeniedError("Invalid preview token.", code="invalid_preview_token")
+
+    padded = payload_b64 + "=" * (-len(payload_b64) % 4)
+    try:
+        data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        raise PermissionDeniedError("Invalid preview token.", code="invalid_preview_token") from exc
+
+    if int(data.get("exp", 0)) < int(datetime.now(UTC).timestamp()):
+        raise PermissionDeniedError("Preview link has expired.", code="preview_token_expired")
+    if str(data.get("slug", "")).lower() != slug.strip().lower():
+        raise PermissionDeniedError(
+            "Preview token does not match store.", code="invalid_preview_token"
+        )
+
+    store = await db.get(DropshipperStore, uuid.UUID(str(data["store_id"])))
+    if store is None:
+        raise NotFoundError("Store not found.")
+    version = await db.get(StoreVersion, uuid.UUID(str(data["version_id"])))
+    if version is None or version.store_id != store.id:
+        raise NotFoundError("Draft version not found.")
+
+    pages = (
+        await db.scalars(
+            select(StorePage)
+            .where(StorePage.version_id == version.id)
+            .order_by(StorePage.sort_order.asc(), StorePage.page_key.asc())
+        )
+    ).all()
+    pub_ver = PublicStoreVersionRead(
+        version_number=version.version_number,
+        template_key=version.template_key,
+        style_tokens=version.style_tokens or {},
+        header_config=version.header_config or {},
+        footer_config=version.footer_config or {},
+        menus_config=version.menus_config or {},
+        pages=[
+            PublicStorePageRead(
+                page_key=p.page_key,
+                page_type=p.page_type,
+                path=p.path,
+                title=p.title,
+                sort_order=p.sort_order,
+                seo_config=p.seo_config or {},
+                sections=[
+                    s for s in (p.sections or []) if isinstance(s, dict) and s.get("enabled", True)
+                ],
+            )
+            for p in pages
+            if p.enabled
+        ],
+    )
+    return store, pub_ver

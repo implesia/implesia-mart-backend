@@ -98,3 +98,11 @@ async def restore_builder_version(
     user: RequireApprovedDropshipper,
 ) -> StoreVersionDetailRead:
     return await svc.restore_version_as_draft(db, user, version_id)
+
+
+@router.post("/store/builder/preview-token")
+async def create_builder_preview_token(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> dict[str, Any]:
+    return await svc.create_draft_preview_token(db, user)

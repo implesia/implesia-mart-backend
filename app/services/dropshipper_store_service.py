@@ -53,6 +53,7 @@ from app.schemas.dropshipper_store import (
     PublicStoreOrderQuoteResponse,
     PublicStoreProductListResponse,
     PublicStoreProductRead,
+    PublicStoreReviewListResponse,
     PublicStoreVariantRead,
     StoreBrandConfig,
     StoreHeroConfig,
@@ -1049,6 +1050,95 @@ async def preview_my_store(db: AsyncSession, user: User) -> PublicStorefrontRead
     return res
 
 
+async def public_get_draft_preview(
+    db: AsyncSession,
+    slug: str,
+    token: str,
+) -> PublicStorefrontRead:
+    """Resolve a signed, expiring draft preview payload (noindex, never cached)."""
+    from app.services import dropship_subscription_service, storefront_engine_service
+
+    store, draft_ver = await storefront_engine_service.verify_and_resolve_draft_preview_version(
+        db, slug, token
+    )
+    res = _store_to_public(store)
+    res.plan_features = await dropship_subscription_service.get_public_store_plan_features(
+        db, store.dropshipper_id
+    )
+    res.published_version = draft_ver.model_dump()
+    return res
+
+
+async def public_list_reviews(
+    db: AsyncSession,
+    slug: str,
+    *,
+    product_slug: str | None = None,
+    limit: int = 12,
+) -> PublicStoreReviewListResponse:
+    """Return ONLY real approved/published customer reviews for products listed in this store."""
+    from app.models.review import ProductReview
+    from app.schemas.dropshipper_store import (
+        PublicStoreReviewItem,
+        PublicStoreReviewListResponse,
+    )
+
+    store, _profile, _owner = await _get_published_store_by_slug(db, slug)
+    store_prod_stmt = (
+        select(Product.id, Product.slug, Product.title, DropshipperStoreProduct.custom_title)
+        .join(DropshipperStoreProduct, DropshipperStoreProduct.product_id == Product.id)
+        .where(
+            DropshipperStoreProduct.store_id == store.id,
+            DropshipperStoreProduct.is_active.is_(True),
+            Product.published.is_(True),
+        )
+    )
+    if product_slug and product_slug.strip():
+        store_prod_stmt = store_prod_stmt.where(Product.slug == product_slug.strip())
+    prod_rows = (await db.execute(store_prod_stmt)).all()
+    if not prod_rows:
+        return PublicStoreReviewListResponse(items=[], total=0, average_rating=0.0)
+
+    prod_meta = {row[0]: (row[1], row[3] or row[2]) for row in prod_rows}
+    product_ids = list(prod_meta.keys())
+
+    reviews = (
+        await db.scalars(
+            select(ProductReview)
+            .where(
+                ProductReview.product_id.in_(product_ids),
+                ProductReview.is_published.is_(True),
+            )
+            .order_by(ProductReview.created_at.desc())
+            .limit(max(1, min(limit, 50)))
+        )
+    ).all()
+
+    if not reviews:
+        return PublicStoreReviewListResponse(items=[], total=0, average_rating=0.0)
+
+    avg = round(sum(r.rating for r in reviews) / len(reviews), 2)
+    items: list[PublicStoreReviewItem] = []
+    for r in reviews:
+        pslug, ptitle = prod_meta.get(r.product_id, ("", ""))
+        reviewer = (r.user.full_name if r.user and r.user.full_name else "Verified Buyer").strip()
+        items.append(
+            PublicStoreReviewItem(
+                id=r.id,
+                product_id=r.product_id,
+                product_slug=pslug,
+                product_title=ptitle,
+                reviewer_name=reviewer,
+                rating=r.rating,
+                headline=r.headline,
+                comment=r.comment,
+                is_verified_purchase=r.is_verified_purchase,
+                created_at=r.created_at,
+            )
+        )
+    return PublicStoreReviewListResponse(items=items, total=len(items), average_rating=avg)
+
+
 async def admin_store_diagnostic(
     db: AsyncSession,
     *,
@@ -1180,6 +1270,45 @@ def _extract_media(product: Product) -> list[PublicStoreMediaItem]:
     return items
 
 
+def _extract_pdp_blocks(
+    content: dict[str, Any],
+) -> tuple[list[str], list[dict[str, str]], list[dict[str, str]]]:
+    highlights: list[str] = []
+    raw_hl = content.get("highlights") or content.get("features") or []
+    if isinstance(raw_hl, list):
+        for item in raw_hl[:8]:
+            text = str(item.get("text") if isinstance(item, dict) else item).strip()
+            if text:
+                highlights.append(text[:200])
+
+    specs: list[dict[str, str]] = []
+    raw_specs = content.get("specifications") or content.get("specs") or []
+    if isinstance(raw_specs, list):
+        for row in raw_specs[:20]:
+            if isinstance(row, dict):
+                k = str(row.get("label") or row.get("key") or row.get("name") or "").strip()
+                v = str(row.get("value") or "").strip()
+                if k and v:
+                    specs.append({"label": k[:120], "value": v[:240]})
+    elif isinstance(raw_specs, dict):
+        for k, v in list(raw_specs.items())[:20]:
+            ks = str(k).strip()
+            vs = str(v).strip()
+            if ks and vs:
+                specs.append({"label": ks[:120], "value": vs[:240]})
+
+    faqs: list[dict[str, str]] = []
+    raw_faqs = content.get("faqs") or content.get("faq") or []
+    if isinstance(raw_faqs, list):
+        for row in raw_faqs[:12]:
+            if isinstance(row, dict):
+                q = str(row.get("question") or row.get("q") or "").strip()
+                a = str(row.get("answer") or row.get("a") or "").strip()
+                if q and a:
+                    faqs.append({"question": q[:200], "answer": a[:1000]})
+    return highlights, specs, faqs
+
+
 def _to_public_product(
     sp: DropshipperStoreProduct,
     product: Product,
@@ -1191,6 +1320,14 @@ def _to_public_product(
     in_stock = product.status == StockStatus.AVAILABLE.value and (
         product.quantity is None or product.quantity > 0
     )
+    media = _extract_media(product)
+    primary_img = (product.image_src or "").strip()
+    if not primary_img:
+        for m in media:
+            if m.kind == "image" and m.url.strip():
+                primary_img = m.url.strip()
+                break
+    highlights, specs, faqs = _extract_pdp_blocks(content)
     return PublicStoreProductRead(
         id=sp.id,
         product_id=product.id,
@@ -1207,8 +1344,11 @@ def _to_public_product(
         weight_grams=product.weight_grams,
         has_variants=bool(product.has_variants),
         is_featured=sp.is_featured,
-        image_src=product.image_src,
-        media=_extract_media(product),
+        image_src=primary_img,
+        media=media,
+        highlights=highlights,
+        specs=specs,
+        faqs=faqs,
         variants=[
             PublicStoreVariantRead(
                 id=v.id,

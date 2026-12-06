@@ -2,6 +2,13 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 7 (Template Phase 2) — Schema-Driven Storefront Rendering, PDP Redesign, Real Reviews & Signed Draft Preview (2026-12-06). Branch `feat/mp07-render-pdp` (chained from `feat/mp06-engine`, no new migration).**
+  - Fixed `image_src` fallback in `_to_public_product` (`app/services/dropshipper_store_service.py`) to resolve the first image from `content.gallery` when `product.image_src` is empty.
+  - Extended `PublicStoreProductRead` with `highlights`, `specs`, `faqs` (extracted from `product.content`) plus growth-feature slots `is_verified`, `verified_label`, `warranty_summary`.
+  - Added real approved reviews endpoint `GET /api/v1/public/stores/{slug}/reviews` (returns only published `ProductReview` rows for products in that store; empty list when none).
+  - Added HMAC-SHA256 signed expiring draft preview token (`POST /api/v1/dropshipper/store/builder/preview-token`, `GET /api/v1/public/stores/{slug}/draft-preview?token=...` with `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow`).
+  - Files touched: `app/schemas/dropshipper_store.py`, `app/services/dropshipper_store_service.py`, `app/services/storefront_engine_service.py`, `app/api/v1/endpoints/dropshipper_storefront_engine.py`, `app/api/v1/endpoints/public_stores.py`, `tests/test_mp07_render_pdp.py`, `docs/CHANGELOG.md`, `docs/API.md`.
+
 - **Phase 6 (Template Phase 1) — Section-Schema Engine, Versioned Draft/Publish, Data Model & Backfill (2026-12-06). Done (branch `feat/mp06-engine`, not live).** Additive migration `0139_storefront_section_engine.py` (`down_revision = "0138"`, single Alembic head `0139`; re-number sequentially when merging alongside earlier Phase 1/2/4 branches).
   - Added additive tables `store_templates` (seeded with the 3 existing free templates: `modern_tech`, `minimal_boutique`, `flash_deal`), `store_versions` (`draft`/`published`/`archived`, `version_number`, `template_key`, `style_tokens`, `header_config`, `footer_config`, `menus_config`), and `store_pages` (`page_key`, `page_type`, `path`, `title`, `enabled`, `sort_order`, `seo_config`, `sections`).
   - Added nullable version pointers `published_version_id` and `draft_version_id` on `dropshipper_stores` (legacy `template_id` and JSON columns kept untouched) and additive plan limits on `dropshipper_plans` (`max_custom_pages=0`, `allow_multi_page_templates=false`, `max_sections_per_page=12`, `max_published_versions=10`).
