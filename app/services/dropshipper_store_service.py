@@ -1964,6 +1964,19 @@ async def public_create_order(
                 )
             ).scalar_one_or_none()
             if imp_order is not None:
+                utm_changed = False
+                if payload.utm_source:
+                    imp_order.utm_source = payload.utm_source
+                    utm_changed = True
+                if payload.utm_medium:
+                    imp_order.utm_medium = payload.utm_medium
+                    utm_changed = True
+                if payload.utm_campaign:
+                    imp_order.utm_campaign = payload.utm_campaign
+                    utm_changed = True
+                if payload.utm_content:
+                    imp_order.utm_content = payload.utm_content
+                    utm_changed = True
                 if guard_failure is not None:
                     order_service.log_activity(
                         db,
@@ -1978,6 +1991,8 @@ async def public_create_order(
                             "reason": guard_failure.reason_en,
                         },
                     )
+                    await db.commit()
+                elif utm_changed:
                     await db.commit()
                 if should_forward:
                     await dropship_routing_service.notify_partner_auto_forwarded(
@@ -2025,6 +2040,14 @@ async def public_create_order(
             note=payload.note,
             delivery_zone=payload.delivery_zone,
         )
+        if any(
+            (payload.utm_source, payload.utm_medium, payload.utm_campaign, payload.utm_content)
+        ):
+            ext_order.utm_source = payload.utm_source
+            ext_order.utm_medium = payload.utm_medium
+            ext_order.utm_campaign = payload.utm_campaign
+            ext_order.utm_content = payload.utm_content
+            await db.commit()
         sub_numbers.append(ext_order.number)
         if primary_order_id is None:
             primary_order_id = ext_order.id

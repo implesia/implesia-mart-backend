@@ -77,6 +77,16 @@ Generated from the FastAPI routers (`app/api/v1/router.py` and `app/api/v1/endpo
 | Method | Path | Access | Notes |
 | --- | --- | --- | --- |
 | POST | `/dropshipper/orders/print-data` | approved dropshipper | Body `{"ids": [...]}` (up to 100 UUIDs). Returns partner-owned `PrintData` enriched with white-label shop name/logo/phone/address, `hide_powered_by`, and `tracking_page_url`. Foreign/retail IDs are placed in `missing`. |
+## Dropshipper Marketing Kit (`/api/v1/dropshipper/marketing-kit/*` & `/api/v1/public/stores/*`)
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| GET | `/dropshipper/marketing-kit/products/{product_id}` | approved dropshipper | Returns 3 Bangla caption templates, media list, store/price warnings, custom footer, and per-product stats. |
+| GET | `/dropshipper/marketing-kit/products/{product_id}/download.zip` | approved dropshipper | Rate-limited `12/minute`. Streams disk-spooled ZIP with UTF-8 BOM `caption.txt` + clean product media (25 MB cap). |
+| POST | `/dropshipper/marketing-kit/products/{product_id}/share` | approved dropshipper | Rate-limited `60/minute`. Records share event (`facebook`/`whatsapp`/`messenger`/`copy_caption`/`copy_link`/`web_share`) and returns updated stats (202). |
+| PATCH | `/dropshipper/marketing-kit/footer` | approved dropshipper | Saves partner's remembered `marketing_footer` (max 300 chars). |
+| GET | `/dropshipper/marketing-kit/stats` | approved dropshipper | Returns `total_shares`, `total_visits`, `total_attributed_orders`, and `most_shared` top products. |
+| POST | `/public/stores/{slug}/marketing-visit` | public | Rate-limited `120/minute`. Records bot-filtered, 30m session-deduped storefront product visit from `?utm_campaign=kit` (zero IP/PII, 202). |
 
 ## Customer Password Reset & Email Verification (`/api/v1/customer/...`)
 

@@ -24,6 +24,7 @@ from app.schemas.dropshipper_store import (
 )
 from app.services import (
     dropship_tracking_service,
+    dropship_marketing_kit_service,
     dropshipper_hybrid_service,
     dropshipper_store_service,
     meta_capi,
@@ -36,6 +37,7 @@ from app.services.dropship_tracking_service import (
     PublicOrderTrackingRequest,
     PublicOrderTrackingResponse,
 )
+from app.services.dropship_marketing_kit_service import PublicMarketingVisitRequest
 from app.services.dropshipper_store_service import StoreSlugRedirectError
 from app.services.storefront_domain_service import PublicHostResolveResponse
 
@@ -349,3 +351,24 @@ async def submit_public_store_contact(
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     await turnstile.verify_checkout(request, payload.turnstile_token)
     return await storefront_pages_service.submit_public_contact_inquiry(db, slug, payload)
+@router.post(
+    "/{slug}/marketing-visit",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+@limiter.limit("120/minute")
+async def record_public_marketing_visit(
+    slug: str,
+    request: Request,
+    payload: PublicMarketingVisitRequest,
+    db: DbSession,
+) -> dict[str, bool]:
+    recorded = await dropship_marketing_kit_service.record_public_visit_event(
+        db,
+        store_slug=slug,
+        product_slug=payload.product_slug,
+        channel=payload.channel,
+        session_key=payload.session_key,
+        user_agent=request.headers.get("user-agent") or "",
+    )
+    return {"recorded": recorded}
+

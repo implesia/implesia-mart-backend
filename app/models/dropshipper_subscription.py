@@ -179,6 +179,9 @@ class DropshipperPlan(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     max_published_versions: Mapped[int] = mapped_column(
         Integer, nullable=False, default=10, server_default="10"
     )
+    allow_marketing_kit: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
     is_public: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
     )

@@ -598,11 +598,24 @@ class PublicStoreOrderCreateRequest(PublicStoreOrderQuoteRequest):
     # as missing. Verified via siteverify when TURNSTILE_SECRET_KEY is set (and
     # fail-closed in production). Not stored.
     turnstile_token: str | None = Field(default=None, max_length=2048)
+    # First-touch marketing attribution captured from storefront session (e.g. utm_campaign=kit)
+    utm_source: str | None = Field(default=None, max_length=64)
+    utm_medium: str | None = Field(default=None, max_length=64)
+    utm_campaign: str | None = Field(default=None, max_length=64)
+    utm_content: str | None = Field(default=None, max_length=64)
 
     @field_validator("customer_name", "phone", "district", "area", "address", "note")
     @classmethod
     def _clean_public_order(cls, value: str) -> str:
         return clean_line(value, 500)
+
+    @field_validator("utm_source", "utm_medium", "utm_campaign", "utm_content", mode="before")
+    @classmethod
+    def _clean_utm_fields(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        text = clean_line(value, 64)
+        return text or None
 
     @field_validator("turnstile_token", mode="before")
     @classmethod

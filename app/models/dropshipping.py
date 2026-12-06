@@ -383,6 +383,9 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     auto_forward_locked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    marketing_footer: Mapped[str] = mapped_column(
+        String(300), nullable=False, default="", server_default=""
+    )
     auto_forward_locked_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -658,4 +661,40 @@ class DropshipperPayoutAccountChangeRequest(UUIDPrimaryKeyMixin, TimestampMixin,
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DropshipperMarketingEvent(UUIDPrimaryKeyMixin, Base):
+    """Privacy-safe share and kit-UTM storefront visit counter (no IP or PII stored)."""
+
+    __tablename__ = "dropshipper_marketing_events"
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('share', 'visit')",
+            name="ck_ds_mkt_events_type_known",
+        ),
+        Index(
+            "ix_ds_mkt_events_ds_prod_type",
+            "dropshipper_id",
+            "product_id",
+            "event_type",
+            "created_at",
+        ),
+        Index("ix_ds_mkt_events_product_id", "product_id"),
+    )
+
+    dropshipper_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    product_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("products.id", ondelete="CASCADE"), nullable=False
+    )
+    event_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    channel: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="direct", server_default="direct"
+    )
+    session_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
 
