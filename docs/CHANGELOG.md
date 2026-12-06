@@ -2,11 +2,12 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
-- **Fix storefront page migration and add a password reset helper (2026-12-06). Branch `cursor/fix-storefront-migration-and-password-script-63b6`. No new migration.**
+- **Fix storefront page migration and add a password reset helper (2026-12-06). Branch `cursor/fix-storefront-migration-and-password-script-63b6`. Additive migration `0147`.**
   - `scripts/migrate_storefront_pages_and_links.py` inserted FAQ pages with `page_type` `faq`. `StorePageType` and check constraint `ck_store_pages_store_pages_type_valid` only allow `home`, `products`, `about`, `contact`, `policy`, and `custom`. FAQ pages now use `custom`. Dry-run validates the same set before counting a page. Each store commits in its own transaction; a failure rolls back only that store. Re-runs skip pages that already exist.
   - Added `scripts/set_user_password.py`. It reads the new plaintext from `NEW_USER_PASSWORD` (never printed), hashes it with the app bcrypt hasher, and with `--apply` updates that user, sets `is_active`, and clears lockout columns if any exist. Dry-run is the default. Success prints `updated: <email>`.
+  - Migration `0147_store_version_created_by_index.py` (`down_revision` `0146`) adds `ix_store_versions_created_by` only. The version-pointer indexes from `0139` are now declared on the model as well. No rows change.
   - Frontend: nothing to change.
-  - Files touched: `scripts/migrate_storefront_pages_and_links.py`, `scripts/set_user_password.py`, `tests/test_storefront_migration_script.py`, `tests/test_set_user_password_script.py`, `docs/CHANGELOG.md`, `docs/HANDOFF.md`.
+  - Files touched: `scripts/migrate_storefront_pages_and_links.py`, `scripts/set_user_password.py`, `alembic/versions/0147_store_version_created_by_index.py`, `app/models/storefront_engine.py`, `app/models/dropshipper_store.py`, `tests/test_storefront_migration_script.py`, `tests/test_set_user_password_script.py`, `tests/integration/test_0095_migration.py`, `tests/test_p3b_scheduler_expiry.py`, `tests/test_site_header.py`, `tests/test_dropship_order_routing.py`, `docs/CHANGELOG.md`, `docs/HANDOFF.md`.
 
 - **Phase 16 — Final Ready-for-Marketing QA Checkpoint (2026-12-06). Branch `feat/mp16-ready-for-marketing` (chained from `feat/mp15-storefront-qa`, no new migration).**
   - Added `GET /api/v1/public/stores/sitemap-slugs` (`Cache-Control: public, max-age=300`) so `sitemap.xml` includes all published approved partner storefronts (excluding stores already redirected to an active primary custom domain).

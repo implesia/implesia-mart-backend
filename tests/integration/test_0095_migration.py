@@ -17,6 +17,8 @@ MIGRATION = (
     Path(__file__).parents[2] / "alembic" / "versions" / "0095_order_telegram_notified_at.py"
 )
 STAMP = datetime(2024, 6, 1, 9, 0, tzinfo=UTC)
+# Head also indexes (phone, created_at). 0095 must leave both in place.
+_CREATED_AT_INDEXES = ["ix_orders_created_at", "ix_orders_phone_created_at"]
 
 
 def _migration():  # type: ignore[no-untyped-def]
@@ -66,7 +68,7 @@ async def test_0095_adds_a_nullable_column_and_keeps_the_created_at_index(
     order_id = uuid.uuid4()
     async with pg() as db:
         assert "telegram_notified_at" in await _columns(db)
-        assert await _created_at_indexes(db) == ["ix_orders_created_at"]
+        assert await _created_at_indexes(db) == _CREATED_AT_INDEXES
         module = _migration()
         assert module.down_revision == "0094"
 
@@ -74,7 +76,7 @@ async def test_0095_adds_a_nullable_column_and_keeps_the_created_at_index(
         async with pg() as db:
             await _run(db, "downgrade")
             assert "telegram_notified_at" not in await _columns(db)
-            assert await _created_at_indexes(db) == ["ix_orders_created_at"]
+            assert await _created_at_indexes(db) == _CREATED_AT_INDEXES
             await db.execute(
                 text(
                     "INSERT INTO orders ("
@@ -111,7 +113,7 @@ async def test_0095_adds_a_nullable_column_and_keeps_the_created_at_index(
             assert kept[0] == "IM-KEEP0095"
             assert kept[1] == 1570
             assert kept[2] is None
-            assert await _created_at_indexes(db) == ["ix_orders_created_at"]
+            assert await _created_at_indexes(db) == _CREATED_AT_INDEXES
     finally:
         async with pg() as db:
             if "telegram_notified_at" not in await _columns(db):

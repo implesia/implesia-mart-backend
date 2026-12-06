@@ -2,7 +2,7 @@
 
 ## Storefront page migration and admin password helper
 
-- No new Alembic revision. Head stays `0146`. FAQ store pages are `page_type=custom`, which the existing check constraint allows. `faq` was never a page type.
+- Alembic head is `0147` (`0147_store_version_created_by_index.py`, revises `0146`). It only adds `ix_store_versions_created_by`. FAQ store pages are `page_type=custom`, which the existing check constraint allows. `faq` was never a page type, so that bug did not need a constraint change.
 - Re-run on staging: `python -m scripts.migrate_storefront_pages_and_links` (dry-run), then the same command with `--apply`. A failed store rolls back on its own; already committed stores stay.
 - Reset one admin password without printing it: set `NEW_USER_PASSWORD`, then `python -m scripts.set_user_password --email <email>` and, after the dry-run looks right, add `--apply`. Stdout on success is `updated: <email>`.
 - Staff login is `POST /api/v1/auth/login` with `{"email","password"}`. It does not use Turnstile. `email_verified_at` (added nullable in `0127`) is not required. Migrations `0127`–`0146` add no other `users` columns and do not change `is_active` or the password hash. An admin from 2026-12-02 can still log in when the account is active, the password matches, and the role is still staff (`superadmin`, `editor`, or `viewer`).
