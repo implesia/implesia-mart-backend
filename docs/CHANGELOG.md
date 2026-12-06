@@ -2,6 +2,12 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 15 (Template Phase 8) — Storefront QA, Edge Caching, Security Fuzzing & E2E Verification (2026-12-06). Branch `feat/mp15-storefront-qa` (chained from `feat/mp14-custom-domain`, no new migration).**
+  - Added versioned `ETag` and safe short `Cache-Control: public, max-age=30, s-maxage=60, stale-while-revalidate=120` headers to public storefront read endpoints (`GET /public/stores/{slug}`, `/products`, `/products/{product_slug}`) in `app/api/v1/endpoints/public_stores.py` while keeping draft previews, tracking, and warranty claims strictly `no-store`.
+  - Added comprehensive QA & security test suite `tests/test_mp15_storefront_qa.py` covering XSS/sanitization fuzz vectors, cross-tenant isolation (versions & custom domains), zero internal secret leakage, cache-header invariants, and full E2E journeys for Business and Starter plans.
+  - Added `docs/STOREFRONT_QA_REPORT.md` documenting performance, reliability, security, accessibility, data safety, and remaining tech debt.
+  - Files touched: `app/api/v1/endpoints/public_stores.py`, `tests/test_mp15_storefront_qa.py`, `docs/STOREFRONT_QA_REPORT.md`, `docs/CHANGELOG.md`.
+
 - **Phase 14 (Template Phase 7) — Business Custom Domains via Cloudflare for SaaS (2026-12-06). Branch `feat/mp14-custom-domain` (chained from `feat/mp13-premium-gating`, additive migration `0143_storefront_custom_domains.py`, single Alembic head `0143`).**
   - Added additive table `storefront_custom_domains` (`0143`) and model `StorefrontCustomDomain` (`status`: `pending_dns`/`verifying`/`active`/`failed`/`suspended`/`removed`, `ssl_status`, `provider_hostname_id`, `validation_records`, `is_primary`, `is_apex`, timestamps, `last_error`).
   - Created Cloudflare for SaaS provider interface (`app/services/cf_saas_provider.py`) with `MockCustomHostnameProvider` (default local/test provider, zero network calls) and `CloudflareSaaSProvider` (real API v4 adapter). Added empty env var names to `.env.example` and `app/core/config.py` (`CF_SAAS_PROVIDER`, `CF_SAAS_ZONE_ID`, `CF_SAAS_API_TOKEN`, `CF_SAAS_CNAME_TARGET`, `CF_SAAS_FALLBACK_ORIGIN`, `CF_SAAS_RESERVED_DOMAINS`, `CF_SAAS_PENDING_RETENTION_DAYS`, `RATE_LIMIT_DOMAIN_*`).

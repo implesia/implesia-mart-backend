@@ -69,18 +69,29 @@ async def resolve_public_store_host(
     return resolved
 
 
+_PUBLIC_STORE_CACHE = "public, max-age=30, s-maxage=60, stale-while-revalidate=120"
+
+
 @router.get("/{slug}", response_model=PublicStorefrontRead)
 @limiter.limit(settings.rate_limit_default)
 async def get_public_store(
     slug: str,
     request: Request,
+    response: Response,
     db: DbSession,
 ) -> PublicStorefrontRead | Response:
     del request
     try:
-        return await dropshipper_store_service.public_get_store(db, slug)
+        data = await dropshipper_store_service.public_get_store(db, slug)
     except StoreSlugRedirectError as exc:
         return _slug_redirect_response(exc.target_slug)
+    ver_id = ""
+    if isinstance(data.published_version, dict):
+        ver_id = str(data.published_version.get("id") or "")
+    etag_src = f"{data.slug}:{ver_id}:{data.primary_custom_domain or ''}:{int(data.orders_on_hold)}"
+    response.headers["ETag"] = f'W/"{etag_src}"'
+    response.headers["Cache-Control"] = _PUBLIC_STORE_CACHE
+    return data
 
 
 @router.get("/{slug}/products", response_model=PublicStoreProductListResponse)
@@ -88,6 +99,7 @@ async def get_public_store(
 async def list_public_store_products(
     slug: str,
     request: Request,
+    response: Response,
     db: DbSession,
     q: str | None = Query(default=None, max_length=120),
     category: str | None = Query(default=None, max_length=80),
@@ -97,7 +109,7 @@ async def list_public_store_products(
 ) -> PublicStoreProductListResponse | Response:
     del request
     try:
-        return await dropshipper_store_service.public_list_products(
+        data = await dropshipper_store_service.public_list_products(
             db,
             slug,
             q=q,
@@ -108,6 +120,8 @@ async def list_public_store_products(
         )
     except StoreSlugRedirectError as exc:
         return _slug_redirect_response(exc.target_slug, "/products")
+    response.headers["Cache-Control"] = _PUBLIC_STORE_CACHE
+    return data
 
 
 @router.get("/{slug}/products/{product_slug}", response_model=PublicStoreProductRead)
@@ -116,13 +130,16 @@ async def get_public_store_product(
     slug: str,
     product_slug: str,
     request: Request,
+    response: Response,
     db: DbSession,
 ) -> PublicStoreProductRead | Response:
     del request
     try:
-        return await dropshipper_store_service.public_get_product(db, slug, product_slug)
+        data = await dropshipper_store_service.public_get_product(db, slug, product_slug)
     except StoreSlugRedirectError as exc:
         return _slug_redirect_response(exc.target_slug, f"/products/{product_slug}")
+    response.headers["Cache-Control"] = _PUBLIC_STORE_CACHE
+    return data
 
 
 @router.post("/{slug}/orders/quote", response_model=PublicStoreOrderQuoteResponse)
