@@ -159,6 +159,7 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="dropship_platform_fee_non_negative",
         ),
         Index("ix_orders_phone", "phone"),
+        Index("ix_orders_phone_created_at", "phone", "created_at"),
         Index("ix_orders_created_at", "created_at"),
         Index("ix_orders_status", "status"),
         Index("ix_orders_delivered_at", "delivered_at"),
@@ -279,6 +280,13 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     forwarded_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
     partner_reminded_24h_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    risk_advance_override_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    risk_advance_override_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    risk_advance_override_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
 

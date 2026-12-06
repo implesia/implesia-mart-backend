@@ -11,6 +11,18 @@ Rules enforced by the API, per feature. Code locations are given so the rule can
 - Users and audit events need `superadmin`.
 - Shoppers may browse and check out as guests (guest carts use the `X-Cart-Token` header) or sign in with a `customer` role account (`Authorization: Bearer …`) for persistent account carts, order history, notifications, and verified product reviews.
 
+## Fake-Order & Return-Risk Check (Phase 1 / F1)
+
+Code: `app/services/order_risk_service.py`, `app/api/v1/endpoints/admin_customers.py`, `app/api/v1/endpoints/dropshipper_orders.py`, `app/api/v1/endpoints/admin_orders.py`, `app/services/dropshipper_hybrid_service.py`, `app/services/order_service.py`.
+
+- **Fail-open design**: risk lookup never blocks checkout or normal ordering when a courier API is slow, rate-limited, or unavailable. A per-provider circuit breaker skips repeated failing calls and falls back to own-DB history or `"unknown"`.
+- **Two signals combined**:
+  1. **Own-DB aggregate history** (`orders` indexed on `(phone, created_at)`): normalized BD phone (`01XXXXXXXXX` / `+880` / `880`) counts delivered, returned, cancelled (all-time & 90d), and 24-hour cross-store order velocity (cached 60s in Redis).
+  2. **Courier success ratio**: reuses the existing courier adapter stack (`SteadfastProvider`, `PathaoProvider`, `RedxProvider`, `GenericProvider`) with configurable cache retention (`risk_cache_retention_hours`, default `72`).
+- **Admin-configurable thresholds** (`dropshipping_settings`, no redeploy needed): `risk_min_finished_parcels=3`, `risk_high_success_below_pct=50`, `risk_medium_success_below_pct=80`, `risk_own_db_rto_high_count=2`, `risk_own_db_rto_medium_count=1`, `risk_velocity_24h_limit=3`, `risk_require_advance_on_high=false` (default OFF), `risk_cache_retention_hours=72`.
+- **Privacy & audit**: partner endpoint (`GET /api/v1/dropshipper/risk-check`) returns aggregate counts + bilingual reasons only — never raw courier fields or cross-store customer PII. All risk lookups and overrides mask customer phone numbers (`017****5678`) in logs and `audit_events`.
+- **Optional high-risk advance gate (default OFF)**: when `risk_require_advance_on_high=true`, forwarding (`send-to-implesia`) or confirming/shipping a high-risk order without `paid_amount > 0` or `advance_amount > 0` returns `422 high_risk_advance_required` unless an admin records an audited override (`POST /api/v1/admin/orders/{order_id}/risk-advance-override`, reason required).
+
 ## Email service, password reset & email verification
 
 Code: `app/services/email_service.py`, `app/services/auth_token_service.py`, `app/models/auth_token.py`, `app/api/v1/endpoints/customer_auth.py`.

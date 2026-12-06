@@ -25,6 +25,7 @@ from app.schemas.dropshipping import (
     DropshipperWalletTransactionListResponse,
 )
 from app.services import dropship_order_service, dropship_wallet_service
+from app.services.order_risk_service import PartnerOrderRiskRead
 
 router = APIRouter(dependencies=[Depends(no_store)])
 
@@ -98,6 +99,24 @@ async def dropshipper_fraud_check(
 ) -> CourierCheck:
     del request, user
     return await dropship_order_service.fraud_check(db, phone, refresh=refresh)
+
+
+@router.get("/risk-check", response_model=PartnerOrderRiskRead)
+@limiter.limit(settings.rate_limit_courier_check)
+async def dropshipper_risk_check(
+    request: Request,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+    phone: Annotated[str, Query(min_length=1, max_length=40)],
+    refresh: bool = Query(default=False),
+) -> PartnerOrderRiskRead:
+    """Privacy-safe unified risk check for partners (badge, reasons, aggregate own-DB counts)."""
+    from app.services import order_risk_service
+
+    del request
+    return await order_risk_service.assess_phone_risk_for_partner(
+        db, phone, refresh_courier=refresh, actor=user
+    )
 
 
 @router.get("/wallet", response_model=DropshipperWalletSummary)

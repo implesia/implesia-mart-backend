@@ -40,6 +40,14 @@ Generated from the FastAPI routers (`app/api/v1/router.py` and `app/api/v1/endpo
 | GET | `/metrics` | metrics token (setting `METRICS_TOKEN`) | Prometheus metrics |
 | GET, HEAD | `/media/{folder}/{name}` | public | With R2 configured, `307` to `MEDIA_PUBLIC_BASE_URL/{folder}/{name}`. Otherwise the file on disk. Stored values stay `/media/...`. |
 
+## Fake-Order & Return-Risk Check (`/api/v1/...`)
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| GET | `/admin/customers/risk-check` | staff (`orders:read`) | Query `phone`, optional `refresh_courier=false`. Returns unified `AdminOrderRiskRead` (own-DB + courier + bilingual reasons + `call_first` + `advance_required`). Audited with masked phone. |
+| GET | `/dropshipper/risk-check` | approved dropshipper | Query `phone`. Returns partner-safe `PartnerOrderRiskRead` (aggregate counts + bilingual reasons only; zero raw courier payload or cross-store PII). Audited with masked phone. |
+| POST | `/admin/orders/{order_id}/risk-advance-override` | staff (`orders:write`) | Body `{"reason": "..."}` (min 3 chars). Records audited override allowing a high-risk order to proceed when `risk_require_advance_on_high=true`. |
+
 ## Customer Password Reset & Email Verification (`/api/v1/customer/...`)
 
 | Method | Path | Access | Notes |
