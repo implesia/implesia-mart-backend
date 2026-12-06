@@ -2,6 +2,12 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 12 (Template Phase 5) — Storefront Pages, Custom Page Gating, Typed Link Targets & Contact Inquiries (2026-12-06). Branch `feat/mp12-pages-nav` (chained from `feat/mp11-editor`, additive migration `0141_storefront_contact_inquiries.py`, single Alembic head `0141`).**
+  - Added additive table `storefront_contact_inquiries` (`0141`) and model `StorefrontContactInquiry`.
+  - Created `app/services/storefront_pages_service.py`: Business-plan-gated custom pages (`POST/DELETE /dropshipper/store/builder/pages` with reserved-slug protection & uniqueness), typed link targets (`GET /dropshipper/store/builder/link-targets` including `Track Order` `/order-status` and `Warranty Claim` `/warranty-claim`), rate-limited + Turnstile-checked public contact form (`POST /public/stores/{slug}/contact`), and partner inquiry inbox (`GET /dropshipper/store/inquiries`, `PATCH /dropshipper/store/inquiries/{id}/read`).
+  - Added idempotent dry-run-first migration script `scripts/migrate_storefront_pages_and_links.py` converting legacy plain-text pages verbatim to rich text and `#about`/`#returns`/`#privacy` hash links to typed `page_ref` links.
+  - Files touched: `alembic/versions/0141_storefront_contact_inquiries.py`, `app/models/storefront_inquiry.py`, `app/models/__init__.py`, `app/services/storefront_pages_service.py`, `app/api/v1/endpoints/dropshipper_storefront_engine.py`, `app/api/v1/endpoints/public_stores.py`, `scripts/migrate_storefront_pages_and_links.py`, `tests/test_mp12_pages_nav.py`, `docs/CHANGELOG.md`.
+
 - **Phase 11 (Template Phase 4) — Storefront Editor Optimistic Concurrency Control (2026-12-06). Branch `feat/mp11-editor` (chained from `feat/mp10-free-templates`, no new migration).**
   - Added optional `expected_updated_at` field to `DraftSaveRequest` and server-side optimistic concurrency guard in `save_draft` (`app/services/storefront_engine_service.py`), returning HTTP `409 Conflict` when another session/tab modified the draft.
   - Files touched: `app/services/storefront_engine_service.py`, `tests/test_mp11_editor.py`, `docs/CHANGELOG.md`.

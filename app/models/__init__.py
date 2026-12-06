@@ -163,6 +163,7 @@ from app.models.storefront_engine import (
     StoreVersion,
     StoreVersionStatus,
 )
+from app.models.storefront_inquiry import StorefrontContactInquiry
 from app.models.sustainability.commitment import (
     SustainabilityCommitment,
     SustainabilityCommitmentItem,
@@ -185,6 +186,7 @@ from app.models.user import User, UserRole
 from app.models.warranty_claim import WarrantyClaim, WarrantyClaimStatus
 
 __all__ = [
+    "StorefrontContactInquiry",
     "WarrantyClaim",
     "WarrantyClaimStatus",
     "Inquiry",

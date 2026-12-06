@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends
 
 from app.api.deps import DbSession, RequireApprovedDropshipper, no_store
 from app.services import storefront_engine_service as svc
+from app.services import storefront_pages_service as pages_svc
 from app.services.storefront_engine_service import (
     ApplyTemplateRequest,
     DraftSaveRequest,
@@ -124,3 +125,61 @@ async def get_builder_template_demo(
 ) -> dict[str, Any]:
     del user
     return svc.get_template_demo_preview(template_key)
+
+
+@router.post(
+    "/store/builder/pages",
+    response_model=StoreVersionDetailRead,
+)
+async def create_builder_custom_page(
+    payload: pages_svc.CustomPageCreateRequest,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> StoreVersionDetailRead:
+    return await pages_svc.create_custom_page(db, user, payload)
+
+
+@router.delete(
+    "/store/builder/pages/{page_key}",
+    response_model=StoreVersionDetailRead,
+)
+async def delete_builder_custom_page(
+    page_key: str,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> StoreVersionDetailRead:
+    return await pages_svc.delete_custom_page(db, user, page_key)
+
+
+@router.get(
+    "/store/builder/link-targets",
+    response_model=list[pages_svc.LinkTargetItem],
+)
+async def list_builder_link_targets(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> list[pages_svc.LinkTargetItem]:
+    return await pages_svc.list_link_targets(db, user)
+
+
+@router.get(
+    "/store/inquiries",
+    response_model=list[pages_svc.StorefrontInquiryRead],
+)
+async def list_partner_store_inquiries(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> list[pages_svc.StorefrontInquiryRead]:
+    return await pages_svc.list_partner_inquiries(db, user)
+
+
+@router.patch(
+    "/store/inquiries/{inquiry_id}/read",
+    response_model=pages_svc.StorefrontInquiryRead,
+)
+async def mark_partner_store_inquiry_read(
+    inquiry_id: uuid.UUID,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> pages_svc.StorefrontInquiryRead:
+    return await pages_svc.mark_partner_inquiry_read(db, user, inquiry_id)

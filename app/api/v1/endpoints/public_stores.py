@@ -27,6 +27,7 @@ from app.services import (
     dropshipper_hybrid_service,
     dropshipper_store_service,
     meta_capi,
+    storefront_pages_service,
     turnstile,
     warranty_service,
 )
@@ -252,3 +253,18 @@ async def list_public_store_warranty_claims(
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     return await warranty_service.list_store_order_warranty_claims(db, slug, payload)
+
+
+@router.post("/{slug}/contact", status_code=status.HTTP_201_CREATED)
+@limiter.limit("10/minute")
+async def submit_public_store_contact(
+    slug: str,
+    request: Request,
+    response: Response,
+    payload: storefront_pages_service.StorefrontContactCreateRequest,
+    db: DbSession,
+) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    await turnstile.verify_checkout(request, payload.turnstile_token)
+    return await storefront_pages_service.submit_public_contact_inquiry(db, slug, payload)
