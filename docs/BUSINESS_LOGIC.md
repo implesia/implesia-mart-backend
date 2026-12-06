@@ -11,6 +11,14 @@ Rules enforced by the API, per feature. Code locations are given so the rule can
 - Users and audit events need `superadmin`.
 - Shoppers may browse and check out as guests (guest carts use the `X-Cart-Token` header) or sign in with a `customer` role account (`Authorization: Bearer …`) for persistent account carts, order history, notifications, and verified product reviews.
 
+## Partner-Branded Invoice & Packing Slip (Phase 3 / F3A)
+
+Code: `app/services/order_admin_service.py` (`_build_print_orders`, `partner_print_data`), `app/api/v1/endpoints/dropshipper_orders.py`, `app/services/courier/steadfast_service.py`.
+
+- **Automatic white-label branding**: both admin (`POST /api/v1/admin/orders/print-data`) and partner (`POST /api/v1/dropshipper/orders/print-data`) print endpoints share `_build_print_orders`. Dropship orders automatically receive partner shop name, logo, helpline phone, optional shop address, plan-gated `hide_powered_by`, and safe `tracking_page_url` (`/s/{slug}/order-status?number=...` when published) — never Implesia branding, wholesale prices, cost, or profit. Retail orders keep the existing Implesia invoice unchanged.
+- **Access control**: `POST /api/v1/dropshipper/orders/print-data` strictly filters by `Order.dropshipper_id == user.id`; any foreign or retail order ID is returned in `missing`.
+- **Courier sender note**: Steadfast single & bulk booking prefixes `From: {white_label_shop_name}` into the `note` field for dropship orders without changing the merchant account.
+
 ## Email service, password reset & email verification
 
 Code: `app/services/email_service.py`, `app/services/auth_token_service.py`, `app/models/auth_token.py`, `app/api/v1/endpoints/customer_auth.py`.

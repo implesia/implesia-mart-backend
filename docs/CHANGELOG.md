@@ -2,6 +2,13 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 3 / F3A — Partner-Branded Invoice & Packing Slip (2026-12-06). Done (not live).** No DB migration required (reuses existing white-label order/profile/plan columns).
+  - Extended `PrintOrder` (`app/schemas/order.py`) and `order_admin_service._build_print_orders` (`app/services/order_admin_service.py`) to enrich dropship orders with partner shop name/phone/logo fallback, `white_label_shop_address`, `white_label_store_slug`, plan-gated `hide_powered_by`, and safe `tracking_page_url` hook (`/s/{slug}/order-status?number=...` when published). Retail orders remain completely unchanged.
+  - Added partner print endpoint `POST /api/v1/dropshipper/orders/print-data` (`app/api/v1/endpoints/dropshipper_orders.py`) enforcing strict ownership (`Order.dropshipper_id == user.id`) and supporting single & bulk print up to 100 orders.
+  - Updated Steadfast courier single & bulk booking (`app/services/courier/steadfast_service.py`) to prefix `From: {white_label_shop_name}` into the `note` field for dropship orders without changing the Steadfast merchant account.
+  - Files touched: `app/schemas/order.py`, `app/services/order_admin_service.py`, `app/api/v1/endpoints/dropshipper_orders.py`, `app/services/courier/steadfast_service.py`, `tests/test_mp03_branded_invoice.py`, `docs/CHANGELOG.md`, `docs/BUSINESS_LOGIC.md`, `docs/API.md`.
+  - Frontend (`implesia-mart`): extend `PrintDocuments` & `PrintDesk` with `packing_slip` (no prices) and `80mm Thermal` layout, remove Implesia QR from white-label labels, add `/dropshipper/orders/print` for partner single/bulk print & PDF download.
+
 - **Testing readiness fixes (2026-12-03). Done (not live).** Additive migration `0138_fk_indexes_and_starter_templates.py` (`down_revision = "0137"`, single Alembic head `0138`).
   - Paid plans no longer inherit a one-template cap. `dropshipper_plans.max_templates` has no Python default, so Growth and Business stay `NULL` (unlimited). Migration `0138` sets existing Starter rows that are still `NULL` to `1`. No rows are deleted.
   - Added leading indexes for eight foreign keys that the catalog QA check requires: admin-note author, catalog import/change actor and undo user, payout-change profile and processor, and return-request reviewer.

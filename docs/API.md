@@ -40,6 +40,12 @@ Generated from the FastAPI routers (`app/api/v1/router.py` and `app/api/v1/endpo
 | GET | `/metrics` | metrics token (setting `METRICS_TOKEN`) | Prometheus metrics |
 | GET, HEAD | `/media/{folder}/{name}` | public | With R2 configured, `307` to `MEDIA_PUBLIC_BASE_URL/{folder}/{name}`. Otherwise the file on disk. Stored values stay `/media/...`. |
 
+## Partner-Branded Invoice & Packing Slip (`/api/v1/...`)
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| POST | `/dropshipper/orders/print-data` | approved dropshipper | Body `{"ids": [...]}` (up to 100 UUIDs). Returns partner-owned `PrintData` enriched with white-label shop name/logo/phone/address, `hide_powered_by`, and `tracking_page_url`. Foreign/retail IDs are placed in `missing`. |
+
 ## Customer Password Reset & Email Verification (`/api/v1/customer/...`)
 
 | Method | Path | Access | Notes |
