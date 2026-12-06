@@ -165,6 +165,9 @@ class DropshipperPlan(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     hide_powered_by: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
+    allow_marketing_kit: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
     is_public: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
     )

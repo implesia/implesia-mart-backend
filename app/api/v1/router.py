@@ -33,6 +33,7 @@ from app.api.v1.endpoints import (
     dropshipper,
     dropshipper_billing,
     dropshipper_hybrid,
+    dropshipper_marketing,
     dropshipper_orders,
     dropshipper_portal_ux,
     dropshipper_store,
@@ -177,6 +178,11 @@ api_router.include_router(
     dropshipper_orders.router,
     prefix="/dropshipper",
     tags=["dropshipper:orders"],
+)
+api_router.include_router(
+    dropshipper_marketing.router,
+    prefix="/dropshipper",
+    tags=["dropshipper:marketing"],
 )
 api_router.include_router(
     dropshipper_store.router,

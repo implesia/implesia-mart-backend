@@ -22,11 +22,13 @@ from app.schemas.dropshipper_store import (
     PublicStoreProductRead,
 )
 from app.services import (
+    dropship_marketing_kit_service,
     dropshipper_hybrid_service,
     dropshipper_store_service,
     meta_capi,
     turnstile,
 )
+from app.services.dropship_marketing_kit_service import PublicMarketingVisitRequest
 from app.services.dropshipper_store_service import StoreSlugRedirectError
 
 router = APIRouter()
@@ -160,3 +162,26 @@ async def capture_incomplete_checkout(
 ) -> PublicIncompleteCheckoutResponse:
     del request
     return await dropshipper_hybrid_service.upsert_public_incomplete_checkout(db, slug, payload)
+
+
+@router.post(
+    "/{slug}/marketing-visit",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+@limiter.limit("120/minute")
+async def record_public_marketing_visit(
+    slug: str,
+    request: Request,
+    payload: PublicMarketingVisitRequest,
+    db: DbSession,
+) -> dict[str, bool]:
+    recorded = await dropship_marketing_kit_service.record_public_visit_event(
+        db,
+        store_slug=slug,
+        product_slug=payload.product_slug,
+        channel=payload.channel,
+        session_key=payload.session_key,
+        user_agent=request.headers.get("user-agent") or "",
+    )
+    return {"recorded": recorded}
+

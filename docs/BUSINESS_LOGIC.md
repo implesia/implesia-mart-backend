@@ -21,6 +21,16 @@ Code: `app/services/email_service.py`, `app/services/auth_token_service.py`, `ap
 - **Single-use hashed tokens (`user_auth_tokens`)**: tokens have ≥32 random bytes (`secrets.token_urlsafe(32)`), only the SHA-256 hex digest is stored, expiry defaults to `PASSWORD_RESET_TOKEN_TTL_MINUTES` (30 min) for reset and `EMAIL_VERIFICATION_TOKEN_TTL_MINUTES` (1440 min) for verification, issuing a new token revokes all older unused tokens of the same `(user_id, purpose)`, and using a token marks `used_at` (single use).
 - **Reset completion (`POST /api/v1/customer/auth/reset-password`)**: enforces existing password policy (6–72 chars), updates password hash, marks token used, revokes ALL active user sessions and refresh tokens (`refresh_token_service.revoke_user_sessions`), records `PASSWORD_RESET_COMPLETED` audit event, and sends a bilingual `password_changed` email with Asia/Dhaka timestamp.
 - **Email on file & verification**: registering with an email schedules a verification email; changing or clearing email via `PATCH /api/v1/customer/profile` resets `users.email_verified_at = NULL`; `POST /api/v1/dropshipper/apply` requires an email either already on `user.email` or supplied in the apply payload (`422 email_required_for_dropshipper`).
+
+## Marketing Kit per Product (Phase 4 / F2)
+
+Code: `app/services/dropship_marketing_kit_service.py`, `app/api/v1/endpoints/dropshipper_marketing.py`, `app/api/v1/endpoints/public_stores.py`, `app/services/dropshipper_store_service.py`.
+
+- **Plan gating**: Controlled by `dropshipper_plans.allow_marketing_kit` (default `true` for all plans; Launch Mode grants full access).
+- **Caption templates**: Deterministic Bangla template generator (`short`, `detailed`, `offer`) using partner's selling price (falling back to suggested retail / `min_sell_price` with a visible `price_warning`), 3–5 extracted product highlights, delivery line, partner's `/s/{slug}/products/{product_slug}` UTM link (custom-domain ready via `build_store_base_url`), and remembered `dropshipper_profiles.marketing_footer` (max 300 chars). Wholesale cost and supplier fields are never exposed. Future AI hook `generate_ai_caption_hook` is disabled (`ai_generation_enabled=false`).
+- **Streaming ZIP download**: `GET /api/v1/dropshipper/marketing-kit/products/{product_id}/download.zip` (rate-limited `12/minute`) spools to `tempfile.SpooledTemporaryFile` (25 MB total cap, 18 MB per-file cap), writes UTF-8 BOM `caption.txt` + clean media filenames, and falls back to `large-files-links.txt` for oversized files.
+- **Privacy-first tracking & attribution**: Share events and public storefront visits (`POST /api/v1/public/stores/{slug}/marketing-visit`, rate-limited `120/minute`) store zero IP/PII (`session_hash` is a truncated SHA-256 of store+product+client session key). Visits filter common bots/crawlers and dedupe for 30 minutes via Redis (with DB fallback). First-touch `utm_source`, `utm_medium`, `utm_campaign`, `utm_content` are optionally persisted on storefront `Order` rows and aggregated into partner `Most Shared` stats.
+
 ## Dropshipping notification matrix (Phase 3A)
 
 Code: `app/services/dropship_notification_service.py`, `app/services/dropship_routing_service.py`, `app/services/telegram_notify.py`, `app/services/ws_manager.py`.

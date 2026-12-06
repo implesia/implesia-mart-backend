@@ -267,6 +267,10 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     white_label_shop_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     white_label_shop_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
     white_label_logo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    utm_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    utm_medium: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    utm_campaign: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    utm_content: Mapped[str | None] = mapped_column(String(64), nullable=True)
     fulfillment_owner: Mapped[str | None] = mapped_column(String(16), nullable=True)
     partner_fulfillment_status: Mapped[str | None] = mapped_column(
         String(24), nullable=True, index=True
