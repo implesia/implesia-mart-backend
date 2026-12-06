@@ -133,13 +133,21 @@ async def book_order(
         if payload.cod_amount_override is not None
         else _order_cod_amount(order)
     )
+    def _steadfast_note(ord_row: Order, override: str | None) -> str:
+        base = (override if override is not None else (ord_row.notes or "")).strip()
+        shop = (ord_row.white_label_shop_name or "").strip() if ord_row.dropshipper_id else ""
+        if shop and shop.lower() not in base.lower():
+            prefix = f"From: {shop}"
+            return f"{prefix} | {base}" if base else prefix
+        return base
+
     sf_payload: dict[str, Any] = {
         "invoice": order.number,
         "recipient_name": payload.recipient_name or order.customer_name,
         "recipient_phone": payload.recipient_phone or order.phone,
         "recipient_address": payload.recipient_address or _format_recipient_address(order),
         "cod_amount": cod_amount,
-        "note": payload.note if payload.note is not None else order.notes,
+        "note": _steadfast_note(order, payload.note),
         "delivery_type": payload.delivery_type,
     }
 
@@ -246,6 +254,13 @@ async def bulk_book_orders(
             continue
         eligible_orders.append(order)
         eligible_by_invoice[order.number] = order
+        base_note = (payload.note if payload.note is not None else (order.notes or "")).strip()
+        shop_sender = (order.white_label_shop_name or "").strip() if order.dropshipper_id else ""
+        if shop_sender and shop_sender.lower() not in base_note.lower():
+            prefix = f"From: {shop_sender}"
+            final_note = f"{prefix} | {base_note}" if base_note else prefix
+        else:
+            final_note = base_note
         outbound.append(
             {
                 "invoice": order.number,
@@ -253,7 +268,7 @@ async def bulk_book_orders(
                 "recipient_phone": order.phone,
                 "recipient_address": _format_recipient_address(order),
                 "cod_amount": _order_cod_amount(order),
-                "note": payload.note if payload.note is not None else order.notes,
+                "note": final_note,
             }
         )
 

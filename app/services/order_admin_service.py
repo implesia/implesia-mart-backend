@@ -696,18 +696,57 @@ def _print_line(item: OrderItem) -> PrintLine:
     )
 
 
-async def print_data(db: AsyncSession, ids: list[uuid.UUID]) -> PrintData:
+async def _build_print_orders(
+    db: AsyncSession,
+    ids: list[uuid.UUID],
+    *,
+    partner_user_id: uuid.UUID | None = None,
+) -> PrintData:
+    from app.models.dropshipper_store import DropshipperStore
+    from app.models.dropshipping import DropshipperProfile
+    from app.services import dropship_subscription_service
+
+    if not ids:
+        return PrintData(orders=[], missing=[])
+
+    conds: list[Any] = [Order.id.in_(ids)]
+    if partner_user_id is not None:
+        conds.append(Order.dropshipper_id == partner_user_id)
+
     rows = list(
-        (
-            await db.execute(
-                select(Order).where(Order.id.in_(ids)).options(order_service._ORDER_LOAD)
-            )
-        )
+        (await db.execute(select(Order).where(*conds).options(order_service._ORDER_LOAD)))
         .scalars()
         .unique()
         .all()
     )
     by_id = {row.id: row for row in rows}
+
+    # Preload dropshipper profiles, published stores, and plan hide_powered_by flags
+    ds_ids = {row.dropshipper_id for row in rows if row.dropshipper_id is not None}
+    profiles_by_user: dict[uuid.UUID, DropshipperProfile] = {}
+    stores_by_user: dict[uuid.UUID, DropshipperStore] = {}
+    hide_powered_by_map: dict[uuid.UUID, bool] = {}
+
+    if ds_ids:
+        for prof in (
+            await db.scalars(
+                select(DropshipperProfile).where(DropshipperProfile.user_id.in_(ds_ids))
+            )
+        ).all():
+            profiles_by_user[prof.user_id] = prof
+        for st in (
+            await db.scalars(
+                select(DropshipperStore).where(DropshipperStore.dropshipper_id.in_(ds_ids))
+            )
+        ).all():
+            stores_by_user[st.dropshipper_id] = st
+        for uid in ds_ids:
+            try:
+                eff = await dropship_subscription_service.resolve_effective_plan(db, uid)
+                hide_powered_by_map[uid] = bool(getattr(eff.plan, "hide_powered_by", False))
+            except Exception:  # noqa: BLE001
+                hide_powered_by_map[uid] = False
+
     orders: list[PrintOrder] = []
     missing: list[uuid.UUID] = []
     for order_id in ids:
@@ -715,13 +754,38 @@ async def print_data(db: AsyncSession, ids: list[uuid.UUID]) -> PrintData:
         if order is None:
             missing.append(order_id)
             continue
-        if order.partner_fulfillment_status in ("pending_partner", "self_fulfilled") or (
-            order.fulfillment_owner == "partner"
+        if partner_user_id is None and (
+            order.partner_fulfillment_status in ("pending_partner", "self_fulfilled")
+            or order.fulfillment_owner == "partner"
         ):
             missing.append(order_id)
             continue
+
         paid = order_service.effective_paid(order)
         origin = order.origin if order.origin in {"online", "offline"} else "online"
+
+        wl_name = order.white_label_shop_name
+        wl_phone = order.white_label_shop_phone
+        wl_logo = order.white_label_logo_url
+        wl_address: str | None = None
+        wl_slug: str | None = None
+        hide_powered_by = False
+        tracking_page_url: str | None = None
+
+        if order.dropshipper_id is not None:
+            prof_opt = profiles_by_user.get(order.dropshipper_id)
+            store_opt = stores_by_user.get(order.dropshipper_id)
+            if prof_opt is not None:
+                wl_name = (wl_name or "").strip() or prof_opt.shop_name
+                wl_phone = (wl_phone or "").strip() or prof_opt.shop_phone
+                wl_logo = (wl_logo or "").strip() or prof_opt.shop_logo_url
+                wl_address = (prof_opt.shop_address or "").strip() or None
+                wl_slug = (prof_opt.shop_slug or "").strip() or None
+            if store_opt is not None and store_opt.is_published and store_opt.slug:
+                wl_slug = store_opt.slug
+                tracking_page_url = f"/s/{store_opt.slug}/order-status?number={order.number}"
+            hide_powered_by = hide_powered_by_map.get(order.dropshipper_id, False)
+
         orders.append(
             PrintOrder(
                 id=order.id,
@@ -756,12 +820,27 @@ async def print_data(db: AsyncSession, ids: list[uuid.UUID]) -> PrintData:
                 ),
                 items=[_print_line(item) for item in order.items],
                 dropshipper_id=order.dropshipper_id,
-                white_label_shop_name=order.white_label_shop_name,
-                white_label_shop_phone=order.white_label_shop_phone,
-                white_label_logo_url=order.white_label_logo_url,
+                white_label_shop_name=wl_name,
+                white_label_shop_phone=wl_phone,
+                white_label_logo_url=wl_logo,
+                white_label_shop_address=wl_address,
+                white_label_store_slug=wl_slug,
+                hide_powered_by=hide_powered_by,
+                tracking_page_url=tracking_page_url,
             )
         )
     return PrintData(orders=orders, missing=missing)
+
+
+async def print_data(db: AsyncSession, ids: list[uuid.UUID]) -> PrintData:
+    return await _build_print_orders(db, ids, partner_user_id=None)
+
+
+async def partner_print_data(
+    db: AsyncSession, partner_user_id: uuid.UUID, ids: list[uuid.UUID]
+) -> PrintData:
+    """Partner-scoped print data (strictly returns only orders owned by partner_user_id)."""
+    return await _build_print_orders(db, ids, partner_user_id=partner_user_id)
 
 
 async def ready_to_pack(db: AsyncSession, query: AdminOrderQuery) -> AdminOrderList:

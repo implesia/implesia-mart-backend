@@ -30,6 +30,13 @@ Code: `app/services/dropship_wallet_service.py`, `app/services/dropship_payout_s
 - **Daily ledger reconciliation**: `wallet_ledger_reconciliation` (03:00 Asia/Dhaka) and `POST /api/v1/admin/dropshipping/wallets/reconcile` replay every partner's append-only ledger across `pending`, `available`, and `locked` buckets and alert admin on any mismatch against `DropshipperProfile` counters.
 - **Fixed payout schedule & security**: configured in `dropshipping_settings` (`payout_weekdays="mon,thu"`, `payout_cutoff_hour_dhaka=14`, `payout_holidays=""`, `payout_account_change_cooldown_hours=48`), plus optional per-plan `dropshipper_plans.min_withdrawal_amount` override. Payout requests go strictly to the partner's verified payout account (`422 payout_account_not_verified` on mismatch), respect account-change pending/cooldown blocks (`422 payout_account_change_pending` / `payout_account_change_cooldown`), deduplicate via `Idempotency-Key`, queue onto `scheduled_payout_date` (skipping holidays), and allow partner self-cancel strictly before cutoff (`POST /api/v1/dropshipper/payouts/{id}/cancel`). Account numbers are masked (`017****5678`) in logs, notifications, and audit metadata.
 - **Order returned after release (debt rule)**: if an order is returned after its pending profit was already unlocked, the RTO shipping fee is deducted from `available_balance` (allowed down to `negative_wallet_limit`, default `-200 BDT`, below which new orders are blocked until cleared by future earnings or a top-up).
+## Partner-Branded Invoice & Packing Slip (Phase 3 / F3A)
+
+Code: `app/services/order_admin_service.py` (`_build_print_orders`, `partner_print_data`), `app/api/v1/endpoints/dropshipper_orders.py`, `app/services/courier/steadfast_service.py`.
+
+- **Automatic white-label branding**: both admin (`POST /api/v1/admin/orders/print-data`) and partner (`POST /api/v1/dropshipper/orders/print-data`) print endpoints share `_build_print_orders`. Dropship orders automatically receive partner shop name, logo, helpline phone, optional shop address, plan-gated `hide_powered_by`, and safe `tracking_page_url` (`/s/{slug}/order-status?number=...` when published) — never Implesia branding, wholesale prices, cost, or profit. Retail orders keep the existing Implesia invoice unchanged.
+- **Access control**: `POST /api/v1/dropshipper/orders/print-data` strictly filters by `Order.dropshipper_id == user.id`; any foreign or retail order ID is returned in `missing`.
+- **Courier sender note**: Steadfast single & bulk booking prefixes `From: {white_label_shop_name}` into the `note` field for dropship orders without changing the merchant account.
 
 ## Email service, password reset & email verification
 

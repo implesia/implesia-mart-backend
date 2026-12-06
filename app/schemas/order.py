@@ -787,6 +787,10 @@ class PrintOrder(BaseModel):
     white_label_shop_name: str | None = None
     white_label_shop_phone: str | None = None
     white_label_logo_url: str | None = None
+    white_label_shop_address: str | None = None
+    white_label_store_slug: str | None = None
+    hide_powered_by: bool = False
+    tracking_page_url: str | None = None
 
 
 class PrintData(BaseModel):

@@ -27,10 +27,25 @@ from app.schemas.dropshipping import (
     DropshipperWalletTransactionListResponse,
     WalletOrderBreakdownRead,
 )
-from app.services import dropship_order_service, dropship_tracking_service, dropship_wallet_service
+from app.schemas.order import OrderIdList, PrintData
+from app.services import (
+    dropship_order_service,
+    dropship_tracking_service,
+    dropship_wallet_service,
+    order_admin_service,
+)
 from app.services.order_risk_service import PartnerOrderRiskRead
 
 router = APIRouter(dependencies=[Depends(no_store)])
+
+
+@router.post("/orders/print-data", response_model=PrintData)
+async def get_dropshipper_orders_print_data(
+    payload: OrderIdList,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> PrintData:
+    return await order_admin_service.partner_print_data(db, user.id, payload.ids)
 
 
 @router.post("/orders/quote", response_model=DropshipOrderQuoteResponse)
