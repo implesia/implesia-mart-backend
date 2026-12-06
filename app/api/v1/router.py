@@ -162,6 +162,12 @@ api_router.include_router(
     dependencies=_AUDITED,
 )
 api_router.include_router(
+    dropshipper_storefront_engine.admin_router,
+    prefix="/admin",
+    tags=["admin:storefront-grace"],
+    dependencies=_AUDITED,
+)
+api_router.include_router(
     warranty.partner_router,
     prefix="/dropshipper",
     tags=["dropshipper:warranty"],

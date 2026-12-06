@@ -7,8 +7,15 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 
-from app.api.deps import DbSession, RequireApprovedDropshipper, no_store
+from app.api.deps import (
+    DbSession,
+    RequireApprovedDropshipper,
+    RequireEditor,
+    RequireViewer,
+    no_store,
+)
 from app.services import storefront_engine_service as svc
+from app.services import storefront_grace_service as grace_svc
 from app.services import storefront_pages_service as pages_svc
 from app.services.storefront_engine_service import (
     ApplyTemplateRequest,
@@ -183,3 +190,42 @@ async def mark_partner_store_inquiry_read(
     user: RequireApprovedDropshipper,
 ) -> pages_svc.StorefrontInquiryRead:
     return await pages_svc.mark_partner_inquiry_read(db, user, inquiry_id)
+
+
+@router.get(
+    "/store/builder/grace-status",
+    response_model=grace_svc.PartnerGraceStatusRead,
+)
+async def get_partner_builder_grace_status(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> grace_svc.PartnerGraceStatusRead:
+    return await grace_svc.get_partner_grace_status(db, user)
+
+
+admin_router = APIRouter(dependencies=[Depends(no_store)])
+
+
+@admin_router.get(
+    "/dropshippers/{dropshipper_id}/storefront-status",
+    response_model=grace_svc.AdminPartnerStorefrontStatusRead,
+)
+async def admin_get_partner_storefront_status(
+    dropshipper_id: uuid.UUID,
+    db: DbSession,
+    _admin_user: RequireViewer,
+) -> grace_svc.AdminPartnerStorefrontStatusRead:
+    return await grace_svc.get_admin_partner_storefront_status(db, dropshipper_id)
+
+
+@admin_router.post(
+    "/dropshippers/{dropshipper_id}/storefront-grace",
+    response_model=grace_svc.AdminPartnerStorefrontStatusRead,
+)
+async def admin_override_partner_storefront_grace(
+    dropshipper_id: uuid.UUID,
+    payload: grace_svc.AdminGraceOverrideRequest,
+    db: DbSession,
+    admin_user: RequireEditor,
+) -> grace_svc.AdminPartnerStorefrontStatusRead:
+    return await grace_svc.admin_override_storefront_grace(db, admin_user, dropshipper_id, payload)

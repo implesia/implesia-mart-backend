@@ -720,6 +720,28 @@ async def _ensure_default_templates_seeded(db: AsyncSession) -> list[StoreTempla
             is_active=True,
             sort_order=2,
         ),
+        StoreTemplate(
+            key="mega_store",
+            name_bn="মেগা স্টোর",
+            name_en="Mega Store",
+            description_bn="মার্কেটপ্লেস স্টাইল, মেগা ক্যাটাগরি গ্রিড ও মাল্টি-পেজ ফিল্টার (Business)।",
+            description_en="Marketplace-grade multi-page catalog with category grids (Business).",
+            tier=StoreTemplateTier.BUSINESS.value,
+            is_multi_page=True,
+            is_active=True,
+            sort_order=3,
+        ),
+        StoreTemplate(
+            key="brand_showcase",
+            name_bn="ব্র্যান্ড শোকেস",
+            name_en="Brand Showcase",
+            description_bn="এডিটোরিয়াল ব্র্যান্ড স্টোরি, বড় ভিজ্যুয়াল ও মাল্টি-পেজ লেআউট (Business)।",
+            description_en="Editorial brand story & high-impact multi-page showcase (Business).",
+            tier=StoreTemplateTier.BUSINESS.value,
+            is_multi_page=True,
+            is_active=True,
+            sort_order=4,
+        ),
     ]
     missing = [d for d in defaults if d.key not in existing_keys]
     if missing:
@@ -1073,6 +1095,16 @@ async def get_public_published_version(
             .order_by(StorePage.sort_order.asc(), StorePage.page_key.asc())
         )
     ).all()
+    ent = await resolve_storefront_entitlements(db, store.dropshipper_id)
+    now_utc = datetime.now(UTC)
+    grace_end = store.premium_grace_ends_at
+    if grace_end is not None and grace_end.tzinfo is None:
+        grace_end = grace_end.replace(tzinfo=UTC)
+    in_grace = bool(grace_end is not None and now_utc < grace_end)
+    allow_custom = bool(ent.allow_multi_page_templates or ent.max_custom_pages > 0 or in_grace)
+    visible_pages = [
+        p for p in pages if allow_custom or p.page_type != StorePageType.CUSTOM.value
+    ]
     return PublicStoreVersionRead(
         version_number=version.version_number,
         template_key=version.template_key,
@@ -1092,7 +1124,7 @@ async def get_public_published_version(
                     s for s in (p.sections or []) if isinstance(s, dict) and s.get("enabled", True)
                 ],
             )
-            for p in pages
+            for p in visible_pages
         ],
     )
 
@@ -1269,9 +1301,11 @@ async def reset_draft_to_template_defaults(
         raise NotFoundError(f"Template '{target_key}' not found.")
 
     ent = await resolve_storefront_entitlements(db, user.id)
+    await _ensure_default_templates_seeded(db)
     tmpl = await db.scalar(select(StoreTemplate).where(StoreTemplate.key == target_key))
-    if tmpl is not None:
-        assert_can_use_template(ent, tmpl)
+    if tmpl is None:
+        raise NotFoundError(f"Template '{target_key}' not found.")
+    assert_can_use_template(ent, tmpl)
 
     draft.template_key = target_key
     draft.style_tokens = copy.deepcopy(preset["style_tokens"])

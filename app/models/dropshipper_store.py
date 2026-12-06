@@ -126,6 +126,16 @@ class DropshipperStore(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         String(24), nullable=False, default="neutral", server_default="neutral"
     )
 
+    # Phase 13: 7-day premium template downgrade grace & safe auto-fallback
+    premium_grace_ends_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    premium_grace_reminded_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_free_template_key: Mapped[str] = mapped_column(
+        String(48), nullable=False, default="modern_tech", server_default="modern_tech"
+    )
+    downgraded_from_template_key: Mapped[str | None] = mapped_column(String(48), nullable=True)
+
     profile: Mapped[DropshipperProfile] = relationship(foreign_keys=[profile_id])
 
 
