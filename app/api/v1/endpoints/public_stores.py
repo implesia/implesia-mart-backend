@@ -69,6 +69,54 @@ async def resolve_public_store_host(
     return resolved
 
 
+@router.get("/sitemap-slugs")
+@limiter.limit(settings.rate_limit_default)
+async def list_public_store_sitemap_slugs(
+    request: Request,
+    response: Response,
+    db: DbSession,
+) -> dict[str, list[dict[str, str]]]:
+    """List published partner store slugs (without primary custom domains) for sitemap.xml."""
+    del request
+    from sqlalchemy import select
+
+    from app.models.dropshipper_store import DropshipperStore
+    from app.models.dropshipping import DropshipperProfile, DropshipperStatus
+    from app.models.storefront_domain import CustomDomainStatus, StorefrontCustomDomain
+
+    active_primary_store_ids = (
+        select(StorefrontCustomDomain.store_id)
+        .where(
+            StorefrontCustomDomain.status == CustomDomainStatus.ACTIVE.value,
+            StorefrontCustomDomain.is_primary.is_(True),
+        )
+        .scalar_subquery()
+    )
+    rows = (
+        await db.execute(
+            select(DropshipperStore.slug, DropshipperStore.updated_at)
+            .join(DropshipperProfile, DropshipperProfile.id == DropshipperStore.profile_id)
+            .where(
+                DropshipperStore.is_published.is_(True),
+                DropshipperProfile.status == DropshipperStatus.APPROVED.value,
+                DropshipperStore.id.not_in(active_primary_store_ids),
+            )
+            .order_by(DropshipperStore.updated_at.desc())
+            .limit(500)
+        )
+    ).all()
+    response.headers["Cache-Control"] = "public, max-age=300, s-maxage=300"
+    return {
+        "items": [
+            {
+                "slug": str(slug),
+                "updated_at": updated_at.isoformat() if updated_at is not None else "",
+            }
+            for slug, updated_at in rows
+        ]
+    }
+
+
 _PUBLIC_STORE_CACHE = "public, max-age=30, s-maxage=60, stale-while-revalidate=120"
 
 

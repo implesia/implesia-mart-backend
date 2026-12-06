@@ -2,6 +2,12 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 16 — Final Ready-for-Marketing QA Checkpoint (2026-12-06). Branch `feat/mp16-ready-for-marketing` (chained from `feat/mp15-storefront-qa`, no new migration).**
+  - Added `GET /api/v1/public/stores/sitemap-slugs` (`Cache-Control: public, max-age=300`) so `sitemap.xml` includes all published approved partner storefronts (excluding stores already redirected to an active primary custom domain).
+  - Added `tests/test_mp16_ready_for_marketing.py` verifying `sitemap-slugs`, Google/Meta XML product feed (`/api/v1/feeds/products.xml` with BDT), and a 10x concurrent public storefront load smoke test.
+  - Wrote `docs/READY_FOR_MARKETING.md` with area-by-area pass/fail table, full migration & env var inventory, DevOps Bot release & rollback checklist, Tushar's manual pre-marketing steps, and Conditional GO recommendation.
+  - Files touched: `app/api/v1/endpoints/public_stores.py`, `tests/test_mp16_ready_for_marketing.py`, `docs/READY_FOR_MARKETING.md`, `docs/CHANGELOG.md`.
+
 - **Phase 15 (Template Phase 8) — Storefront QA, Edge Caching, Security Fuzzing & E2E Verification (2026-12-06). Branch `feat/mp15-storefront-qa` (chained from `feat/mp14-custom-domain`, no new migration).**
   - Added versioned `ETag` and safe short `Cache-Control: public, max-age=30, s-maxage=60, stale-while-revalidate=120` headers to public storefront read endpoints (`GET /public/stores/{slug}`, `/products`, `/products/{product_slug}`) in `app/api/v1/endpoints/public_stores.py` while keeping draft previews, tracking, and warranty claims strictly `no-store`.
   - Added comprehensive QA & security test suite `tests/test_mp15_storefront_qa.py` covering XSS/sanitization fuzz vectors, cross-tenant isolation (versions & custom domains), zero internal secret leakage, cache-header invariants, and full E2E journeys for Business and Starter plans.
