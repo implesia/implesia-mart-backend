@@ -13,7 +13,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import NotFoundError, PermissionDeniedError, UnprocessableError
+from app.core.exceptions import (
+    ConflictError,
+    NotFoundError,
+    PermissionDeniedError,
+    UnprocessableError,
+)
 from app.models.dropshipper_store import DropshipperStore
 from app.models.storefront_engine import (
     StorePage,
@@ -145,6 +150,7 @@ class DraftSaveRequest(BaseModel):
     menus_config: dict[str, Any] | None = None
     note: str | None = Field(default=None, max_length=240)
     pages: list[StorePageInput] | None = None
+    expected_updated_at: datetime | None = None
 
 
 class PublishDraftRequest(BaseModel):
@@ -772,6 +778,18 @@ async def save_draft(
     store = await _get_partner_store(db, user)
     ent = await resolve_storefront_entitlements(db, user.id)
     draft = await _get_or_create_draft(db, store, user.id)
+
+    if payload.expected_updated_at is not None and draft.updated_at is not None:
+        exp_ts = payload.expected_updated_at
+        cur_ts = draft.updated_at
+        if exp_ts.tzinfo is None:
+            exp_ts = exp_ts.replace(tzinfo=UTC)
+        if cur_ts.tzinfo is None:
+            cur_ts = cur_ts.replace(tzinfo=UTC)
+        if abs((cur_ts - exp_ts).total_seconds()) > 1.0:
+            raise ConflictError(
+                "Draft was updated in another session. Please reload to avoid overwriting changes."
+            )
 
     if payload.template_key is not None and payload.template_key != draft.template_key:
         await _ensure_default_templates_seeded(db)

@@ -2,6 +2,10 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 11 (Template Phase 4) — Storefront Editor Optimistic Concurrency Control (2026-12-06). Branch `feat/mp11-editor` (chained from `feat/mp10-free-templates`, no new migration).**
+  - Added optional `expected_updated_at` field to `DraftSaveRequest` and server-side optimistic concurrency guard in `save_draft` (`app/services/storefront_engine_service.py`), returning HTTP `409 Conflict` when another session/tab modified the draft.
+  - Files touched: `app/services/storefront_engine_service.py`, `tests/test_mp11_editor.py`, `docs/CHANGELOG.md`.
+
 - **Phase 10 (Template Phase 3) — Three Free Templates as Presets, Deterministic Reset-Defaults & Demo Preview (2026-12-06). Branch `feat/mp10-free-templates` (chained from `feat/gf-f4-verified-warranty`, no new migration).**
   - Upgraded `TEMPLATE_PRESETS` (`app/services/storefront_section_registry.py`) so `modern_tech` (dark/bold electronics, `split` hero), `minimal_boutique` (light/airy editorial, `full_bleed` hero), and `flash_deal` (high-energy red/orange, `slider` hero with editable Bangla slides) each have distinct fonts, radii, densities, card/button styles, and full Bangla-default section stacks (announcement bar, hero, trust strip, category strip, featured/best-selling/all products, promo banner, real reviews, FAQ, WhatsApp/contact CTA).
   - Added deterministic `POST /api/v1/dropshipper/store/builder/reset-defaults` (requires explicit `confirm: true`; preserves store brand, logo, and products) and `GET /api/v1/dropshipper/store/builder/templates/{template_key}/demo` (Bangla demo storefront fixture with verified/warranty sample products for gallery previews).
