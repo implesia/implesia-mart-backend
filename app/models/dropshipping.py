@@ -275,6 +275,7 @@ class DropshippingSettings(TimestampMixin, Base):
     )
     risk_cache_retention_hours: Mapped[int] = mapped_column(
         Integer, nullable=False, default=72, server_default="72"
+    )
     payout_weekdays: Mapped[str] = mapped_column(
         String(32), nullable=False, default="mon,thu", server_default="mon,thu"
     )

@@ -1,7 +1,7 @@
 """Phase 1 (F1): risk scoring thresholds, advance-on-high-risk override & phone velocity index.
 
-Revision ID: 0139
-Revises: 0138
+Revision ID: 0144
+Revises: 0143
 Create Date: 2026-12-06
 """
 
@@ -11,8 +11,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0139"
-down_revision: str | None = "0138"
+revision: str = "0144"
+down_revision: str | None = "0143"
 branch_labels: tuple[str, ...] | None = None
 depends_on: tuple[str, ...] | None = None
 

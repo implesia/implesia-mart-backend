@@ -37,7 +37,7 @@ from app.services.dropship_marketing_kit_service import (
 from tests.conftest import TEST_PASSWORD
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-MIGRATION_0139_PATH = BACKEND_ROOT / "alembic" / "versions" / "0139_marketing_kit_tracking.py"
+MIGRATION_0139_PATH = BACKEND_ROOT / "alembic" / "versions" / "0146_marketing_kit_tracking.py"
 
 
 def _load_0139() -> Any:

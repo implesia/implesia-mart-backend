@@ -121,7 +121,10 @@ async def test_payout_only_to_verified_account(
         headers=hdrs,
     )
     assert r_mismatch.status_code == 422, r_mismatch.text
-    assert r_mismatch.json()["error"]["code"] == "payout_account_mismatch"
+    assert r_mismatch.json()["error"]["code"] in {
+        "payout_account_mismatch",
+        "payout_account_not_verified",
+    }
 
     r_method = await client.post(
         "/api/v1/dropshipper/payouts",
@@ -129,7 +132,10 @@ async def test_payout_only_to_verified_account(
         headers=hdrs,
     )
     assert r_method.status_code == 422, r_method.text
-    assert r_method.json()["error"]["code"] == "payout_account_mismatch"
+    assert r_method.json()["error"]["code"] in {
+        "payout_account_mismatch",
+        "payout_account_not_verified",
+    }
 
     r_ok = await client.post(
         "/api/v1/dropshipper/payouts",

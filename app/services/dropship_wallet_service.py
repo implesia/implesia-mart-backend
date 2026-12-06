@@ -650,6 +650,11 @@ async def create_payout_request(
         )
 
     # Respect payout-account change request pending/cooldown rule
+    if profile.payout_account_change_pending:
+        raise UnprocessableError(
+            "Payouts are paused while your payout account change request is pending admin review.",
+            code="payout_account_pending_verification",
+        )
     current_utc = _utc_aware(now) if now is not None else datetime.now(UTC)
     pending_change = await db.scalar(
         select(DropshipperPayoutAccountChangeRequest.id).where(

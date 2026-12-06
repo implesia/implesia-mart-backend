@@ -29,7 +29,7 @@ from tests.conftest import TEST_PASSWORD
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 MIGRATION_0139_PATH = (
-    BACKEND_ROOT / "alembic" / "versions" / "0139_order_risk_assessment_settings.py"
+    BACKEND_ROOT / "alembic" / "versions" / "0144_order_risk_assessment_settings.py"
 )
 
 

@@ -23,8 +23,8 @@ from app.schemas.dropshipper_store import (
     PublicStoreReviewListResponse,
 )
 from app.services import (
-    dropship_tracking_service,
     dropship_marketing_kit_service,
+    dropship_tracking_service,
     dropshipper_hybrid_service,
     dropshipper_store_service,
     meta_capi,
@@ -33,11 +33,11 @@ from app.services import (
     turnstile,
     warranty_service,
 )
+from app.services.dropship_marketing_kit_service import PublicMarketingVisitRequest
 from app.services.dropship_tracking_service import (
     PublicOrderTrackingRequest,
     PublicOrderTrackingResponse,
 )
-from app.services.dropship_marketing_kit_service import PublicMarketingVisitRequest
 from app.services.dropshipper_store_service import StoreSlugRedirectError
 from app.services.storefront_domain_service import PublicHostResolveResponse
 

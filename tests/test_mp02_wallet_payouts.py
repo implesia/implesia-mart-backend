@@ -46,7 +46,7 @@ def test_migration_0139_upgrade_and_downgrade(tmp_path: Path) -> None:
             "CREATE TABLE dropshipper_payout_requests (id TEXT PRIMARY KEY, dropshipper_id TEXT)"
         )
 
-    mig_path = BACKEND_ROOT / "alembic/versions/0139_wallet_ledger_and_payout_schedule.py"
+    mig_path = BACKEND_ROOT / "alembic/versions/0145_wallet_ledger_and_payout_schedule.py"
     spec = importlib.util.spec_from_file_location("mig_0139", mig_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
