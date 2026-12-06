@@ -106,3 +106,21 @@ async def create_builder_preview_token(
     user: RequireApprovedDropshipper,
 ) -> dict[str, Any]:
     return await svc.create_draft_preview_token(db, user)
+
+
+@router.post("/store/builder/reset-defaults", response_model=StoreVersionDetailRead)
+async def reset_builder_to_defaults(
+    payload: svc.ResetTemplateDefaultsRequest,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> StoreVersionDetailRead:
+    return await svc.reset_draft_to_template_defaults(db, user, payload)
+
+
+@router.get("/store/builder/templates/{template_key}/demo")
+async def get_builder_template_demo(
+    template_key: str,
+    user: RequireApprovedDropshipper,
+) -> dict[str, Any]:
+    del user
+    return svc.get_template_demo_preview(template_key)

@@ -1222,3 +1222,100 @@ async def verify_and_resolve_draft_preview_version(
         ],
     )
     return store, pub_ver
+
+
+class ResetTemplateDefaultsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirm: bool = False
+    template_key: str | None = Field(default=None, max_length=64)
+
+
+async def reset_draft_to_template_defaults(
+    db: AsyncSession,
+    user: User,
+    payload: ResetTemplateDefaultsRequest,
+) -> StoreVersionDetailRead:
+    """Deterministically reset draft style tokens & home sections to template defaults.
+
+    Requires explicit confirm=True. Preserves store brand, logo, and products.
+    """
+    if not payload.confirm:
+        raise UnprocessableError("Resetting to template defaults requires confirm=true.")
+
+    store = await _get_partner_store(db, user)
+    draft = await _get_or_create_draft(db, store, actor_id=user.id)
+    target_key = (payload.template_key or draft.template_key or "modern_tech").strip()
+    preset = TEMPLATE_PRESETS.get(target_key)
+    if preset is None:
+        raise NotFoundError(f"Template '{target_key}' not found.")
+
+    ent = await resolve_storefront_entitlements(db, user.id)
+    tmpl = await db.scalar(select(StoreTemplate).where(StoreTemplate.key == target_key))
+    if tmpl is not None:
+        assert_can_use_template(ent, tmpl)
+
+    draft.template_key = target_key
+    draft.style_tokens = copy.deepcopy(preset["style_tokens"])
+    home = await db.scalar(
+        select(StorePage).where(StorePage.version_id == draft.id, StorePage.page_key == "home")
+    )
+    if home is not None:
+        home.sections = copy.deepcopy(preset["home_sections"])[: ent.max_sections_per_page]
+    await db.commit()
+    await db.refresh(draft)
+    return await _load_version_detail(db, draft)
+
+
+def get_template_demo_preview(template_key: str) -> dict[str, Any]:
+    """Return deterministic Bangla demo storefront data for template gallery previews."""
+    preset = TEMPLATE_PRESETS.get(template_key.strip())
+    if preset is None:
+        raise NotFoundError(f"Template '{template_key}' not found.")
+    return {
+        "template_key": template_key.strip(),
+        "style_tokens": copy.deepcopy(preset["style_tokens"]),
+        "home_sections": copy.deepcopy(preset["home_sections"]),
+        "demo_products": [
+            {
+                "slug": "demo-earbuds-pro",
+                "title": "ওয়্যারলেস ইয়ারবাডস প্রো (ANC)",
+                "selling_price": 1490,
+                "compare_at_price": 1990,
+                "is_verified": True,
+                "verified_label": "যাচাইকৃত পণ্য",
+                "warranty_summary": "6 মাসের রিপ্লেসমেন্ট ওয়ারেন্টি",
+                "in_stock": True,
+            },
+            {
+                "slug": "demo-smart-watch",
+                "title": "অ্যামোলেড স্মার্ট ওয়াচ সিরিজ ৯",
+                "selling_price": 2250,
+                "compare_at_price": 2800,
+                "is_verified": True,
+                "verified_label": "যাচাইকৃত পণ্য",
+                "warranty_summary": "6 মাসের রিপ্লেসমেন্ট ওয়ারেন্টি",
+                "in_stock": True,
+            },
+            {
+                "slug": "demo-powerbank-20k",
+                "title": "২০,০০০mAh ফাস্ট চার্জিং পাওয়ার ব্যাংক",
+                "selling_price": 1650,
+                "compare_at_price": 2100,
+                "is_verified": False,
+                "verified_label": "",
+                "warranty_summary": "3 মাসের সার্ভিস ওয়ারেন্টি",
+                "in_stock": True,
+            },
+            {
+                "slug": "demo-neckband-ultra",
+                "title": "ম্যাগনেটিক ব্লুটুথ নেকব্যান্ড আল্ট্রা",
+                "selling_price": 890,
+                "compare_at_price": 1250,
+                "is_verified": True,
+                "verified_label": "যাচাইকৃত পণ্য",
+                "warranty_summary": "",
+                "in_stock": True,
+            },
+        ],
+    }
