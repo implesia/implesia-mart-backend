@@ -300,3 +300,66 @@ async def admin_override_partner_storefront_grace(
     admin_user: RequireEditor,
 ) -> grace_svc.AdminPartnerStorefrontStatusRead:
     return await grace_svc.admin_override_storefront_grace(db, admin_user, dropshipper_id, payload)
+
+
+@admin_router.get(
+    "/dropshippers/{dropshipper_id}/domains",
+    response_model=list[domain_svc.CustomDomainRead],
+)
+async def admin_list_partner_custom_domains(
+    dropshipper_id: uuid.UUID,
+    db: DbSession,
+    _admin_user: RequireViewer,
+) -> list[domain_svc.CustomDomainRead]:
+    return await domain_svc.admin_list_partner_domains(db, dropshipper_id)
+
+
+@admin_router.post(
+    "/dropshippers/{dropshipper_id}/domains",
+    response_model=domain_svc.CustomDomainRead,
+)
+async def admin_add_partner_custom_domain(
+    dropshipper_id: uuid.UUID,
+    payload: domain_svc.AdminCustomDomainCreateRequest,
+    db: DbSession,
+    admin_user: RequireEditor,
+) -> domain_svc.CustomDomainRead:
+    return await domain_svc.admin_add_partner_domain(db, admin_user, dropshipper_id, payload)
+
+
+@admin_router.post(
+    "/dropshippers/{dropshipper_id}/domains/{domain_id}/check",
+    response_model=domain_svc.CustomDomainRead,
+)
+async def admin_check_partner_custom_domain(
+    dropshipper_id: uuid.UUID,
+    domain_id: uuid.UUID,
+    db: DbSession,
+    admin_user: RequireEditor,
+) -> domain_svc.CustomDomainRead:
+    return await domain_svc.admin_check_partner_domain(db, admin_user, dropshipper_id, domain_id)
+
+
+@admin_router.post(
+    "/dropshippers/{dropshipper_id}/domains/{domain_id}/primary",
+    response_model=domain_svc.CustomDomainRead,
+)
+async def admin_set_partner_primary_custom_domain(
+    dropshipper_id: uuid.UUID,
+    domain_id: uuid.UUID,
+    db: DbSession,
+    admin_user: RequireEditor,
+) -> domain_svc.CustomDomainRead:
+    return await domain_svc.admin_set_partner_primary_domain(
+        db, admin_user, dropshipper_id, domain_id
+    )
+
+
+@admin_router.delete("/dropshippers/{dropshipper_id}/domains/{domain_id}")
+async def admin_remove_partner_custom_domain(
+    dropshipper_id: uuid.UUID,
+    domain_id: uuid.UUID,
+    db: DbSession,
+    admin_user: RequireEditor,
+) -> dict[str, bool]:
+    return await domain_svc.admin_remove_partner_domain(db, admin_user, dropshipper_id, domain_id)

@@ -452,3 +452,97 @@ async def test_downgrade_grace_suspends_and_reupgrade_reactivates_custom_domain(
     res_back = await client.get(f"/api/v1/public/stores/resolve-host?host={host}")
     assert res_back.status_code == 200
     assert res_back.json()["status"] == "active"
+
+
+@pytest.mark.asyncio
+async def test_admin_can_manage_partner_custom_domains(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    MockCustomHostnameProvider.reset()
+    slug = f"adm-dom-{uuid.uuid4().hex[:6]}"
+    partner_user, store, _sub = await _seed_partner_with_plan(
+        db_session,
+        plan_slug="starter",
+        allow_custom_domain=False,
+        store_slug=slug,
+    )
+
+    admin_email = f"admin-p14-{uuid.uuid4().hex[:6]}@example.com"
+    partner_email = partner_user.email
+    profile_id = str(store.profile_id)
+    admin = User(
+        email=admin_email,
+        password_hash=hash_password("StrongPass123!"),
+        full_name="Super Admin",
+        role=UserRole.SUPERADMIN,
+        is_active=True,
+    )
+    db_session.add(admin)
+    await db_session.commit()
+
+    # Non-admin partner cannot access admin domain endpoints
+    partner_headers = await _login_partner(client, partner_email)
+    denied = await client.get(
+        f"/api/v1/admin/dropshippers/{profile_id}/domains",
+        headers=partner_headers,
+    )
+    assert denied.status_code == 403
+
+    # Login as admin
+    admin_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": admin_email, "password": "StrongPass123!"},
+    )
+    assert admin_login.status_code == 200, admin_login.text
+    admin_headers = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+
+    host = f"adminshop.{uuid.uuid4().hex[:6]}.com"
+
+    # Without override_plan, Starter partner is rejected
+    no_override = await client.post(
+        f"/api/v1/admin/dropshippers/{profile_id}/domains",
+        headers=admin_headers,
+        json={"hostname": host, "override_plan": False},
+    )
+    assert no_override.status_code == 403
+
+    # With override_plan=True, admin adds domain for partner and gets DNS records
+    added = await client.post(
+        f"/api/v1/admin/dropshippers/{profile_id}/domains",
+        headers=admin_headers,
+        json={"hostname": host, "override_plan": True},
+    )
+    assert added.status_code == 200, added.text
+    dom = added.json()
+    assert dom["hostname"] == host
+    assert len(dom["validation_records"]) >= 1
+
+    # Admin checks twice -> becomes active & primary
+    await client.post(
+        f"/api/v1/admin/dropshippers/{profile_id}/domains/{dom['id']}/check",
+        headers=admin_headers,
+    )
+    live = await client.post(
+        f"/api/v1/admin/dropshippers/{profile_id}/domains/{dom['id']}/check",
+        headers=admin_headers,
+    )
+    assert live.status_code == 200
+    assert live.json()["status"] == "active"
+    assert live.json()["is_primary"] is True
+
+    # Admin lists and removes
+    listed = await client.get(
+        f"/api/v1/admin/dropshippers/{profile_id}/domains",
+        headers=admin_headers,
+    )
+    assert listed.status_code == 200
+    assert len(listed.json()) == 1
+
+    removed = await client.delete(
+        f"/api/v1/admin/dropshippers/{profile_id}/domains/{dom['id']}",
+        headers=admin_headers,
+    )
+    assert removed.status_code == 200
+    assert removed.json() == {"removed": True}
+

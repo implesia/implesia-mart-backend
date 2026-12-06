@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -55,6 +55,13 @@ class CustomDomainCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     hostname: str = Field(min_length=3, max_length=253)
+
+
+class AdminCustomDomainCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    hostname: str = Field(min_length=3, max_length=253)
+    override_plan: bool = False
 
 
 class DnsRecordRead(BaseModel):
@@ -648,3 +655,258 @@ async def public_resolve_host(
         status="suspended",
         fallback_path=f"/s/{store.slug}",
     )
+
+
+async def _get_store_for_admin_partner_ref(
+    db: AsyncSession, partner_ref_id: uuid.UUID
+) -> DropshipperStore:
+    store = await db.scalar(
+        select(DropshipperStore).where(
+            or_(
+                DropshipperStore.dropshipper_id == partner_ref_id,
+                DropshipperStore.profile_id == partner_ref_id,
+            )
+        )
+    )
+    if store is None:
+        raise NotFoundError("Partner storefront not found.")
+    return store
+
+
+async def admin_list_partner_domains(
+    db: AsyncSession, partner_ref_id: uuid.UUID
+) -> list[CustomDomainRead]:
+    store = await _get_store_for_admin_partner_ref(db, partner_ref_id)
+    rows = (
+        await db.scalars(
+            select(StorefrontCustomDomain)
+            .where(
+                StorefrontCustomDomain.store_id == store.id,
+                StorefrontCustomDomain.status != CustomDomainStatus.REMOVED.value,
+            )
+            .order_by(
+                StorefrontCustomDomain.is_primary.desc(),
+                StorefrontCustomDomain.created_at.desc(),
+            )
+        )
+    ).all()
+    return [_to_read(r) for r in rows]
+
+
+async def admin_add_partner_domain(
+    db: AsyncSession,
+    admin_user: User,
+    partner_ref_id: uuid.UUID,
+    payload: AdminCustomDomainCreateRequest,
+    *,
+    provider: CustomHostnameProvider | None = None,
+) -> CustomDomainRead:
+    store = await _get_store_for_admin_partner_ref(db, partner_ref_id)
+    if not payload.override_plan:
+        eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
+        if not eff.plan.allow_custom_domain:
+            raise PermissionDeniedError(
+                "Partner is not on a Business plan. Enable override_plan to add manually."
+            )
+
+    hostname, is_apex = normalize_and_validate_hostname(payload.hostname)
+    active_count = len(
+        (
+            await db.scalars(
+                select(StorefrontCustomDomain.id).where(
+                    StorefrontCustomDomain.store_id == store.id,
+                    StorefrontCustomDomain.status != CustomDomainStatus.REMOVED.value,
+                )
+            )
+        ).all()
+    )
+    if active_count >= _MAX_DOMAINS_PER_STORE:
+        raise UnprocessableError(
+            f"সর্বোচ্চ {_MAX_DOMAINS_PER_STORE}টি কাস্টম ডোমেইন যুক্ত করা যাবে।"
+        )
+
+    existing = await db.scalar(
+        select(StorefrontCustomDomain).where(StorefrontCustomDomain.hostname == hostname)
+    )
+    if existing is not None and existing.status != CustomDomainStatus.REMOVED.value:
+        raise ConflictError(
+            "এই ডোমেইনটি ইতিমধ্যেই অন্য একটি স্টোরে বা এই স্টোরে যুক্ত আছে।"
+        )
+
+    prov = provider or get_custom_hostname_provider()
+    res = await prov.create_custom_hostname(hostname)
+    now = datetime.now(UTC)
+
+    if existing is not None:
+        existing.store_id = store.id
+        existing.status = res.status.value
+        existing.ssl_status = res.ssl_status.value
+        existing.provider_hostname_id = res.provider_hostname_id
+        existing.validation_records = [r.to_dict() for r in res.validation_records]
+        existing.is_primary = False
+        existing.is_apex = is_apex
+        existing.last_checked_at = now
+        existing.verified_at = now if res.status == CustomDomainStatus.ACTIVE else None
+        existing.suspended_at = None
+        existing.removed_at = None
+        existing.last_error = res.last_error
+        row = existing
+    else:
+        row = StorefrontCustomDomain(
+            store_id=store.id,
+            hostname=hostname,
+            status=res.status.value,
+            ssl_status=res.ssl_status.value,
+            provider_hostname_id=res.provider_hostname_id,
+            validation_records=[r.to_dict() for r in res.validation_records],
+            is_primary=False,
+            is_apex=is_apex,
+            last_checked_at=now,
+            verified_at=now if res.status == CustomDomainStatus.ACTIVE else None,
+            last_error=res.last_error,
+        )
+        db.add(row)
+
+    await db.flush()
+    await _ensure_single_primary_when_active(db, store.id, row)
+    await audit_service.record(
+        db,
+        actor_id=admin_user.id,
+        action="admin_storefront_custom_domain_add",
+        target_type="storefront_custom_domain",
+        target_id=str(row.id),
+        metadata={
+            "store_id": str(store.id),
+            "dropshipper_id": str(store.dropshipper_id),
+            "hostname": hostname,
+            "override_plan": payload.override_plan,
+        },
+    )
+    await db.commit()
+    await db.refresh(row)
+    return _to_read(row)
+
+
+async def admin_check_partner_domain(
+    db: AsyncSession,
+    admin_user: User,
+    partner_ref_id: uuid.UUID,
+    domain_id: uuid.UUID,
+    *,
+    provider: CustomHostnameProvider | None = None,
+) -> CustomDomainRead:
+    store = await _get_store_for_admin_partner_ref(db, partner_ref_id)
+    row = await _get_owned_domain(db, store.id, domain_id)
+    prov = provider or get_custom_hostname_provider()
+    res = await prov.get_custom_hostname(row.provider_hostname_id or "", row.hostname)
+    now = datetime.now(UTC)
+
+    row.provider_hostname_id = res.provider_hostname_id or row.provider_hostname_id
+    row.status = res.status.value
+    row.ssl_status = res.ssl_status.value
+    if res.validation_records:
+        row.validation_records = [r.to_dict() for r in res.validation_records]
+    row.last_checked_at = now
+    row.last_error = res.last_error
+    if res.status == CustomDomainStatus.ACTIVE and row.verified_at is None:
+        row.verified_at = now
+
+    await _ensure_single_primary_when_active(db, store.id, row)
+    await audit_service.record(
+        db,
+        actor_id=admin_user.id,
+        action="admin_storefront_custom_domain_check",
+        target_type="storefront_custom_domain",
+        target_id=str(row.id),
+        metadata={"hostname": row.hostname, "status": row.status, "ssl_status": row.ssl_status},
+    )
+    await db.commit()
+    await db.refresh(row)
+    return _to_read(row)
+
+
+async def admin_set_partner_primary_domain(
+    db: AsyncSession,
+    admin_user: User,
+    partner_ref_id: uuid.UUID,
+    domain_id: uuid.UUID,
+) -> CustomDomainRead:
+    store = await _get_store_for_admin_partner_ref(db, partner_ref_id)
+    row = await _get_owned_domain(db, store.id, domain_id)
+    if row.status != CustomDomainStatus.ACTIVE.value:
+        raise UnprocessableError(
+            "শুধু সক্রিয় (Live) ডোমেইনকে প্রাইমারি হিসেবে সেট করা যাবে।"
+        )
+
+    others = (
+        await db.scalars(
+            select(StorefrontCustomDomain).where(
+                StorefrontCustomDomain.store_id == store.id,
+                StorefrontCustomDomain.id != row.id,
+                StorefrontCustomDomain.is_primary.is_(True),
+            )
+        )
+    ).all()
+    for other in others:
+        other.is_primary = False
+
+    row.is_primary = True
+    await audit_service.record(
+        db,
+        actor_id=admin_user.id,
+        action="admin_storefront_custom_domain_set_primary",
+        target_type="storefront_custom_domain",
+        target_id=str(row.id),
+        metadata={"store_id": str(store.id), "hostname": row.hostname},
+    )
+    await db.commit()
+    await db.refresh(row)
+    return _to_read(row)
+
+
+async def admin_remove_partner_domain(
+    db: AsyncSession,
+    admin_user: User,
+    partner_ref_id: uuid.UUID,
+    domain_id: uuid.UUID,
+    *,
+    provider: CustomHostnameProvider | None = None,
+) -> dict[str, bool]:
+    store = await _get_store_for_admin_partner_ref(db, partner_ref_id)
+    row = await _get_owned_domain(db, store.id, domain_id)
+
+    prov = provider or get_custom_hostname_provider()
+    if row.provider_hostname_id:
+        await prov.delete_custom_hostname(row.provider_hostname_id)
+
+    now = datetime.now(UTC)
+    was_primary = row.is_primary
+    row.status = CustomDomainStatus.REMOVED.value
+    row.is_primary = False
+    row.removed_at = now
+    row.last_error = None
+
+    if was_primary:
+        replacement = await db.scalar(
+            select(StorefrontCustomDomain)
+            .where(
+                StorefrontCustomDomain.store_id == store.id,
+                StorefrontCustomDomain.id != row.id,
+                StorefrontCustomDomain.status == CustomDomainStatus.ACTIVE.value,
+            )
+            .order_by(StorefrontCustomDomain.verified_at.asc())
+        )
+        if replacement is not None:
+            replacement.is_primary = True
+
+    await audit_service.record(
+        db,
+        actor_id=admin_user.id,
+        action="admin_storefront_custom_domain_remove",
+        target_type="storefront_custom_domain",
+        target_id=str(row.id),
+        metadata={"store_id": str(store.id), "hostname": row.hostname},
+    )
+    await db.commit()
+    return {"removed": True}
+
