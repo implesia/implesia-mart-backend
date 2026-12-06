@@ -2,6 +2,10 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 5 (Template Phase 0) — Storefront Builder & Partner Portal Audit (2026-12-06). Docs only (branch `docs/mp05-storefront-audit`, zero functional code changes).**
+  - Added `docs/STOREFRONT_BUILDER_AUDIT.md` mapping the current `DropshipperStore` data model, partner/public APIs, plan gating, `/s/<slug>` + `/preview/store/<slug>` routes and template rendering, root causes with code evidence for grey product images, ~10s partner portal load, Material icon FOUT flash, and hardcoded fake reviews (`Tanvir`/`Nusrat`/`Rafiqul`), every duplicated/overlapping dashboard setting across Studio + "More Tools" + Settings, existing store data shapes to preserve in Phase 6 backfill, and a prioritised fix list.
+  - Files touched: `docs/STOREFRONT_BUILDER_AUDIT.md`, `docs/CHANGELOG.md`.
+
 - **Testing readiness fixes (2026-12-03). Done (not live).** Additive migration `0138_fk_indexes_and_starter_templates.py` (`down_revision = "0137"`, single Alembic head `0138`).
   - Paid plans no longer inherit a one-template cap. `dropshipper_plans.max_templates` has no Python default, so Growth and Business stay `NULL` (unlimited). Migration `0138` sets existing Starter rows that are still `NULL` to `1`. No rows are deleted.
   - Added leading indexes for eight foreign keys that the catalog QA check requires: admin-note author, catalog import/change actor and undo user, payout-change profile and processor, and return-request reviewer.
