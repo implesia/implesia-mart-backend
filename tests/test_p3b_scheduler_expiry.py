@@ -542,7 +542,9 @@ async def test_nightly_summary_content_and_admin_scheduler_api(
 
     r_list = await client.get("/api/v1/admin/scheduler/jobs", headers=admin_hdr)
     assert r_list.status_code == 200, r_list.text
-    assert len(r_list.json()["jobs"]) == 4
+    assert {job["job_name"] for job in r_list.json()["jobs"]} == {
+        spec["job_name"] for spec in scheduler_service.DEFAULT_JOBS
+    }
 
     r_upd = await client.patch(
         "/api/v1/admin/scheduler/jobs/nightly_telegram_summary",

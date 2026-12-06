@@ -110,6 +110,7 @@ class DropshipperStore(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             use_alter=True,
         ),
         nullable=True,
+        index=True,
     )
     draft_version_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey(
@@ -119,6 +120,7 @@ class DropshipperStore(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             use_alter=True,
         ),
         nullable=True,
+        index=True,
     )
 
     # Phase 9 (F4): Verified badge branding mode ('neutral' default | 'implesia')

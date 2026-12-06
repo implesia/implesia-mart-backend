@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.site_header import SiteHeader
+from app.schemas.site_header import MAX_ITEMS
 from app.services.site_header_defaults import DEFAULT_ITEMS
 
 JPEG = (
@@ -93,7 +94,7 @@ async def test_reset_restores_defaults(client: AsyncClient, auth_headers: dict[s
         [{"label": "", "href": "/x"}],
         [{"label": "<b>x</b>", "href": "/x"}],
         [{"label": "L", "href": "/x", "extra": 1}],
-        [{"label": "L", "href": "/x"}] * 9,
+        [{"label": "L", "href": "/x"}] * (MAX_ITEMS + 1),
         [{"label": "L" * 81, "href": "/x"}],
     ],
 )

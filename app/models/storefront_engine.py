@@ -119,7 +119,7 @@ class StoreVersion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     menus_config: Mapped[dict[str, Any]] = mapped_column(_json_col(), nullable=False, default=dict)
     note: Mapped[str] = mapped_column(String(240), nullable=False, default="", server_default="")
     created_by: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
