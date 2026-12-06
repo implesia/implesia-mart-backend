@@ -552,22 +552,39 @@ async def create_payout_request(
             f"Insufficient available balance (৳{profile.available_balance} available)"
         )
 
-    method = payload.payout_method.value if payload.payout_method else profile.payout_method
-    account_number = (
-        payload.payout_account_number.strip()
-        if payload.payout_account_number
-        else profile.payout_account_number
-    )
-    if not account_number:
-        raise UnprocessableError("Payout account number is required")
+    verified_method = (profile.payout_method or "").strip()
+    verified_number = (profile.payout_account_number or "").strip()
+    if not verified_method or not verified_number:
+        raise UnprocessableError(
+            "No verified payout account on file. Submit a payout account change request first.",
+            code="payout_account_required",
+        )
+    if profile.payout_account_change_pending:
+        raise UnprocessableError(
+            "Payout account change is pending admin verification. "
+            "Withdrawals unlock once verified.",
+            code="payout_account_pending_verification",
+        )
 
-    account_name = (
-        payload.payout_account_name.strip()
-        if payload.payout_account_name is not None
-        else profile.payout_account_name
-    )
-    bank_name = payload.bank_name if payload.bank_name is not None else profile.bank_name
-    bank_branch = payload.bank_branch if payload.bank_branch is not None else profile.bank_branch
+    if payload.payout_method is not None and payload.payout_method.value != verified_method:
+        raise UnprocessableError(
+            "Payouts can only be sent to your verified payout account on file.",
+            code="payout_account_mismatch",
+        )
+    if (
+        payload.payout_account_number is not None
+        and payload.payout_account_number.strip() != verified_number
+    ):
+        raise UnprocessableError(
+            "Payouts can only be sent to your verified payout account on file.",
+            code="payout_account_mismatch",
+        )
+
+    method = verified_method
+    account_number = verified_number
+    account_name = (profile.payout_account_name or "").strip()
+    bank_name = profile.bank_name
+    bank_branch = profile.bank_branch
 
     payout = DropshipperPayoutRequest(
         dropshipper_id=user.id,

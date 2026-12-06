@@ -1670,3 +1670,14 @@ All endpoints require an authenticated, approved dropshipper.
 | POST | `/api/v1/admin/dropshipping/payouts/bulk-paid/preview-xlsx` | `dropshipping:write` | Validate uploaded `.xlsx` before confirm |
 | POST | `/api/v1/admin/dropshipping/payouts/bulk-paid` | `dropshipping:write` | Atomic bulk mark-paid with per-row TrxID, audited & notified |
 | POST | `/api/v1/admin/dropshipping/risk/evaluate-auto-suspend` | `dropshipping:write` | Evaluate auto-suspend RTO threshold (no-op when `auto_suspend_enabled=false`) |
+
+
+## Phase 0 (MP00) — CMS Dropshipping Menu Link Endpoints (2026-12-06)
+
+| Method | Path | Auth | Body / Query | Response |
+| --- | --- | --- | --- | --- |
+| GET | `/api/v1/admin/site/header/dropshipping-status` | Staff (`cms:read`) | — | `DropshippingMenuStatus` (header/footer presence, labels, `show_home_dual_strip`) |
+| POST | `/api/v1/admin/site/header/add-dropshipping-link` | Staff (`cms:write`, audited) | `{ label?: string }` | `HeaderDropshippingLinkResult` (`added`, `already_present`, `was_default`, `header`) |
+| POST | `/api/v1/admin/site/header/undo-dropshipping-link` | Staff (`cms:write`, audited) | `{ restore_default?: bool }` | `HeaderAdmin` |
+| POST | `/api/v1/admin/site/footer/add-dropshipping-link` | Staff (`cms:write`, audited) | `{ label?: string }` | `FooterDropshippingLinkResult` (`added`, `already_present`, `was_default`, `section_title`, `footer`) |
+| POST | `/api/v1/admin/site/footer/undo-dropshipping-link` | Staff (`cms:write`, audited) | `{ restore_default?: bool }` | `FooterAdmin` |

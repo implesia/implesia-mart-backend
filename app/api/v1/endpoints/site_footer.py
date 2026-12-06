@@ -2,11 +2,16 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, status
 
-from app.api.deps import DbSession, no_store, require_module_for_method
+from app.api.deps import CurrentUser, DbSession, no_store, require_module_for_method
 from app.core.config import settings
 from app.rate_limit import limiter
 from app.schemas.site_footer import FooterAdmin, FooterPublic, FooterWrite, ImageUploaded
-from app.services import public_cache, site_footer_service
+from app.services import public_cache, site_dropship_menu_service, site_footer_service
+from app.services.site_dropship_menu_service import (
+    AddDropshippingLinkRequest,
+    FooterDropshippingLinkResult,
+    UndoDropshippingLinkRequest,
+)
 
 public_router = APIRouter()
 admin_router = APIRouter(
@@ -26,6 +31,36 @@ async def read_footer(db: DbSession) -> Response:
 @admin_router.get("", response_model=FooterAdmin)
 async def read_footer_admin(db: DbSession) -> FooterAdmin:
     return await site_footer_service.admin_view(db)
+
+
+@admin_router.post("/add-dropshipping-link", response_model=FooterDropshippingLinkResult)
+@limiter.limit(settings.rate_limit_product_writes)
+async def add_dropshipping_link_footer(
+    request: Request,
+    db: DbSession,
+    actor: CurrentUser,
+    payload: AddDropshippingLinkRequest | None = None,
+) -> FooterDropshippingLinkResult:
+    """Idempotently append /dropshipping to the footer without altering saved sections/links."""
+    del request
+    label = payload.label if payload is not None else "Dropshipping"
+    return await site_dropship_menu_service.add_to_footer(db, actor=actor, label=label)
+
+
+@admin_router.post("/undo-dropshipping-link", response_model=FooterAdmin)
+@limiter.limit(settings.rate_limit_product_writes)
+async def undo_dropshipping_link_footer(
+    request: Request,
+    db: DbSession,
+    actor: CurrentUser,
+    payload: UndoDropshippingLinkRequest | None = None,
+) -> FooterAdmin:
+    """Undo the one-click Dropshipping link addition in the footer."""
+    del request
+    restore_default = payload.restore_default if payload is not None else False
+    return await site_dropship_menu_service.undo_footer(
+        db, actor=actor, restore_default=restore_default
+    )
 
 
 @admin_router.put("", response_model=FooterAdmin)

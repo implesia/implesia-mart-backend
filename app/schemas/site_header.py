@@ -4,7 +4,7 @@ from app.schemas.blogs.posts import cover_ref_ok
 from app.schemas.common import WriteModel
 from app.schemas.site_footer import FooterLink, clean, no_html
 
-MAX_ITEMS = 8
+MAX_ITEMS = 10
 
 
 class HeaderWrite(WriteModel):
