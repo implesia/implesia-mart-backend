@@ -550,6 +550,8 @@ class DropshipperTopupRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     payment_method: Mapped[str] = mapped_column(String(32), nullable=False)
     sender_number: Mapped[str] = mapped_column(String(32), nullable=False)
     transaction_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    trx_id_normalized: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
     status: Mapped[str] = mapped_column(
         String(24),
         nullable=False,

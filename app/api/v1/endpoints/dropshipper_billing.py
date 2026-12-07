@@ -150,8 +150,11 @@ async def partner_create_manual_payment(
     payload: ManualPlanPaymentCreateRequest,
     db: DbSession,
     user: RequireApprovedDropshipper,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> PlanPaymentRequestRead:
-    return await dropship_subscription_service.create_manual_payment_request(db, user, payload)
+    return await dropship_subscription_service.create_manual_payment_request(
+        db, user, payload, idempotency_key=idempotency_key
+    )
 
 
 @partner_router.get("/manual-payments", response_model=PlanPaymentRequestListResponse)

@@ -827,6 +827,7 @@ class DropshipperTopupRead(BaseModel):
     processed_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    has_duplicate_trx_id: bool = False
 
 
 class AdminDropshipperTopupRead(DropshipperTopupRead):

@@ -225,3 +225,202 @@ async def test_a01_wallet_subscribe_without_header_blocks_repeat_within_60s(
         or 0
     )
     assert debit_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a02_duplicate_trx_id_rejected_same_table_and_cross_table(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    _user, _profile, headers = await _seed_partner(
+        db_session, client, email="a02-dup@example.com", available_balance=100
+    )
+    growth = await _get_plan(db_session, "growth")
+    growth_id = str(growth.id)
+
+    # 1. First top-up succeeds
+    r1 = await client.post(
+        "/api/v1/dropshipper/topups",
+        headers=headers,
+        json={
+            "amount": 500,
+            "payment_method": "bkash",
+            "sender_number": "01700000001",
+            "transaction_id": "QATEST001",
+        },
+    )
+    assert r1.status_code == 201, r1.text
+
+    # 2. Second top-up with lowercase + spaces variant is rejected (409 duplicate_trx_id)
+    r2 = await client.post(
+        "/api/v1/dropshipper/topups",
+        headers=headers,
+        json={
+            "amount": 500,
+            "payment_method": "bkash",
+            "sender_number": "01700000001",
+            "transaction_id": " qatest 001 ",
+        },
+    )
+    assert r2.status_code == 409, r2.text
+    assert r2.json()["error"]["code"] == "duplicate_trx_id"
+
+    # 3. Cross-table manual plan payment with same TrxID is also rejected (409 duplicate_trx_id)
+    r3 = await client.post(
+        "/api/v1/dropshipper/billing/manual-payment",
+        headers=headers,
+        json={
+            "plan_id": growth_id,
+            "billing_cycle": "monthly",
+            "payment_method": "bkash",
+            "sender_number": "01700000001",
+            "transaction_id": "QATEST001",
+        },
+    )
+    assert r3.status_code == 409, r3.text
+    assert r3.json()["error"]["code"] == "duplicate_trx_id"
+
+
+@pytest.mark.asyncio
+async def test_a02_rejected_trx_id_can_be_reused(
+    db_session: AsyncSession, client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    _user, _profile, headers = await _seed_partner(
+        db_session, client, email="a02-reject@example.com", available_balance=100
+    )
+    r1 = await client.post(
+        "/api/v1/dropshipper/topups",
+        headers=headers,
+        json={
+            "amount": 500,
+            "payment_method": "bkash",
+            "sender_number": "01700000001",
+            "transaction_id": "REUSE123",
+        },
+    )
+    assert r1.status_code == 201, r1.text
+    topup_id = r1.json()["id"]
+
+    rej = await client.post(
+        f"/api/v1/admin/dropshipping/topups/{topup_id}/reject",
+        headers=auth_headers,
+        json={"reason": "Wrong screenshot"},
+    )
+    assert rej.status_code == 200, rej.text
+
+    # Reusing rejected TrxID (case/space variant) succeeds
+    r2 = await client.post(
+        "/api/v1/dropshipper/topups",
+        headers=headers,
+        json={
+            "amount": 500,
+            "payment_method": "bkash",
+            "sender_number": "01700000001",
+            "transaction_id": " reuse 123 ",
+        },
+    )
+    assert r2.status_code == 201, r2.text
+
+
+@pytest.mark.asyncio
+async def test_a02_topup_and_plan_payment_idempotency_key_replay(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    _user, _profile, headers = await _seed_partner(
+        db_session, client, email="a02-idem@example.com", available_balance=100
+    )
+    growth = await _get_plan(db_session, "growth")
+
+    topup_key = f"topup-{uuid.uuid4().hex}"
+    t1 = await client.post(
+        "/api/v1/dropshipper/topups",
+        headers={**headers, "Idempotency-Key": topup_key},
+        json={
+            "amount": 500,
+            "payment_method": "bkash",
+            "sender_number": "01700000001",
+            "transaction_id": "IDEMTOPUP1",
+        },
+    )
+    assert t1.status_code == 201, t1.text
+    t2 = await client.post(
+        "/api/v1/dropshipper/topups",
+        headers={**headers, "Idempotency-Key": topup_key},
+        json={
+            "amount": 500,
+            "payment_method": "bkash",
+            "sender_number": "01700000001",
+            "transaction_id": "IDEMTOPUP1",
+        },
+    )
+    assert t2.status_code == 201, t2.text
+    assert t2.json()["id"] == t1.json()["id"]
+
+    plan_key = f"plan-{uuid.uuid4().hex}"
+    p1 = await client.post(
+        "/api/v1/dropshipper/billing/manual-payment",
+        headers={**headers, "Idempotency-Key": plan_key},
+        json={
+            "plan_id": str(growth.id),
+            "billing_cycle": "monthly",
+            "payment_method": "bkash",
+            "sender_number": "01700000001",
+            "transaction_id": "IDEMPLAN1",
+        },
+    )
+    assert p1.status_code == 201, p1.text
+    p2 = await client.post(
+        "/api/v1/dropshipper/billing/manual-payment",
+        headers={**headers, "Idempotency-Key": plan_key},
+        json={
+            "plan_id": str(growth.id),
+            "billing_cycle": "monthly",
+            "payment_method": "bkash",
+            "sender_number": "01700000001",
+            "transaction_id": "IDEMPLAN1",
+        },
+    )
+    assert p2.status_code == 201, p2.text
+    assert p2.json()["id"] == p1.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_a02_admin_lists_flag_legacy_duplicate_trx_id(
+    db_session: AsyncSession, client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    from app.models.dropshipping import DropshipperTopupRequest, TopupRequestStatus
+
+    user, _profile, _headers = await _seed_partner(
+        db_session, client, email="a02-legacy@example.com", available_balance=100
+    )
+    # Seed two pre-existing duplicate top-up rows with trx_id_normalized=None
+    db_session.add_all(
+        [
+            DropshipperTopupRequest(
+                dropshipper_id=user.id,
+                amount=500,
+                payment_method="bkash",
+                sender_number="01700000001",
+                transaction_id="LEGACYDUP99",
+                trx_id_normalized=None,
+                status=TopupRequestStatus.PENDING.value,
+            ),
+            DropshipperTopupRequest(
+                dropshipper_id=user.id,
+                amount=500,
+                payment_method="bkash",
+                sender_number="01700000001",
+                transaction_id=" legacy dup 99 ",
+                trx_id_normalized=None,
+                status=TopupRequestStatus.PENDING.value,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    res = await client.get("/api/v1/admin/dropshipping/topups", headers=auth_headers)
+    assert res.status_code == 200, res.text
+    items = res.json()["items"]
+    assert len(items) == 2
+    assert all(item["has_duplicate_trx_id"] is True for item in items)
+
+

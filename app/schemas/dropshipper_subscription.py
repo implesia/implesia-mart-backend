@@ -158,6 +158,7 @@ class PlanPaymentRequestRead(BaseModel):
     admin_note: str
     processed_at: datetime | None
     created_at: datetime
+    has_duplicate_trx_id: bool = False
 
 
 class PlanPaymentRequestListResponse(BaseModel):
