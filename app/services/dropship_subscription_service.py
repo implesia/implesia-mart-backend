@@ -1090,17 +1090,20 @@ async def admin_approve_plan_payment(
     actor: User,
     admin_note: str = "",
 ) -> PlanPaymentRequestRead:
-    req = (
-        await db.execute(
-            select(DropshipperPlanPaymentRequest)
-            .options(selectinload(DropshipperPlanPaymentRequest.plan))
-            .where(DropshipperPlanPaymentRequest.id == payment_id)
-        )
-    ).scalar_one_or_none()
+    stmt = (
+        select(DropshipperPlanPaymentRequest)
+        .options(selectinload(DropshipperPlanPaymentRequest.plan))
+        .where(DropshipperPlanPaymentRequest.id == payment_id)
+    )
+    if not _is_sqlite(db):
+        stmt = stmt.with_for_update()
+    req = (await db.execute(stmt)).scalar_one_or_none()
     if req is None:
         raise NotFoundError("Plan payment request not found")
+    if req.status == PlanPaymentStatus.APPROVED.value:
+        return _to_payment_read(req)
     if req.status != PlanPaymentStatus.PENDING.value:
-        raise ConflictError("Plan payment request has already been processed")
+        raise ConflictError("Plan payment request has already been rejected")
 
     req.status = PlanPaymentStatus.APPROVED.value
     req.admin_note = admin_note.strip()

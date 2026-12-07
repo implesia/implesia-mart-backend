@@ -424,3 +424,55 @@ async def test_a02_admin_lists_flag_legacy_duplicate_trx_id(
     assert all(item["has_duplicate_trx_id"] is True for item in items)
 
 
+@pytest.mark.asyncio
+async def test_a16_admin_approve_plan_payment_is_idempotent(
+    db_session: AsyncSession, client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    user, _profile, headers = await _seed_partner(
+        db_session, client, email="a16-approve@example.com", available_balance=100
+    )
+    user_id = user.id
+    growth = await _get_plan(db_session, "growth")
+
+    req = await client.post(
+        "/api/v1/dropshipper/billing/manual-payment",
+        headers=headers,
+        json={
+            "plan_id": str(growth.id),
+            "billing_cycle": "monthly",
+            "payment_method": "bkash",
+            "sender_number": "01700000001",
+            "transaction_id": "A16TRX001",
+        },
+    )
+    assert req.status_code == 201, req.text
+    pay_id = req.json()["id"]
+
+    a1 = await client.post(
+        f"/api/v1/admin/dropshipping/plan-payments/{pay_id}/approve",
+        headers=auth_headers,
+        json={"admin_note": "Verified"},
+    )
+    assert a1.status_code == 200, a1.text
+
+    # Second approve must be idempotent (200, same approved status, 1 period)
+    a2 = await client.post(
+        f"/api/v1/admin/dropshipping/plan-payments/{pay_id}/approve",
+        headers=auth_headers,
+        json={"admin_note": "Verified again"},
+    )
+    assert a2.status_code == 200, a2.text
+    assert a2.json()["status"] == "approved"
+
+    period_count = int(
+        await db_session.scalar(
+            select(func.count(DropshipperSubscriptionPeriod.id)).where(
+                DropshipperSubscriptionPeriod.dropshipper_id == user_id
+            )
+        )
+        or 0
+    )
+    assert period_count == 1
+
+
+
