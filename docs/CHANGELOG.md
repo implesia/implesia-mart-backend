@@ -2,6 +2,12 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **QA-FMT — Backend formatting-only cleanup (2026-12-07). Branch `fix/qa-fmt-ruff-format` → `testing`. No migration, zero behaviour change.**
+  - Applied `uv run ruff format .` using the existing locked ruff version (`0.16.10`) and `pyproject.toml` config across 84 drifted Python files so `uv run ruff format --check .` passes cleanly (`898 files already formatted`). Verified 0 AST/semantic diffs across all 84 files; all 1,132 tests (1,091 unit + 41 Postgres integration), `ruff check`, `mypy app`, and `alembic heads` (`0147`) pass unchanged.
+  - Added `.git-blame-ignore-revs` referencing the formatting commit (`3b90cb4e77d60aca44116dfdf0397d5a8162db74`) to keep `git blame` history clean.
+  - Frontend: nothing to change.
+  - Files touched: 84 reformatted `.py` files, `.git-blame-ignore-revs`, `docs/CHANGELOG.md`.
+
 - **Fix storefront page migration and add a password reset helper (2026-12-06). Branch `cursor/fix-storefront-migration-and-password-script-63b6`. Additive migration `0147`.**
   - `scripts/migrate_storefront_pages_and_links.py` inserted FAQ pages with `page_type` `faq`. `StorePageType` and check constraint `ck_store_pages_store_pages_type_valid` only allow `home`, `products`, `about`, `contact`, `policy`, and `custom`. FAQ pages now use `custom`. Dry-run validates the same set before counting a page. Each store commits in its own transaction; a failure rolls back only that store. Re-runs skip pages that already exist.
   - Added `scripts/set_user_password.py`. It reads the new plaintext from `NEW_USER_PASSWORD` (never printed), hashes it with the app bcrypt hasher, and with `--apply` updates that user, sets `is_active`, and clears lockout columns if any exist. Dry-run is the default. Success prints `updated: <email>`.

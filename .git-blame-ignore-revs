@@ -1,0 +1,4 @@
+# Formatting-only commits ignored by `git blame --ignore-revs-file .git-blame-ignore-revs` (and GitHub blame UI).
+
+# QA-FMT: apply ruff format (no behaviour change)
+3b90cb4e77d60aca44116dfdf0397d5a8162db74
