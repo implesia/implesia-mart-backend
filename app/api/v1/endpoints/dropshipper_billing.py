@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 
 from app.api.deps import (
     DbSession,
@@ -134,8 +134,11 @@ async def partner_subscribe_wallet(
     payload: SubscribeWalletRequest,
     db: DbSession,
     user: RequireApprovedDropshipper,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> EffectivePlanResponse:
-    return await dropship_subscription_service.subscribe_with_wallet(db, user, payload)
+    return await dropship_subscription_service.subscribe_with_wallet(
+        db, user, payload, idempotency_key=idempotency_key
+    )
 
 
 @partner_router.post(

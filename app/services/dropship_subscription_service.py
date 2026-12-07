@@ -26,6 +26,7 @@ from app.models.dropshipper_subscription import (
     DropshipperPlan,
     DropshipperPlanPaymentRequest,
     DropshipperSubscription,
+    DropshipperSubscriptionPeriod,
     PlanPaymentStatus,
     SubscriptionPeriodMethod,
     SubscriptionPeriodStatus,
@@ -680,14 +681,29 @@ async def _activate_subscription(
     delta = (
         timedelta(days=duration_days) if duration_days is not None else _period_delta(billing_cycle)
     )
-    period_end = now + delta
-    grace_end = period_end + timedelta(days=grace_days)
 
     sub = await db.scalar(
         select(DropshipperSubscription).where(
             DropshipperSubscription.dropshipper_id == dropshipper_id
         )
     )
+    period_start = now
+    if (
+        sub is not None
+        and sub.plan_id == plan.id
+        and sub.status in (SubscriptionStatus.ACTIVE.value, SubscriptionStatus.GRACE.value)
+        and sub.current_period_end is not None
+    ):
+        existing_end = (
+            sub.current_period_end.replace(tzinfo=UTC)
+            if sub.current_period_end.tzinfo is None
+            else sub.current_period_end
+        )
+        period_start = max(now, existing_end)
+
+    period_end = period_start + delta
+    grace_end = period_end + timedelta(days=grace_days)
+
     if sub is None:
         event_type = AccountEventType.PLAN_PURCHASED
         sub = DropshipperSubscription(
@@ -702,6 +718,11 @@ async def _activate_subscription(
         )
         db.add(sub)
     else:
+        extending_same_plan = (
+            sub.plan_id == plan.id
+            and sub.status in (SubscriptionStatus.ACTIVE.value, SubscriptionStatus.GRACE.value)
+            and period_start > now
+        )
         if sub.plan_id == plan.id:
             event_type = AccountEventType.PLAN_RENEWED
         else:
@@ -710,7 +731,8 @@ async def _activate_subscription(
         sub.billing_cycle = billing_cycle
         sub.status = SubscriptionStatus.ACTIVE.value
         sub.auto_renew = auto_renew
-        sub.current_period_start = now
+        if not extending_same_plan or sub.current_period_start is None:
+            sub.current_period_start = now
         sub.current_period_end = period_end
         sub.grace_ends_at = grace_end
         sub.warned_7d_at = None
@@ -724,13 +746,15 @@ async def _activate_subscription(
             reason="Subscription renewed or payment approved",
         )
     await db.flush()
-    return sub, event_type, now, period_end
+    return sub, event_type, period_start, period_end
 
 
 async def subscribe_with_wallet(
     db: AsyncSession,
     user: User,
     payload: SubscribeWalletRequest,
+    *,
+    idempotency_key: str | None = None,
 ) -> EffectivePlanResponse:
     await ensure_default_plans(db)
     plan = await db.get(DropshipperPlan, payload.plan_id)
@@ -748,14 +772,54 @@ async def subscribe_with_wallet(
     if profile is None:
         raise PermissionDeniedError("Approved dropshipper profile required")
 
+    client_key = (idempotency_key or "").strip()[:80] or None
     idem: str | None = None
+    if client_key is not None:
+        idem = f"sub_wallet:{user.id}:{plan.id}:{client_key}"
+        existing_tx = await db.scalar(
+            select(DropshipperWalletTransaction.id).where(
+                DropshipperWalletTransaction.dropshipper_id == user.id,
+                DropshipperWalletTransaction.idempotency_key == idem,
+            )
+        )
+        existing_period = (
+            existing_tx
+            if existing_tx is not None
+            else await db.scalar(
+                select(DropshipperSubscriptionPeriod.id).where(
+                    DropshipperSubscriptionPeriod.dropshipper_id == user.id,
+                    DropshipperSubscriptionPeriod.payment_reference == idem,
+                )
+            )
+        )
+        if existing_period is not None:
+            return await resolve_effective_plan(db, user.id)
+    else:
+        cutoff = datetime.now(UTC) - timedelta(seconds=60)
+        recent_period = await db.scalar(
+            select(DropshipperSubscriptionPeriod.id).where(
+                DropshipperSubscriptionPeriod.dropshipper_id == user.id,
+                DropshipperSubscriptionPeriod.plan_id == plan.id,
+                DropshipperSubscriptionPeriod.payment_method
+                == SubscriptionPeriodMethod.WALLET.value,
+                DropshipperSubscriptionPeriod.created_at >= cutoff,
+            )
+        )
+        if recent_period is not None:
+            raise ConflictError(
+                "A subscription purchase for this plan was just processed. Please wait a moment.",
+                code="duplicate_subscription_attempt",
+            )
+        if amount > 0:
+            idem = f"sub_wallet:{user.id}:{plan.id}:{uuid.uuid4().hex[:12]}"
+
     if amount > 0:
         if profile.available_balance < amount:
             raise UnprocessableError(
                 f"Insufficient wallet balance (available: ৳{profile.available_balance}, "
                 f"required: ৳{amount}). Top up your wallet or pay via bKash/Bangla QR."
             )
-        idem = f"sub_wallet:{user.id}:{plan.id}:{uuid.uuid4().hex[:12]}"
+        assert idem is not None
         profile.available_balance -= amount
         db.add(
             DropshipperWalletTransaction(
