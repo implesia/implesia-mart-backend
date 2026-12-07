@@ -532,6 +532,8 @@ class DropshipOrderQuoteResponse(BaseModel):
     can_place_order: bool = True
     blocked_reason: str | None = None
     fee_breakdown: DropshipFeeBreakdown | None = None
+    low_profit_warning: bool = False
+    low_profit_threshold: int | None = None
 
 
 class DropshipOrderCreateRequest(DropshipOrderQuoteRequest):
@@ -596,6 +598,8 @@ class DropshipOrderDetail(DropshipOrderSummary):
     white_label_shop_phone: str | None
     white_label_logo_url: str | None
     items: list[DropshipOrderItemRead]
+    low_profit_warning: bool = False
+    low_profit_threshold: int | None = None
 
 
 class DropshipOrderListResponse(BaseModel):
