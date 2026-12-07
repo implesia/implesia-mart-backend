@@ -1585,9 +1585,7 @@ async def _get_product_for_store(
                 await db.scalars(select(ProductVariant).where(ProductVariant.product_id == prod.id))
             ).all()
         )
-        return _to_public_product(
-            sp, prod, cat, variants, badge_mode=store.verified_badge_mode
-        )
+        return _to_public_product(sp, prod, cat, variants, badge_mode=store.verified_badge_mode)
 
     ext = await db.scalar(
         select(DropshipperExternalProduct).where(
@@ -1994,7 +1992,66 @@ async def public_create_order(
                     await db.commit()
                 elif utm_changed:
                     await db.commit()
-                if should_forward:
+
+                from app.models.order import ActivityAction, OrderActivity
+                from app.services import dropship_notification_service
+
+                pricing_hold_note = (
+                    (
+                        await db.execute(
+                            select(OrderActivity)
+                            .where(
+                                OrderActivity.order_id == imp_order.id,
+                                OrderActivity.action == ActivityAction.NOTE_CHANGED.value,
+                            )
+                            .order_by(OrderActivity.created_at.desc())
+                        )
+                    )
+                    .scalars()
+                    .first()
+                )
+                is_pricing_hold = (
+                    pricing_hold_note is not None
+                    and isinstance(pricing_hold_note.detail, dict)
+                    and pricing_hold_note.detail.get("needs_admin_review") is True
+                )
+
+                effective_guard_failure = guard_failure
+                if is_pricing_hold:
+                    effective_guard_failure = dropship_routing_service.ForwardGuardResult(
+                        ok=False,
+                        code="pricing_review_required",
+                        reason_en=(
+                            "Order price is below the wholesale, minimum selling price, or fee "
+                            "floor and requires review before forwarding."
+                        ),
+                        reason_bn=(
+                            "অর্ডারের বিক্রয় মূল্য হোলসেল, ন্যূনতম বিক্রয় মূল্য বা ফি-এর নিচে "
+                            "থাকায় অর্ডারটি রিভিউ-এর জন্য আটকে রাখা হয়েছে।"
+                        ),
+                    )
+                    shop_label = imp_order.white_label_shop_name or "Partner Store"
+                    shop_phone_label = imp_order.white_label_shop_phone or ""
+                    await dropship_notification_service.notify_admin_dropship_event(
+                        db,
+                        event_type="storefront_pricing_review",
+                        title=f"Storefront Order #{imp_order.number} needs review ({shop_label})",
+                        body=(
+                            f"Storefront order #{imp_order.number} from {shop_label} "
+                            f"was held as pending_partner because the selling price is below the "
+                            f"wholesale/minimum price or fee floor and needs review."
+                        ),
+                        telegram_lines=[
+                            f"Order: #{imp_order.number}",
+                            f"Shop: {shop_label} ({shop_phone_label})",
+                            "Status: pending_partner (needs review — pricing floor breached)",
+                        ],
+                        admin_path=f"/admin/orders/{imp_order.number}",
+                        entity_id=str(imp_order.id),
+                        background=background,
+                    )
+
+                if should_forward and imp_order.partner_fulfillment_status == "sent_to_implesia":
                     await dropship_routing_service.notify_partner_auto_forwarded(
                         db,
                         partner_user_id=owner_id,
@@ -2005,7 +2062,7 @@ async def public_create_order(
                         db,
                         partner_user_id=owner_id,
                         order=imp_order,
-                        guard_failure=guard_failure,
+                        guard_failure=effective_guard_failure,
                     )
 
         sub_numbers.append(created.number)
@@ -2040,9 +2097,7 @@ async def public_create_order(
             note=payload.note,
             delivery_zone=payload.delivery_zone,
         )
-        if any(
-            (payload.utm_source, payload.utm_medium, payload.utm_campaign, payload.utm_content)
-        ):
+        if any((payload.utm_source, payload.utm_medium, payload.utm_campaign, payload.utm_content)):
             ext_order.utm_source = payload.utm_source
             ext_order.utm_medium = payload.utm_medium
             ext_order.utm_campaign = payload.utm_campaign

@@ -996,3 +996,216 @@ async def test_a01_grace_and_expired_renewal_starts_from_now(
         )
         expected_end = before + timedelta(days=30)
         assert abs((new_end - expected_end).total_seconds()) < 10
+
+
+@pytest.mark.asyncio
+async def test_b01_storefront_held_sends_partner_pending_and_admin_review_notifications(
+    db_session: AsyncSession, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Held storefront order must NOT send auto-forwarded; sends pending_confirm + admin review."""
+    from app.models.dropshipper_store import DropshipperStore, DropshipperStoreProduct
+    from app.models.notification import CustomerNotification
+    from app.models.product import Product
+    from app.services import dropship_notification_service, dropship_routing_service
+
+    user, profile, _headers = await _seed_partner(
+        db_session, client, email="b01-notif@example.com", available_balance=1000
+    )
+    user_id = user.id
+    profile.auto_forward_orders = True
+    slug = f"b01-notif-{uuid.uuid4().hex[:6]}"
+    store = DropshipperStore(
+        dropshipper_id=user_id,
+        profile_id=profile.id,
+        slug=slug,
+        is_published=True,
+        template_id="modern_tech",
+        brand_config={"shop_name": profile.shop_name, "phone": "01700000001"},
+    )
+    db_session.add(store)
+    await db_session.flush()
+
+    prod = Product(
+        title="Notif Flask",
+        slug=f"notif-flask-{uuid.uuid4().hex[:6]}",
+        price=1500,
+        quantity=10,
+        status="available",
+        published=True,
+        allow_dropshipping=True,
+        dropship_price=1000,
+        content={},
+    )
+    db_session.add(prod)
+    await db_session.flush()
+
+    db_session.add(
+        DropshipperStoreProduct(
+            store_id=store.id,
+            product_id=prod.id,
+            selling_price=1020,
+            is_featured=True,
+        )
+    )
+    await db_session.commit()
+    prod_id = str(prod.id)
+
+    auto_fwd_calls: list[object] = []
+    pending_calls: list[dict[str, object]] = []
+    admin_calls: list[dict[str, object]] = []
+
+    orig_auto = dropship_routing_service.notify_partner_auto_forwarded
+    orig_pending = dropship_routing_service.notify_partner_pending_confirm
+    orig_admin = dropship_notification_service.notify_admin_dropship_event
+
+    async def _spy_auto(*args: object, **kwargs: object) -> None:
+        auto_fwd_calls.append(kwargs)
+        await orig_auto(*args, **kwargs)  # type: ignore[arg-type]
+
+    async def _spy_pending(*args: object, **kwargs: object) -> None:
+        pending_calls.append(dict(kwargs))
+        await orig_pending(*args, **kwargs)  # type: ignore[arg-type]
+
+    async def _spy_admin(*args: object, **kwargs: object) -> None:
+        admin_calls.append(dict(kwargs))
+        await orig_admin(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(dropship_routing_service, "notify_partner_auto_forwarded", _spy_auto)
+    monkeypatch.setattr(dropship_routing_service, "notify_partner_pending_confirm", _spy_pending)
+    monkeypatch.setattr(dropship_notification_service, "notify_admin_dropship_event", _spy_admin)
+
+    res = await client.post(
+        f"/api/v1/public/stores/{slug}/orders",
+        headers={"Idempotency-Key": f"sf-notif-{uuid.uuid4().hex}"},
+        json={
+            "customer_name": "Notif Buyer",
+            "phone": "01700000081",
+            "district": "Dhaka",
+            "area": "Uttara",
+            "address": "Sector 7, Road 10",
+            "items": [{"product_id": prod_id, "quantity": 1}],
+        },
+    )
+    assert res.status_code == 201, res.text
+    for forbidden in ("wholesale", "platform_fee", "packaging_fee", "negative_profit", "হোলসেল"):
+        assert forbidden not in res.text.lower()
+
+    assert len(auto_fwd_calls) == 0
+    assert len(pending_calls) == 1
+    gf = pending_calls[0].get("guard_failure")
+    assert gf is not None
+    assert getattr(gf, "code", None) == "pricing_review_required"
+
+    assert len(admin_calls) == 1
+    assert "needs review" in str(admin_calls[0].get("title", "")).lower()
+    assert "needs review" in str(admin_calls[0].get("body", "")).lower()
+
+    notifs = (
+        await db_session.scalars(
+            select(CustomerNotification).where(CustomerNotification.user_id == user_id)
+        )
+    ).all()
+    assert any(
+        n.type == "dropshipper_order_action"
+        and ("held" in n.title.lower() or "আটকে আছে" in n.title)
+        for n in notifs
+    )
+    assert not any("auto-forwarded" in n.title.lower() or "স্বয়ংক্রিয়ভাবে" in n.title for n in notifs)
+
+
+@pytest.mark.asyncio
+async def test_b01_storefront_below_min_sell_price_with_positive_profit_held(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """Below product.min_sell_price with profit >= 0: partner gets 422; storefront 201 + held."""
+    from app.models.dropshipper_store import DropshipperStore, DropshipperStoreProduct
+    from app.models.order import Order, OrderActivity
+    from app.models.product import Product
+
+    user, profile, headers = await _seed_partner(
+        db_session, client, email="b01-minsell@example.com", available_balance=1000
+    )
+    user_id = user.id
+    profile.auto_forward_orders = True
+    slug = f"b01-minsell-{uuid.uuid4().hex[:6]}"
+    store = DropshipperStore(
+        dropshipper_id=user_id,
+        profile_id=profile.id,
+        slug=slug,
+        is_published=True,
+        template_id="modern_tech",
+        brand_config={"shop_name": profile.shop_name, "phone": "01700000001"},
+    )
+    db_session.add(store)
+    await db_session.flush()
+
+    # Wholesale=1000, fees=50+20=70, min_sell_price=1300.
+    # Selling at 1200 gives profit=+130 (>= 0) but violates min_sell_price (1300).
+    prod = Product(
+        title="MinSell Watch",
+        slug=f"minsell-watch-{uuid.uuid4().hex[:6]}",
+        price=1800,
+        quantity=10,
+        status="available",
+        published=True,
+        allow_dropshipping=True,
+        dropship_price=1000,
+        min_sell_price=1300,
+        content={},
+    )
+    db_session.add(prod)
+    await db_session.flush()
+
+    db_session.add(
+        DropshipperStoreProduct(
+            store_id=store.id,
+            product_id=prod.id,
+            selling_price=1200,
+            is_featured=True,
+        )
+    )
+    await db_session.commit()
+    prod_id = str(prod.id)
+
+    # Partner flow still rejects 1200 (< min_sell_price 1300) with 422
+    q_partner = await client.post(
+        "/api/v1/dropshipper/orders/quote",
+        headers=headers,
+        json={
+            "district": "Dhaka",
+            "area": "Banani",
+            "items": [{"product_id": prod_id, "quantity": 1, "selling_price": 1200}],
+        },
+    )
+    assert q_partner.status_code == 422, q_partner.text
+
+    # Storefront checkout accepts with 201 and holds as pending_partner (never auto-forwards)
+    res = await client.post(
+        f"/api/v1/public/stores/{slug}/orders",
+        headers={"Idempotency-Key": f"sf-minsell-{uuid.uuid4().hex}"},
+        json={
+            "customer_name": "MinSell Buyer",
+            "phone": "01700000082",
+            "district": "Dhaka",
+            "area": "Banani",
+            "address": "House 5, Road 11",
+            "items": [{"product_id": prod_id, "quantity": 1}],
+        },
+    )
+    assert res.status_code == 201, res.text
+    body = res.json()
+    order = await db_session.scalar(select(Order).where(Order.number == body["order_number"]))
+    assert order is not None
+    assert order.dropship_profit_amount == 130
+    assert order.partner_fulfillment_status == "pending_partner"
+    assert order.sent_to_implesia_at is None
+
+    activities = (
+        await db_session.scalars(select(OrderActivity).where(OrderActivity.order_id == order.id))
+    ).all()
+    assert any(
+        isinstance(a.detail, dict)
+        and a.detail.get("needs_admin_review") is True
+        and "below_min_sell_price" in (a.detail.get("reasons") or [])
+        for a in activities
+    )

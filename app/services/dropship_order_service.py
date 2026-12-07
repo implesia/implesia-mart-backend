@@ -432,13 +432,30 @@ async def create_order_with_meta(
         reject_negative_profit=not is_storefront_auto,
     )
 
-    storefront_negative_profit = is_storefront_auto and quote.profit_amount < 0
-    if storefront_negative_profit:
+    below_wholesale = any(line.selling_price < line.wholesale_price for line in validated)
+    below_min_sell = any(
+        line.product.min_sell_price is not None and line.selling_price < line.product.min_sell_price
+        for line in validated
+    )
+    negative_profit = quote.profit_amount < 0
+    storefront_pricing_hold = is_storefront_auto and (
+        negative_profit or below_wholesale or below_min_sell
+    )
+    pricing_hold_reasons: list[str] = []
+    if negative_profit:
+        pricing_hold_reasons.append("negative_profit")
+    if below_wholesale:
+        pricing_hold_reasons.append("below_wholesale")
+    if below_min_sell:
+        pricing_hold_reasons.append("below_min_sell_price")
+
+    if storefront_pricing_hold:
         logger.warning(
-            "dropship_storefront_negative_profit_order dropshipper_id=%s shop=%s "
+            "dropship_storefront_pricing_hold_order dropshipper_id=%s shop=%s reasons=%s "
             "profit=%s subtotal=%s wholesale=%s platform_fee=%s",
             user.id,
             profile.shop_name,
+            ",".join(pricing_hold_reasons),
             quote.profit_amount,
             quote.customer_subtotal,
             quote.wholesale_total,
@@ -555,9 +572,12 @@ async def create_order_with_meta(
     if sent_now and initial_forwarded_source:
         activity_detail["forwarded_by"] = initial_forwarded_source
         activity_detail["forwarded_at"] = now.isoformat()
-    if storefront_negative_profit:
+    if storefront_pricing_hold:
         activity_detail["needs_admin_review"] = True
-        activity_detail["negative_profit_hold"] = True
+        activity_detail["pricing_hold"] = True
+        activity_detail["pricing_hold_reasons"] = pricing_hold_reasons
+        if negative_profit:
+            activity_detail["negative_profit_hold"] = True
 
     order_service.log_activity(
         db,
@@ -567,19 +587,20 @@ async def create_order_with_meta(
         f"Dropship order placed by {profile.shop_name}",
         activity_detail,
     )
-    if storefront_negative_profit:
+    if storefront_pricing_hold:
         order_service.log_activity(
             db,
             order.id,
             None,
             ActivityAction.NOTE_CHANGED,
             (
-                "Storefront order accepted below wholesale+fee floor; "
+                "Storefront order accepted below pricing floor; "
                 "held as pending_partner for partner/admin review"
             ),
             {
                 "needs_admin_review": True,
-                "reason": "negative_profit_storefront",
+                "reason": ",".join(pricing_hold_reasons),
+                "reasons": pricing_hold_reasons,
                 "profit_amount": quote.profit_amount,
                 "wholesale_total": quote.wholesale_total,
                 "platform_fee": quote.platform_fee,
