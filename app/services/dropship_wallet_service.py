@@ -365,7 +365,19 @@ async def on_dropship_order_delivered(db: AsyncSession, order: Order) -> bool:
         return False
 
     settings = await _get_settings(db)
-    profit = int(order.dropship_profit_amount or 0)
+    raw_profit = int(order.dropship_profit_amount or 0)
+    if raw_profit < 0:
+        import structlog
+
+        structlog.get_logger(__name__).warning(
+            "dropship_negative_profit_clamped",
+            order_id=str(order.id),
+            order_number=order.number,
+            raw_profit=raw_profit,
+        )
+        profit = 0
+    else:
+        profit = raw_profit
     delivered_at = _utc_aware(order.delivered_at) if order.delivered_at else datetime.now(UTC)
     unlock_at = delivered_at + timedelta(days=settings.payout_unlock_days)
 

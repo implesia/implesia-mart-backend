@@ -274,12 +274,20 @@ async def _validate_items_and_compute(
     )
     shipping = breakdown.total_fee
     weight_surcharge = breakdown.extra_weight_fee
-    platform_fee = (
-        int(round(wholesale_total * settings.platform_fee_percent / 100))
-        + settings.packaging_fee_flat
-    )
+    platform_fee_only = int(round(wholesale_total * settings.platform_fee_percent / 100))
+    packaging_fee = int(settings.packaging_fee_flat)
+    platform_fee = platform_fee_only + packaging_fee
+    min_selling_price = wholesale_total + platform_fee
     customer_total = customer_subtotal + shipping
     profit_amount = customer_subtotal - wholesale_total - platform_fee
+
+    if profit_amount < 0:
+        raise UnprocessableError(
+            f"বিক্রয় মূল্য কমপক্ষে ৳{min_selling_price} হতে হবে (হোলসেল + ফি), "
+            f"নাহলে প্রফিট নেগেটিভ হয়। / Selling price must be at least ৳{min_selling_price} "
+            f"(wholesale + fees) so profit is not negative.",
+            code="negative_profit",
+        )
 
     # Check soft warnings for quote UI
     blocked_reason: str | None = None
@@ -298,6 +306,8 @@ async def _validate_items_and_compute(
                 f"{settings.new_seller_max_active_orders} active orders)."
             )
 
+    from app.schemas.dropshipping import DropshipFeeBreakdown
+
     quote = DropshipOrderQuoteResponse(
         lines=quote_lines,
         delivery_zone=zone,
@@ -311,6 +321,11 @@ async def _validate_items_and_compute(
         profit_amount=profit_amount,
         can_place_order=blocked_reason is None,
         blocked_reason=blocked_reason,
+        fee_breakdown=DropshipFeeBreakdown(
+            platform_fee=platform_fee_only,
+            packaging_fee=packaging_fee,
+            min_selling_price=min_selling_price,
+        ),
     )
     return validated, quote
 

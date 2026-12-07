@@ -475,4 +475,126 @@ async def test_a16_admin_approve_plan_payment_is_idempotent(
     assert period_count == 1
 
 
+@pytest.mark.asyncio
+async def test_b01_negative_profit_rejected_on_quote_and_order(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    from app.models.order import Order
+    from app.models.product import Product
+
+    user, _profile, headers = await _seed_partner(
+        db_session, client, email="b01-neg@example.com", available_balance=1000
+    )
+    user_id = user.id
+    prod = Product(
+        title="B01 Kettle",
+        slug=f"b01-kettle-{uuid.uuid4().hex[:6]}",
+        price=1500,
+        quantity=10,
+        status="available",
+        published=True,
+        allow_dropshipping=True,
+        dropship_price=1000,
+        content={},
+    )
+    db_session.add(prod)
+    await db_session.commit()
+    prod_id = str(prod.id)
+
+    # Selling = wholesale (1000) -> fees = 5% (50) + packaging (20) = 70 -> profit = -70 -> 422
+    q_neg = await client.post(
+        "/api/v1/dropshipper/orders/quote",
+        headers=headers,
+        json={
+            "district": "Dhaka",
+            "area": "Dhanmondi",
+            "items": [{"product_id": prod_id, "quantity": 1, "selling_price": 1000}],
+        },
+    )
+    assert q_neg.status_code == 422, q_neg.text
+    assert q_neg.json()["error"]["code"] == "negative_profit"
+    assert "1070" in q_neg.json()["error"]["message"]
+
+    o_neg = await client.post(
+        "/api/v1/dropshipper/orders",
+        headers={**headers, "Idempotency-Key": f"b01-neg-{uuid.uuid4().hex}"},
+        json={
+            "customer_name": "Test Buyer",
+            "phone": "01700000099",
+            "district": "Dhaka",
+            "area": "Dhanmondi",
+            "address": "House 1, Road 2",
+            "items": [{"product_id": prod_id, "quantity": 1, "selling_price": 1000}],
+        },
+    )
+    assert o_neg.status_code == 422, o_neg.text
+    assert o_neg.json()["error"]["code"] == "negative_profit"
+    order_count = int(
+        await db_session.scalar(select(func.count(Order.id)).where(Order.dropshipper_id == user_id))
+        or 0
+    )
+    assert order_count == 0
+
+    # Valid selling price (1100) -> profit 30 + fee_breakdown present
+    q_ok = await client.post(
+        "/api/v1/dropshipper/orders/quote",
+        headers=headers,
+        json={
+            "district": "Dhaka",
+            "area": "Dhanmondi",
+            "items": [{"product_id": prod_id, "quantity": 1, "selling_price": 1100}],
+        },
+    )
+    assert q_ok.status_code == 200, q_ok.text
+    data = q_ok.json()
+    assert data["profit_amount"] == 30
+    assert data["fee_breakdown"] == {
+        "platform_fee": 50,
+        "packaging_fee": 20,
+        "min_selling_price": 1070,
+    }
+
+
+@pytest.mark.asyncio
+async def test_b01_delivered_credit_clamps_negative_profit(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    from app.models.order import Order, OrderStatus
+    from app.services import dropship_wallet_service
+
+    user, _profile, _headers = await _seed_partner(
+        db_session, client, email="b01-clamp@example.com", available_balance=1000
+    )
+    user_id = user.id
+    order = Order(
+        number=f"IM-B01{uuid.uuid4().hex[:5].upper()}",
+        source="direct",
+        delivery_zone="inside_dhaka",
+        status=OrderStatus.DELIVERED.value,
+        dropshipper_id=user_id,
+        dropship_profit_amount=-70,
+        customer_name="Buyer",
+        phone="01700000098",
+        district="Dhaka",
+        area="Dhanmondi",
+        address="House 1",
+        subtotal=1000,
+        shipping=60,
+        total=1060,
+        delivered_at=datetime.now(UTC),
+    )
+    db_session.add(order)
+    await db_session.flush()
+
+    await dropship_wallet_service.on_dropship_order_delivered(db_session, order)
+    await db_session.commit()
+
+    profile = await db_session.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == user_id)
+    )
+    assert profile is not None
+    assert profile.pending_balance == 0
+
+
+
 

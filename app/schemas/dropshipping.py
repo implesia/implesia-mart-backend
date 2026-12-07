@@ -512,6 +512,12 @@ class DropshipOrderQuoteLine(BaseModel):
     weight_grams: int
 
 
+class DropshipFeeBreakdown(BaseModel):
+    platform_fee: int
+    packaging_fee: int
+    min_selling_price: int
+
+
 class DropshipOrderQuoteResponse(BaseModel):
     lines: list[DropshipOrderQuoteLine]
     delivery_zone: str
@@ -525,6 +531,7 @@ class DropshipOrderQuoteResponse(BaseModel):
     profit_amount: int
     can_place_order: bool = True
     blocked_reason: str | None = None
+    fee_breakdown: DropshipFeeBreakdown | None = None
 
 
 class DropshipOrderCreateRequest(DropshipOrderQuoteRequest):
