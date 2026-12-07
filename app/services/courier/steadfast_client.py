@@ -356,9 +356,7 @@ class SteadfastClient:
                 if isinstance(data, list):
                     results.extend(item for item in data if isinstance(item, dict))
                 elif isinstance(body.get("consignments"), list):
-                    results.extend(
-                        item for item in body["consignments"] if isinstance(item, dict)
-                    )
+                    results.extend(item for item in body["consignments"] if isinstance(item, dict))
                 else:
                     raise SteadfastUpstreamError(
                         "Unexpected response from Steadfast bulk-order/extended",
@@ -480,9 +478,7 @@ class SteadfastClient:
                 return cached, True
         body = await self._request("GET", "/parcel_states")
         result = body if isinstance(body, dict) else {"data": body}
-        await redis_client.set_json(
-            _PARCEL_STATES_CACHE_KEY, result, ttl_seconds=CACHE_TTL_SECONDS
-        )
+        await redis_client.set_json(_PARCEL_STATES_CACHE_KEY, result, ttl_seconds=CACHE_TTL_SECONDS)
         return result, False
 
     async def get_parcels_in_state(self, state: str, *, page: int = 1) -> dict[str, Any]:

@@ -545,4 +545,3 @@ async def test_admin_can_manage_partner_custom_domains(
     )
     assert removed.status_code == 200
     assert removed.json() == {"removed": True}
-

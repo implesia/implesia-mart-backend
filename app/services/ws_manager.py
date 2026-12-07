@@ -95,9 +95,7 @@ class WSConnectionManager:
     def set_session_factory(self, factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = factory
 
-    def set_conversation_access_checker(
-        self, checker: ConversationAccessChecker | None
-    ) -> None:
+    def set_conversation_access_checker(self, checker: ConversationAccessChecker | None) -> None:
         """Allow messaging modules (Phase 19+) to plug in conversation ownership checks."""
         self._conversation_access_checker = checker
 
@@ -425,9 +423,7 @@ class WSConnectionManager:
 
         if event_type == "ping":
             await redis_client.set_presence(conn.user_id, ttl_seconds=self.presence_ttl_seconds)
-            await conn.websocket.send_json(
-                {"type": "pong", "ts": datetime.now(UTC).isoformat()}
-            )
+            await conn.websocket.send_json({"type": "pong", "ts": datetime.now(UTC).isoformat()})
             return True
 
         if event_type == "typing":

@@ -18,8 +18,6 @@ async def read_delivery_rates(db: DbSession) -> Response:
 
 
 @router.get("/locations", response_model=DeliveryLocationsResponse)
-async def read_delivery_locations(
-    response: Response, db: DbSession
-) -> DeliveryLocationsResponse:
+async def read_delivery_locations(response: Response, db: DbSession) -> DeliveryLocationsResponse:
     response.headers["Cache-Control"] = "public, max-age=300"
     return await steadfast_service.get_public_delivery_locations(db)

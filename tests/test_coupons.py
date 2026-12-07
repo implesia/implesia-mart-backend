@@ -39,9 +39,7 @@ def _coupon_body(**overrides: object) -> dict:
     return body
 
 
-async def _coupon(
-    client: AsyncClient, headers: dict[str, str], **overrides: object
-) -> dict:
+async def _coupon(client: AsyncClient, headers: dict[str, str], **overrides: object) -> dict:
     response = await client.post(ADMIN, headers=headers, json=_coupon_body(**overrides))
     assert response.status_code == 201, response.text
     return response.json()
@@ -92,9 +90,7 @@ def _error(response) -> tuple[str, str]:
 def test_discount_math_caps_percent_and_fixed() -> None:
     percent = Coupon(code="P", discount_type="percent", value=Decimal("10.5"))
     assert discount_amount(percent, 1000) == 105
-    capped = Coupon(
-        code="C", discount_type="percent", value=Decimal("50"), max_discount=120
-    )
+    capped = Coupon(code="C", discount_type="percent", value=Decimal("50"), max_discount=120)
     assert discount_amount(capped, 1000) == 120
     fixed = Coupon(code="F", discount_type="fixed", value=Decimal("5000"))
     assert discount_amount(fixed, 1000) == 1000
@@ -333,9 +329,7 @@ async def test_limits_first_order_and_cancel_restores_the_use(
     assert _error(repeat)[0] == "coupon_phone_limit"
     other = await _place(client, product["id"], coupon_code="PHONE1", phone="01710000005")
     assert other.status_code == 201, other.text
-    preview = await _quote(
-        client, product["id"], coupon_code="PHONE1", phone="01710000004"
-    )
+    preview = await _quote(client, product["id"], coupon_code="PHONE1", phone="01710000004")
     assert preview["coupon"]["error_code"] == "coupon_phone_limit"
     assert preview["coupon"]["valid"] is False
 
@@ -349,16 +343,12 @@ async def test_limits_first_order_and_cancel_restores_the_use(
     assert fresh.status_code == 201, fresh.text
     quiet = await _quote(client, product["id"], coupon_code="FIRST")
     assert quiet["coupon"]["valid"] is True
-    known = await _quote(
-        client, product["id"], coupon_code="FIRST", phone="01710000006"
-    )
+    known = await _quote(client, product["id"], coupon_code="FIRST", phone="01710000006")
     assert known["coupon"]["error_code"] == "coupon_first_order_only"
 
     dropped = await _place(client, product["id"], phone="01710000008")
     await _move(client, auth_headers, dropped.json()["id"], "cancelled")
-    after_cancel = await _place(
-        client, product["id"], coupon_code="FIRST", phone="01710000008"
-    )
+    after_cancel = await _place(client, product["id"], coupon_code="FIRST", phone="01710000008")
     assert after_cancel.status_code == 201, after_cancel.text
 
 
@@ -653,9 +643,7 @@ async def test_reports_are_net_of_the_coupon_and_export(
     trend = await client.get("/api/v1/admin/reports/trend", headers=auth_headers, params=params)
     assert trend.json()["points"][-1]["net_sales"] == 1540
 
-    coupons = await client.get(
-        "/api/v1/admin/reports/coupons", headers=auth_headers, params=params
-    )
+    coupons = await client.get("/api/v1/admin/reports/coupons", headers=auth_headers, params=params)
     assert coupons.status_code == 200, coupons.text
     report = coupons.json()
     assert report["filters"]["channel_applies"] is False

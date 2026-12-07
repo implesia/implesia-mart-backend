@@ -87,9 +87,7 @@ class _DispatchRecorder:
         monkeypatch.setattr(telegram_notify, "schedule_dropship_admin_alert", _fake_schedule_tg)
         monkeypatch.setattr(push_service, "is_configured", lambda: True)
 
-        def _fake_push(
-            _bg: Any, user_ids: Any, scope: str, payload: dict[str, Any]
-        ) -> None:
+        def _fake_push(_bg: Any, user_ids: Any, scope: str, payload: dict[str, Any]) -> None:
             self.pushes.append(
                 {"user_ids": [str(u) for u in user_ids], "scope": scope, "payload": payload}
             )
@@ -360,9 +358,7 @@ async def test_preferences_order_status_incomplete_rto_and_retail_isolation(
 
     ds = await db_session.scalar(select(DropshippingSettings).limit(1))
     if ds is None:
-        ds = DropshippingSettings(
-            enabled=True, negative_wallet_limit=-500, rto_fixed_fee=120
-        )
+        ds = DropshippingSettings(enabled=True, negative_wallet_limit=-500, rto_fixed_fee=120)
         db_session.add(ds)
     else:
         ds.enabled = True

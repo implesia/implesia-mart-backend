@@ -12,10 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 pytestmark = pytest.mark.postgres
 
 MIGRATION = (
-    Path(__file__).parents[2]
-    / "alembic"
-    / "versions"
-    / "0105_product_supplier_and_variant_cost.py"
+    Path(__file__).parents[2] / "alembic" / "versions" / "0105_product_supplier_and_variant_cost.py"
 )
 
 

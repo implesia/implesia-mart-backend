@@ -133,6 +133,7 @@ async def book_order(
         if payload.cod_amount_override is not None
         else _order_cod_amount(order)
     )
+
     def _steadfast_note(ord_row: Order, override: str | None) -> str:
         base = (override if override is not None else (ord_row.notes or "")).strip()
         shop = (ord_row.white_label_shop_name or "").strip() if ord_row.dropshipper_id else ""
@@ -292,9 +293,11 @@ async def bulk_book_orders(
 
             item_status = str(item.get("status") or "").lower()
             item_errors = item.get("errors")
-            has_error = item_status in {"error", "failed", "400", "422"} or (
-                isinstance(item_errors, dict) and bool(item_errors)
-            ) or (isinstance(item_errors, list) and bool(item_errors))
+            has_error = (
+                item_status in {"error", "failed", "400", "422"}
+                or (isinstance(item_errors, dict) and bool(item_errors))
+                or (isinstance(item_errors, list) and bool(item_errors))
+            )
 
             consignment_id = _str_or_none(item.get("consignment_id"))
             tracking_code = _str_or_none(item.get("tracking_code")) or ""
@@ -621,9 +624,7 @@ async def sync_locations(
     raw_rows = await client.get_police_stations()
     pairs: set[tuple[str, str]] = set()
     for row in raw_rows:
-        district = _str_or_none(
-            row.get("district") or row.get("district_name") or row.get("city")
-        )
+        district = _str_or_none(row.get("district") or row.get("district_name") or row.get("city"))
         ps = _str_or_none(
             row.get("police_station")
             or row.get("police_station_name")

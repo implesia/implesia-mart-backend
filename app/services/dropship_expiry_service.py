@@ -664,8 +664,7 @@ async def run_pending_partner_orders_job(
                         "has been automatically cancelled. Stock and coupon (if any) were restored."
                     ),
                     title_bn=(
-                        f"অর্ডার #{order_number} স্বয়ংক্রিয়ভাবে বাতিল হয়েছে "
-                        f"({cancel_hours} ঘণ্টা অতিক্রান্ত)"
+                        f"অর্ডার #{order_number} স্বয়ংক্রিয়ভাবে বাতিল হয়েছে ({cancel_hours} ঘণ্টা অতিক্রান্ত)"
                     ),
                     message_bn=(
                         f"অর্ডার #{order_number} {cancel_hours} ঘণ্টার মধ্যে কনফার্ম না হওয়ায় "

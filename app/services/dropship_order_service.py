@@ -148,9 +148,7 @@ async def _validate_items_and_compute(
         raise PermissionDeniedError("Only approved dropshippers can quote or place orders")
 
     product_ids = list({item.product_id for item in payload.items})
-    products_list = (
-        await db.scalars(select(Product).where(Product.id.in_(product_ids)))
-    ).all()
+    products_list = (await db.scalars(select(Product).where(Product.id.in_(product_ids)))).all()
     products_by_id = {p.id: p for p in products_list}
 
     variants_list = (
@@ -269,9 +267,7 @@ async def _validate_items_and_compute(
     if not available:
         raise UnprocessableError("Delivery is not available for this location")
 
-    breakdown = delivery_service.calculate_weight_shipping(
-        zone, total_weight_grams, rates
-    )
+    breakdown = delivery_service.calculate_weight_shipping(zone, total_weight_grams, rates)
     shipping = breakdown.total_fee
     weight_surcharge = breakdown.extra_weight_fee
     platform_fee = (
@@ -332,9 +328,7 @@ async def quote_order(
     return quote
 
 
-async def _load_dropship_order(
-    db: AsyncSession, order_id: uuid.UUID
-) -> Order:
+async def _load_dropship_order(db: AsyncSession, order_id: uuid.UUID) -> Order:
     order = (
         await db.execute(
             select(Order).options(selectinload(Order.items)).where(Order.id == order_id)
@@ -611,9 +605,7 @@ async def list_orders(
     )
 
 
-async def get_order(
-    db: AsyncSession, user: User, order_number: str
-) -> DropshipOrderDetail:
+async def get_order(db: AsyncSession, user: User, order_number: str) -> DropshipOrderDetail:
     order = (
         await db.execute(
             select(Order)

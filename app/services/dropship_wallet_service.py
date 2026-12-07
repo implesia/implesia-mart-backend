@@ -637,8 +637,7 @@ async def create_payout_request(
             code="payout_account_not_verified",
         )
     if (
-        payload.payout_method is not None
-        and payload.payout_method.value != profile.payout_method
+        payload.payout_method is not None and payload.payout_method.value != profile.payout_method
     ) or (
         payload.payout_account_number is not None
         and payload.payout_account_number.strip() != profile.payout_account_number.strip()
@@ -695,9 +694,7 @@ async def create_payout_request(
     bank_name = profile.bank_name
     bank_branch = profile.bank_branch
     masked_acc = dropship_payout_schedule_service.mask_payout_account(account_number)
-    sched = dropship_payout_schedule_service.compute_next_payout_schedule(
-        settings, now=current_utc
-    )
+    sched = dropship_payout_schedule_service.compute_next_payout_schedule(settings, now=current_utc)
 
     payout = DropshipperPayoutRequest(
         dropshipper_id=user.id,
@@ -1807,4 +1804,3 @@ async def reconcile_all_wallets(
         mismatches_count=len(mismatches),
         mismatches=mismatches,
     )
-

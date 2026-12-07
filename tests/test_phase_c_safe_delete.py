@@ -107,9 +107,7 @@ async def test_phase_c_rbac_blocks_editor_and_viewer(
 
     sup = await _create_supplier(client, auth_headers, "RBAC Supplier")
     prod = await _create_product(client, auth_headers, title="RBAC Item", supplier_id=sup["id"])
-    badge_res = await client.post(
-        ADMIN_BADGES, headers=auth_headers, json={"name": "RBAC Badge"}
-    )
+    badge_res = await client.post(ADMIN_BADGES, headers=auth_headers, json={"name": "RBAC Badge"})
     assert badge_res.status_code == 201, badge_res.text
     badge = badge_res.json()
 
@@ -552,9 +550,7 @@ async def test_supplier_delete_impact_merge_archive_and_hard_delete(
     assert archived.json()["mode"] == "archive"
     assert archived.json()["unlinked_products_count"] == 1
 
-    arch_sup_row = await db_session.get(
-        Supplier, uuid.UUID(sup_arch["id"]), populate_existing=True
-    )
+    arch_sup_row = await db_session.get(Supplier, uuid.UUID(sup_arch["id"]), populate_existing=True)
     assert arch_sup_row is not None and arch_sup_row.is_deleted is True
     arch_purch = await db_session.get(Purchase, uuid.UUID(purch_arch["id"]), populate_existing=True)
     assert arch_purch is not None and str(arch_purch.supplier_id) == sup_arch["id"]

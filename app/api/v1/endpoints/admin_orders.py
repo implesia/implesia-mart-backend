@@ -47,9 +47,7 @@ from app.services.order_risk_service import (
 
 # The new-order feed stays open to a viewer with orders read_only.
 # The rest of this router treats that same grant as not enough (see deps).
-_OrdersFeed = Annotated[
-    User, Depends(require_module_access("orders", "read", viewer_read=True))
-]
+_OrdersFeed = Annotated[User, Depends(require_module_access("orders", "read", viewer_read=True))]
 _OrdersWrite = Annotated[User, Depends(require_module_access("orders", "write"))]
 _AuditDeleteFull = Annotated[User, Depends(require_module_access("audit_deletes", "full"))]
 

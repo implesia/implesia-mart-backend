@@ -218,9 +218,7 @@ def map_order_status_to_timeline(
     return key, bn, en, steps
 
 
-_GENERIC_NOT_FOUND = (
-    "অর্ডারটি খুঁজে পাওয়া যায়নি। অর্ডার নম্বর এবং ফোন নম্বর সঠিকভাবে দিন।"
-)
+_GENERIC_NOT_FOUND = "অর্ডারটি খুঁজে পাওয়া যায়নি। অর্ডার নম্বর এবং ফোন নম্বর সঠিকভাবে দিন।"
 
 
 async def lookup_public_store_order_tracking(

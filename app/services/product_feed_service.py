@@ -75,9 +75,9 @@ async def generate_product_feed_xml(
     channel = ET.SubElement(rss, "channel")
     ET.SubElement(channel, "title").text = "Implesia Mart Product Feed"
     ET.SubElement(channel, "link").text = clean_site
-    ET.SubElement(channel, "description").text = (
-        "Published in-stock electronics and gadgets from Implesia Mart Bangladesh"
-    )
+    ET.SubElement(
+        channel, "description"
+    ).text = "Published in-stock electronics and gadgets from Implesia Mart Bangladesh"
 
     g_ns = "{http://base.google.com/ns/1.0}"
     for p in products:
@@ -109,9 +109,7 @@ async def generate_product_feed_xml(
             if price_el is not None:
                 price_el.text = f"{int(p.compare_at_price)}.00 BDT"
 
-    xml_str = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(
-        rss, encoding="unicode"
-    )
+    xml_str = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(rss, encoding="unicode")
     if use_cache:
         await redis_client.set_str(FEED_CACHE_KEY, xml_str, ttl_seconds=FEED_CACHE_TTL_SECONDS)
     return xml_str

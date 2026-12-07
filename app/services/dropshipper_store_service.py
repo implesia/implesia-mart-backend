@@ -1585,9 +1585,7 @@ async def _get_product_for_store(
                 await db.scalars(select(ProductVariant).where(ProductVariant.product_id == prod.id))
             ).all()
         )
-        return _to_public_product(
-            sp, prod, cat, variants, badge_mode=store.verified_badge_mode
-        )
+        return _to_public_product(sp, prod, cat, variants, badge_mode=store.verified_badge_mode)
 
     ext = await db.scalar(
         select(DropshipperExternalProduct).where(
@@ -2040,9 +2038,7 @@ async def public_create_order(
             note=payload.note,
             delivery_zone=payload.delivery_zone,
         )
-        if any(
-            (payload.utm_source, payload.utm_medium, payload.utm_campaign, payload.utm_content)
-        ):
+        if any((payload.utm_source, payload.utm_medium, payload.utm_campaign, payload.utm_content)):
             ext_order.utm_source = payload.utm_source
             ext_order.utm_medium = payload.utm_medium
             ext_order.utm_campaign = payload.utm_campaign

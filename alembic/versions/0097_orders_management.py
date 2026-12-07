@@ -40,35 +40,34 @@ depends_on: str | Sequence[str] | None = None
 _STATUS_SQL = (
     "status IN ('new', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled', 'returned')"
 )
-_OLD_STATUS_SQL = (
-    "status IN ('new', 'confirmed', 'shipped', 'delivered', 'cancelled', 'returned')"
-)
-_PAYMENT_SQL = (
-    "payment_method IN ('cod', 'bangla_qr', 'cash', 'bkash', 'nagad', 'card', 'due')"
-)
+_OLD_STATUS_SQL = "status IN ('new', 'confirmed', 'shipped', 'delivered', 'cancelled', 'returned')"
+_PAYMENT_SQL = "payment_method IN ('cod', 'bangla_qr', 'cash', 'bkash', 'nagad', 'card', 'due')"
 _OLD_PAYMENT_SQL = "payment_method IN ('cod', 'bangla_qr')"
 
 
 def _checks(table: str, needle: str) -> list[str]:
     # Postgres stores `IN (...)` as `= ANY (ARRAY[...])`, so match a value
     # that only this check contains.
-    rows = op.get_bind().execute(
-        sa.text(
-            "SELECT con.conname FROM pg_constraint con "
-            "JOIN pg_class rel ON rel.oid = con.conrelid "
-            "WHERE rel.relname = :table AND con.contype = 'c' "
-            "AND pg_get_constraintdef(con.oid) ILIKE :needle"
-        ),
-        {"table": table, "needle": f"%{needle}%"},
-    ).fetchall()
+    rows = (
+        op.get_bind()
+        .execute(
+            sa.text(
+                "SELECT con.conname FROM pg_constraint con "
+                "JOIN pg_class rel ON rel.oid = con.conrelid "
+                "WHERE rel.relname = :table AND con.contype = 'c' "
+                "AND pg_get_constraintdef(con.oid) ILIKE :needle"
+            ),
+            {"table": table, "needle": f"%{needle}%"},
+        )
+        .fetchall()
+    )
     return [row[0] for row in rows]
 
 
 def _drop_if_present(table: str, name: str) -> None:
     found = op.get_bind().scalar(
         sa.text(
-            "SELECT 1 FROM pg_constraint "
-            "WHERE conrelid = (:table)::regclass AND conname = :name"
+            "SELECT 1 FROM pg_constraint WHERE conrelid = (:table)::regclass AND conname = :name"
         ),
         {"table": table, "name": name},
     )
@@ -91,9 +90,7 @@ def upgrade() -> None:
     )
     op.add_column(
         "orders",
-        sa.Column(
-            "call_status", sa.String(length=16), nullable=False, server_default="not_called"
-        ),
+        sa.Column("call_status", sa.String(length=16), nullable=False, server_default="not_called"),
     )
     op.add_column(
         "orders",
@@ -121,9 +118,7 @@ def upgrade() -> None:
     op.create_check_constraint(
         op.f("ck_orders_manual_discount_non_negative"), "orders", "manual_discount >= 0"
     )
-    op.create_check_constraint(
-        op.f("ck_orders_paid_non_negative"), "orders", "paid_amount >= 0"
-    )
+    op.create_check_constraint(op.f("ck_orders_paid_non_negative"), "orders", "paid_amount >= 0")
     op.create_table(
         "order_activities",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -181,10 +176,7 @@ def downgrade() -> None:
             f"{packed} order(s) are packed; downgrading would break the status check."
         )
     other = bind.scalar(
-        sa.text(
-            "SELECT count(*) FROM orders "
-            "WHERE payment_method NOT IN ('cod', 'bangla_qr')"
-        )
+        sa.text("SELECT count(*) FROM orders WHERE payment_method NOT IN ('cod', 'bangla_qr')")
     )
     if other:
         raise RuntimeError(

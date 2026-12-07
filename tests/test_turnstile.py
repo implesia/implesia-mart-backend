@@ -284,11 +284,7 @@ async def test_production_without_the_secret_fails_closed(
     assert logs == [
         (
             "turnstile_not_configured",
-            {
-                "detail": (
-                    "TURNSTILE_SECRET_KEY is unset; refusing public checkout in production"
-                )
-            },
+            {"detail": ("TURNSTILE_SECRET_KEY is unset; refusing public checkout in production")},
         )
     ]
     assert _TOKEN not in repr(logs)

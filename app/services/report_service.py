@@ -438,9 +438,7 @@ def _effective_line_total_expr(dialect: str) -> Any:
         (Order.dropshipper_id.is_(None), cast(OrderItem.line_total, num)),
         (
             Order.subtotal > 0,
-            cast(OrderItem.line_total, num)
-            * cast(dropship_net, num)
-            / cast(Order.subtotal, num),
+            cast(OrderItem.line_total, num) * cast(dropship_net, num) / cast(Order.subtotal, num),
         ),
         else_=cast(0, num),
     )

@@ -36,9 +36,7 @@ from app.services.realtime_hub import STAFF_ORDERS_CHANNEL, realtime_hub
 from tests.conftest import TEST_PASSWORD
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-MIGRATION_0126_PATH = (
-    BACKEND_ROOT / "alembic" / "versions" / "0126_dropship_order_routing.py"
-)
+MIGRATION_0126_PATH = BACKEND_ROOT / "alembic" / "versions" / "0126_dropship_order_routing.py"
 
 
 def _load_0126() -> Any:
@@ -82,9 +80,7 @@ class _AlertRecorder:
 
         monkeypatch.setattr(push_service, "schedule_push_to_users", _fake_push)
 
-        async def _fake_publish(
-            channel: str, event: str, data: dict[str, Any]
-        ) -> None:
+        async def _fake_publish(channel: str, event: str, data: dict[str, Any]) -> None:
             self.realtime.append((channel, event, data))
 
         monkeypatch.setattr(realtime_hub, "publish", _fake_publish)
@@ -365,13 +361,10 @@ async def test_auto_forward_on_routes_immediately_with_single_alert_and_retry_id
 
     # Activity log records forwarded_by = auto and forwarded_at
     acts = (
-        await db_session.scalars(
-            select(OrderActivity).where(OrderActivity.order_id == order.id)
-        )
+        await db_session.scalars(select(OrderActivity).where(OrderActivity.order_id == order.id))
     ).all()
     assert any(
-        a.detail.get("forwarded_by") == "auto" and a.detail.get("forwarded_at")
-        for a in acts
+        a.detail.get("forwarded_by") == "auto" and a.detail.get("forwarded_at") for a in acts
     )
 
     # Idempotent retry -> zero duplicate Telegram/push/realtime/partner notifications
@@ -477,8 +470,9 @@ async def test_auto_forward_off_stays_silent_until_partner_confirms_then_alerts_
     assert len(notifs) == 1
     assert notifs[0].type == "dropshipper_order_action"
     assert len(rec.partner_pushes) == 1
-    assert f"/dropshipper/orders?order={order_num}&action=confirm" == (
-        rec.partner_pushes[0]["payload"]["url"]
+    assert (
+        f"/dropshipper/orders?order={order_num}&action=confirm"
+        == (rec.partner_pushes[0]["payload"]["url"])
     )
 
     # Partner clicks Confirm & Send -> exactly ONE Implesia alert labelled partner-confirmed
@@ -499,13 +493,10 @@ async def test_auto_forward_off_stays_silent_until_partner_confirms_then_alerts_
 
     # Activity log records forwarded_by = partner
     acts = (
-        await db_session.scalars(
-            select(OrderActivity).where(OrderActivity.order_id == order_id)
-        )
+        await db_session.scalars(select(OrderActivity).where(OrderActivity.order_id == order_id))
     ).all()
     assert any(
-        a.detail.get("forwarded_by") == "partner" and a.detail.get("forwarded_at")
-        for a in acts
+        a.detail.get("forwarded_by") == "partner" and a.detail.get("forwarded_at") for a in acts
     )
 
     # Now visible in Implesia new-order badge feed and ready-to-pack

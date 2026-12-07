@@ -155,9 +155,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("coupon_id", "category_id", name="pk_coupon_categories"),
     )
-    op.create_index(
-        "ix_coupon_categories_category_id", "coupon_categories", ["category_id"]
-    )
+    op.create_index("ix_coupon_categories_category_id", "coupon_categories", ["category_id"])
     op.create_table(
         "coupon_redemptions",
         sa.Column("id", sa.Uuid(), nullable=False),

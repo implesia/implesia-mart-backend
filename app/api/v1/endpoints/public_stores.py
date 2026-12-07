@@ -351,6 +351,8 @@ async def submit_public_store_contact(
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     await turnstile.verify_checkout(request, payload.turnstile_token)
     return await storefront_pages_service.submit_public_contact_inquiry(db, slug, payload)
+
+
 @router.post(
     "/{slug}/marketing-visit",
     status_code=status.HTTP_202_ACCEPTED,
@@ -371,4 +373,3 @@ async def record_public_marketing_visit(
         user_agent=request.headers.get("user-agent") or "",
     )
     return {"recorded": recorded}
-

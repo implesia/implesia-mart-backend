@@ -122,9 +122,7 @@ def upgrade() -> None:
     op.create_index(
         op.f("ix_import_batches_actor_id"), "import_batches", ["actor_id"], unique=False
     )
-    op.create_index(
-        "ix_import_batches_file_hash", "import_batches", ["file_hash"], unique=False
-    )
+    op.create_index("ix_import_batches_file_hash", "import_batches", ["file_hash"], unique=False)
 
     op.create_table(
         "purchases",

@@ -379,9 +379,7 @@ def resolve(
     rates: StoreFees | None = None,
 ) -> str:
     """A customer can choose a farther open zone. They cannot choose a nearer, cheaper one."""
-    classified = classify(
-        district, area, rates.suburban_places if rates is not None else None
-    )
+    classified = classify(district, area, rates.suburban_places if rates is not None else None)
     if rates is None:
         if declared not in _RANK:
             return classified

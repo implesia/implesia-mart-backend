@@ -56,9 +56,7 @@ def test_0113_upgrade_and_downgrade_schema(tmp_path: Path) -> None:
         with engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "CREATE TABLE home_banners ("
-                    "id CHAR(36) PRIMARY KEY, "
-                    "slug VARCHAR(40) NOT NULL)"
+                    "CREATE TABLE home_banners (id CHAR(36) PRIMARY KEY, slug VARCHAR(40) NOT NULL)"
                 )
             )
             conn.execute(
