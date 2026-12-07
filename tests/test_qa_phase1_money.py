@@ -699,6 +699,60 @@ async def test_a15_profit_clawback_flag_off_and_on_idempotent(
     assert clawback_count == 1
 
 
+@pytest.mark.asyncio
+async def test_payout_idempotency_key_creates_single_payout(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    from app.models.dropshipping import DropshipperPayoutRequest
+
+    user, _profile, headers = await _seed_partner(
+        db_session, client, email="payout-idem@example.com", available_balance=2000
+    )
+    user_id = user.id
+    idem_key = f"payout-{uuid.uuid4().hex}"
+
+    r1 = await client.post(
+        "/api/v1/dropshipper/payouts",
+        headers={**headers, "Idempotency-Key": idem_key},
+        json={
+            "amount": 600,
+            "payout_method": "bkash",
+            "payout_account_number": "01700000001",
+            "payout_account_name": "QA Partner",
+        },
+    )
+    assert r1.status_code == 201, r1.text
+
+    r2 = await client.post(
+        "/api/v1/dropshipper/payouts",
+        headers={**headers, "Idempotency-Key": idem_key},
+        json={
+            "amount": 600,
+            "payout_method": "bkash",
+            "payout_account_number": "01700000001",
+            "payout_account_name": "QA Partner",
+        },
+    )
+    assert r2.status_code == 201, r2.text
+    assert r2.json()["id"] == r1.json()["id"]
+
+    count = int(
+        await db_session.scalar(
+            select(func.count(DropshipperPayoutRequest.id)).where(
+                DropshipperPayoutRequest.dropshipper_id == user_id
+            )
+        )
+        or 0
+    )
+    assert count == 1
+    profile = await db_session.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == user_id)
+    )
+    assert profile is not None
+    assert profile.available_balance == 1400
+
+
+
 
 
 
