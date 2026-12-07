@@ -785,8 +785,7 @@ async def create_payout_request(
             code="payout_account_not_verified",
         )
     if (
-        payload.payout_method is not None
-        and payload.payout_method.value != profile.payout_method
+        payload.payout_method is not None and payload.payout_method.value != profile.payout_method
     ) or (
         payload.payout_account_number is not None
         and payload.payout_account_number.strip() != profile.payout_account_number.strip()
@@ -843,9 +842,7 @@ async def create_payout_request(
     bank_name = profile.bank_name
     bank_branch = profile.bank_branch
     masked_acc = dropship_payout_schedule_service.mask_payout_account(account_number)
-    sched = dropship_payout_schedule_service.compute_next_payout_schedule(
-        settings, now=current_utc
-    )
+    sched = dropship_payout_schedule_service.compute_next_payout_schedule(settings, now=current_utc)
 
     payout = DropshipperPayoutRequest(
         dropshipper_id=user.id,
@@ -980,7 +977,8 @@ async def create_topup_request(
     *,
     idempotency_key: str | None = None,
 ) -> DropshipperTopupRead:
-    profile = await _lock_profile_by_user(db, user.id)
+    user_id = user.id
+    profile = await _lock_profile_by_user(db, user_id)
     if profile is None or profile.status != DropshipperStatus.APPROVED.value:
         raise PermissionDeniedError("Only approved dropshippers can submit wallet top-ups")
 
@@ -988,7 +986,7 @@ async def create_topup_request(
     if client_key is not None:
         existing = await db.scalar(
             select(DropshipperTopupRequest).where(
-                DropshipperTopupRequest.dropshipper_id == user.id,
+                DropshipperTopupRequest.dropshipper_id == user_id,
                 DropshipperTopupRequest.idempotency_key == client_key,
             )
         )
@@ -1002,7 +1000,7 @@ async def create_topup_request(
     )
 
     topup = DropshipperTopupRequest(
-        dropshipper_id=user.id,
+        dropshipper_id=user_id,
         amount=payload.amount,
         payment_method=payload.payment_method,
         sender_number=payload.sender_number,
@@ -1011,15 +1009,15 @@ async def create_topup_request(
         idempotency_key=client_key,
         status=TopupRequestStatus.PENDING.value,
     )
-    db.add(topup)
     try:
-        await db.flush()
+        async with db.begin_nested():
+            db.add(topup)
+            await db.flush()
     except IntegrityError as exc:
-        await db.rollback()
         if client_key is not None:
             replayed = await db.scalar(
                 select(DropshipperTopupRequest).where(
-                    DropshipperTopupRequest.dropshipper_id == user.id,
+                    DropshipperTopupRequest.dropshipper_id == user_id,
                     DropshipperTopupRequest.idempotency_key == client_key,
                 )
             )
@@ -1032,10 +1030,10 @@ async def create_topup_request(
 
     await dropship_history_service.record_account_event(
         db,
-        dropshipper_id=user.id,
+        dropshipper_id=user_id,
         event_type=AccountEventType.TOPUP_SUBMITTED,
         actor_type=AccountEventActorType.PARTNER,
-        actor_user_id=user.id,
+        actor_user_id=user_id,
         amount=payload.amount,
         method=payload.payment_method,
         reference=payload.transaction_id,
@@ -2004,4 +2002,3 @@ async def reconcile_all_wallets(
         mismatches_count=len(mismatches),
         mismatches=mismatches,
     )
-

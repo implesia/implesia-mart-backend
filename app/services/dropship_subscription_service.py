@@ -890,6 +890,7 @@ async def create_manual_payment_request(
 ) -> PlanPaymentRequestRead:
     from app.services import dropship_wallet_service
 
+    user_id = user.id
     await ensure_default_plans(db)
     plan = await db.get(DropshipperPlan, payload.plan_id)
     if plan is None or not plan.is_active:
@@ -903,6 +904,10 @@ async def create_manual_payment_request(
     if amount <= 0:
         raise UnprocessableError("Starter plan is free; no payment is required")
 
+    # Serialize concurrent submits for the same partner before checking Idempotency-Key,
+    # so a same-key double submit replays instead of racing into the TrxID check (409).
+    await _lock_profile(db, user_id)
+
     client_key = (idempotency_key or "").strip()[:160] or None
     if client_key is not None:
         existing = (
@@ -910,7 +915,7 @@ async def create_manual_payment_request(
                 select(DropshipperPlanPaymentRequest)
                 .options(selectinload(DropshipperPlanPaymentRequest.plan))
                 .where(
-                    DropshipperPlanPaymentRequest.dropshipper_id == user.id,
+                    DropshipperPlanPaymentRequest.dropshipper_id == user_id,
                     DropshipperPlanPaymentRequest.idempotency_key == client_key,
                 )
             )
@@ -925,7 +930,7 @@ async def create_manual_payment_request(
     )
 
     req = DropshipperPlanPaymentRequest(
-        dropshipper_id=user.id,
+        dropshipper_id=user_id,
         plan_id=plan.id,
         billing_cycle=payload.billing_cycle,
         amount=amount,
@@ -936,18 +941,18 @@ async def create_manual_payment_request(
         idempotency_key=client_key,
         status=PlanPaymentStatus.PENDING.value,
     )
-    db.add(req)
     try:
-        await db.flush()
+        async with db.begin_nested():
+            db.add(req)
+            await db.flush()
     except IntegrityError as exc:
-        await db.rollback()
         if client_key is not None:
             replayed = (
                 await db.execute(
                     select(DropshipperPlanPaymentRequest)
                     .options(selectinload(DropshipperPlanPaymentRequest.plan))
                     .where(
-                        DropshipperPlanPaymentRequest.dropshipper_id == user.id,
+                        DropshipperPlanPaymentRequest.dropshipper_id == user_id,
                         DropshipperPlanPaymentRequest.idempotency_key == client_key,
                     )
                 )
@@ -960,10 +965,10 @@ async def create_manual_payment_request(
         ) from exc
     await dropship_history_service.record_account_event(
         db,
-        dropshipper_id=user.id,
+        dropshipper_id=user_id,
         event_type=AccountEventType.PLAN_PAYMENT_SUBMITTED,
         actor_type=AccountEventActorType.PARTNER,
-        actor_user_id=user.id,
+        actor_user_id=user_id,
         plan_id=plan.id,
         amount=amount,
         method=payload.payment_method,
