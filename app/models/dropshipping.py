@@ -62,6 +62,7 @@ class WalletEntryType(StrEnum):
     CREDIT_TOPUP = "credit_topup"
     ADMIN_ADJUSTMENT = "admin_adjustment"
     SUBSCRIPTION_PAYMENT = "subscription_payment"
+    PROFIT_CLAWBACK = "profit_clawback"
 
 
 class WalletBucket(StrEnum):
@@ -439,7 +440,7 @@ class DropshipperWalletTransaction(UUIDPrimaryKeyMixin, Base):
         CheckConstraint(
             "entry_type IN ('credit_pending', 'unlock_available', 'debit_rto', "
             "'debit_withdrawal_lock', 'withdrawal_paid', 'withdrawal_refund', "
-            "'credit_topup', 'admin_adjustment', 'subscription_payment')",
+            "'credit_topup', 'admin_adjustment', 'subscription_payment', 'profit_clawback')",
             name="entry_type_known",
         ),
         CheckConstraint(

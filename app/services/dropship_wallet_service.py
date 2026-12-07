@@ -510,6 +510,37 @@ async def on_dropship_order_returned(db: AsyncSession, order: Order) -> bool:
             reversal_tx.running_balance = profile.pending_balance
             if pending_tx.amount > 0:
                 profile.total_earned = max(0, profile.total_earned - pending_tx.amount)
+    else:
+        from app.core.config import settings as app_settings
+
+        if app_settings.dropship_profit_clawback_enabled:
+            unlocked_tx = (
+                await db.execute(
+                    select(DropshipperWalletTransaction).where(
+                        DropshipperWalletTransaction.order_id == order.id,
+                        DropshipperWalletTransaction.entry_type
+                        == WalletEntryType.UNLOCK_AVAILABLE.value,
+                        DropshipperWalletTransaction.amount > 0,
+                    )
+                )
+            ).scalar_one_or_none()
+            if unlocked_tx is not None:
+                clawback_tx = DropshipperWalletTransaction(
+                    dropshipper_id=order.dropshipper_id,
+                    order_id=order.id,
+                    entry_type=WalletEntryType.PROFIT_CLAWBACK.value,
+                    amount=-unlocked_tx.amount,
+                    balance_bucket=WalletBucket.AVAILABLE.value,
+                    idempotency_key=f"clawback:{order.id}",
+                    note=(
+                        f"Unlocked profit ৳{unlocked_tx.amount} clawed back for "
+                        f"returned order #{order.number}"
+                    ),
+                )
+                if await _insert_ledger_tx(db, clawback_tx):
+                    profile.available_balance -= unlocked_tx.amount
+                    clawback_tx.running_balance = profile.available_balance
+                    profile.total_earned = max(0, profile.total_earned - unlocked_tx.amount)
 
     await db.flush()
 

@@ -596,5 +596,109 @@ async def test_b01_delivered_credit_clamps_negative_profit(
     assert profile.pending_balance == 0
 
 
+@pytest.mark.asyncio
+async def test_a15_profit_clawback_flag_off_and_on_idempotent(
+    db_session: AsyncSession, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core.config import settings as app_settings
+    from app.models.order import Order, OrderStatus
+    from app.services import dropship_wallet_service
+
+    # Case 1: Flag OFF (default) -> unlocked profit is NOT clawed back
+    monkeypatch.setattr(app_settings, "dropship_profit_clawback_enabled", False, raising=False)
+    u_off, _p_off, _h_off = await _seed_partner(
+        db_session, client, email="a15-off@example.com", available_balance=1000
+    )
+    u_off_id = u_off.id
+    order_off = Order(
+        number=f"IM-A15O{uuid.uuid4().hex[:4].upper()}",
+        source="direct",
+        delivery_zone="inside_dhaka",
+        status=OrderStatus.DELIVERED.value,
+        dropshipper_id=u_off_id,
+        dropship_profit_amount=300,
+        customer_name="Buyer",
+        phone="01700000091",
+        district="Dhaka",
+        area="Dhanmondi",
+        address="House 1",
+        subtotal=1300,
+        shipping=60,
+        total=1360,
+        delivered_at=datetime.now(UTC) - timedelta(days=5),
+    )
+    db_session.add(order_off)
+    await db_session.flush()
+    await dropship_wallet_service.on_dropship_order_delivered(db_session, order_off)
+    await dropship_wallet_service.settle_matured_pending_profits(db_session, u_off_id)
+    await db_session.commit()
+
+    # Now order is returned after T+3 unlock -> flag OFF -> only RTO fee (120) deducted
+    await dropship_wallet_service.on_dropship_order_returned(db_session, order_off)
+    await db_session.commit()
+    p_off = await db_session.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == u_off_id)
+    )
+    assert p_off is not None
+    # 1000 initial + 300 unlocked - 60 RTO (order_shipping) = 1240 (no clawback)
+    assert p_off.available_balance == 1240
+
+    # Case 2: Flag ON -> unlocked profit IS clawed back once; replay does not double-debit
+    monkeypatch.setattr(app_settings, "dropship_profit_clawback_enabled", True, raising=False)
+    u_on, _p_on, _h_on = await _seed_partner(
+        db_session,
+        client,
+        email="a15-on@example.com",
+        phone="01700000002",
+        available_balance=1000,
+    )
+    u_on_id = u_on.id
+    order_on = Order(
+        number=f"IM-A15N{uuid.uuid4().hex[:4].upper()}",
+        source="direct",
+        delivery_zone="inside_dhaka",
+        status=OrderStatus.DELIVERED.value,
+        dropshipper_id=u_on_id,
+        dropship_profit_amount=300,
+        customer_name="Buyer",
+        phone="01700000092",
+        district="Dhaka",
+        area="Dhanmondi",
+        address="House 1",
+        subtotal=1300,
+        shipping=60,
+        total=1360,
+        delivered_at=datetime.now(UTC) - timedelta(days=5),
+    )
+    db_session.add(order_on)
+    await db_session.flush()
+    await dropship_wallet_service.on_dropship_order_delivered(db_session, order_on)
+    await dropship_wallet_service.settle_matured_pending_profits(db_session, u_on_id)
+    await db_session.commit()
+
+    await dropship_wallet_service.on_dropship_order_returned(db_session, order_on)
+    # Replaying return hook must NOT double-debit
+    await dropship_wallet_service.on_dropship_order_returned(db_session, order_on)
+    await db_session.commit()
+
+    p_on = await db_session.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == u_on_id)
+    )
+    assert p_on is not None
+    # 1000 initial + 300 unlocked - 60 RTO - 300 clawback = 940
+    assert p_on.available_balance == 940
+    clawback_count = int(
+        await db_session.scalar(
+            select(func.count(DropshipperWalletTransaction.id)).where(
+                DropshipperWalletTransaction.dropshipper_id == u_on_id,
+                DropshipperWalletTransaction.entry_type == "profit_clawback",
+            )
+        )
+        or 0
+    )
+    assert clawback_count == 1
+
+
+
 
 
