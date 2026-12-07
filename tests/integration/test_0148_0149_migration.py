@@ -34,16 +34,10 @@ from app.services import dropship_subscription_service, dropship_wallet_service
 pytestmark = pytest.mark.postgres
 
 MIG_0148 = (
-    Path(__file__).parents[2]
-    / "alembic"
-    / "versions"
-    / "0148_trx_id_normalized_and_idempotency.py"
+    Path(__file__).parents[2] / "alembic" / "versions" / "0148_trx_id_normalized_and_idempotency.py"
 )
 MIG_0149 = (
-    Path(__file__).parents[2]
-    / "alembic"
-    / "versions"
-    / "0149_wallet_profit_clawback_entry_type.py"
+    Path(__file__).parents[2] / "alembic" / "versions" / "0149_wallet_profit_clawback_entry_type.py"
 )
 
 
@@ -133,13 +127,17 @@ async def test_0148_backfill_preserves_duplicates_and_downgrades_cleanly(
     finally:
         async with pg() as db:
             cols = (
-                await db.execute(
-                    text(
-                        "SELECT column_name FROM information_schema.columns "
-                        "WHERE table_name = 'dropshipper_topup_requests'"
+                (
+                    await db.execute(
+                        text(
+                            "SELECT column_name FROM information_schema.columns "
+                            "WHERE table_name = 'dropshipper_topup_requests'"
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
         if "trx_id_normalized" not in cols:
             await _run_alembic_op(pg, m148, "upgrade")
 
@@ -291,3 +289,222 @@ async def test_pg_concurrent_wallet_subscribe_approve_and_payout(
         assert sub_debits == 1
         assert periods == 2  # 1 from wallet subscribe + 1 from admin approve
         assert payouts == 1
+
+
+async def test_0149_upgrade_downgrade_and_guard_against_clawback_rows(
+    pg: async_sessionmaker[AsyncSession],
+) -> None:
+    m149 = _load_mod(MIG_0149, "migration_0149")
+    assert m149.revision == "0149"
+    assert m149.down_revision == "0148"
+
+    uid = uuid.uuid4()
+    tx_id = uuid.uuid4()
+    async with pg() as db:
+        await db.execute(
+            text(
+                "INSERT INTO users (id, email, full_name, password_hash, role, is_active) "
+                "VALUES (:id, :email, 'Mig149 User', 'x', 'dropshipper', true)"
+            ),
+            {"id": uid, "email": f"mig149-{uid.hex[:6]}@example.com"},
+        )
+        # Under 0149, profit_clawback entry_type is allowed
+        await db.execute(
+            text(
+                "INSERT INTO dropshipper_wallet_transactions "
+                "(id, dropshipper_id, entry_type, amount, balance_bucket, "
+                "idempotency_key, note) "
+                "VALUES (:tid, :uid, 'profit_clawback', -100, 'available', :ikey, 'test clawback')"
+            ),
+            {"tid": tx_id, "uid": uid, "ikey": f"clawback:{tx_id}"},
+        )
+        await db.commit()
+
+    # Downgrade MUST fail with a clear RuntimeError while profit_clawback rows exist
+    with pytest.raises(RuntimeError, match="profit_clawback"):
+        await _run_alembic_op(pg, m149, "downgrade")
+
+    # Remove the test clawback row; downgrade and re-upgrade must succeed cleanly
+    async with pg() as db:
+        await db.execute(
+            text("DELETE FROM dropshipper_wallet_transactions WHERE id = :tid"),
+            {"tid": tx_id},
+        )
+        await db.commit()
+
+    try:
+        await _run_alembic_op(pg, m149, "downgrade")
+        await _run_alembic_op(pg, m149, "upgrade")
+    finally:
+        # Ensure constraint is left at 0149 state
+        async with pg() as db:
+            condef = await db.scalar(
+                text(
+                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                    "WHERE conname = 'ck_dropshipper_wallet_transactions_entry_type_known'"
+                )
+            )
+        if not condef or "profit_clawback" not in str(condef):
+            await _run_alembic_op(pg, m149, "upgrade")
+
+
+async def test_pg_concurrent_same_key_topup_plan_payment_and_cross_table_trx(
+    pg: async_sessionmaker[AsyncSession],
+) -> None:
+    from app.core.exceptions import ConflictError
+    from app.models.dropshipping import DropshipperTopupRequest
+    from app.schemas.dropshipper_subscription import ManualPlanPaymentCreateRequest
+    from app.schemas.dropshipping import DropshipperTopupCreateRequest
+
+    partner_id = uuid.uuid4()
+    suffix = partner_id.hex[:6]
+
+    async with pg() as db:
+        await dropship_subscription_service.ensure_default_plans(db)
+        db.add(
+            User(
+                id=partner_id,
+                email=f"conc-trx-{suffix}@example.com",
+                full_name="Concurrent Trx Partner",
+                password_hash="x",
+                role=UserRole.DROPSHIPPER.value,
+                is_active=True,
+            )
+        )
+        await db.flush()
+        db.add(
+            DropshipperProfile(
+                user_id=partner_id,
+                shop_name=f"Conc Trx Shop {suffix}",
+                shop_slug=f"conc-trx-shop-{suffix}",
+                shop_phone="01700000022",
+                payout_method="bkash",
+                payout_account_number="01700000022",
+                status=DropshipperStatus.APPROVED.value,
+                available_balance=1000,
+            )
+        )
+        growth = await db.scalar(select(DropshipperPlan).where(DropshipperPlan.slug == "growth"))
+        assert growth is not None
+        growth_id = growth.id
+        await db.commit()
+
+    # 1. Two concurrent same-key top-up requests -> both return same row ID (no 500, no 409)
+    topup_key = f"topup-same-{suffix}"
+    topup_trx = f"SAMETOPUP{suffix.upper()}"
+
+    async def _do_same_key_topup() -> uuid.UUID:
+        async with pg() as s:
+            u = await s.get(User, partner_id)
+            assert u is not None
+            res = await dropship_wallet_service.create_topup_request(
+                s,
+                u,
+                DropshipperTopupCreateRequest(
+                    amount=500,
+                    payment_method="bkash",
+                    sender_number="01700000022",
+                    transaction_id=topup_trx,
+                ),
+                idempotency_key=topup_key,
+            )
+            return res.id
+
+    t_id1, t_id2 = await asyncio.gather(_do_same_key_topup(), _do_same_key_topup())
+    assert t_id1 == t_id2
+
+    # 2. Two concurrent same-key manual plan payments -> both return same row ID (no 500, no 409)
+    plan_key = f"plan-same-{suffix}"
+    plan_trx = f"SAMEPLAN{suffix.upper()}"
+
+    async def _do_same_key_plan() -> uuid.UUID:
+        async with pg() as s:
+            u = await s.get(User, partner_id)
+            assert u is not None
+            res = await dropship_subscription_service.create_manual_payment_request(
+                s,
+                u,
+                ManualPlanPaymentCreateRequest(
+                    plan_id=growth_id,
+                    billing_cycle="monthly",
+                    payment_method="bkash",
+                    sender_number="01700000022",
+                    transaction_id=plan_trx,
+                ),
+                idempotency_key=plan_key,
+            )
+            return res.id
+
+    p_id1, p_id2 = await asyncio.gather(_do_same_key_plan(), _do_same_key_plan())
+    assert p_id1 == p_id2
+
+    # 3. Concurrent top-up + manual plan payment with SAME TrxID -> exactly 1 succeeds, 1 gets 409
+    shared_trx = f"CROSSRACE{suffix.upper()}"
+
+    async def _race_topup() -> str:
+        try:
+            async with pg() as s:
+                u = await s.get(User, partner_id)
+                assert u is not None
+                await dropship_wallet_service.create_topup_request(
+                    s,
+                    u,
+                    DropshipperTopupCreateRequest(
+                        amount=500,
+                        payment_method="bkash",
+                        sender_number="01700000022",
+                        transaction_id=shared_trx,
+                    ),
+                    idempotency_key=f"race-t-{suffix}",
+                )
+            return "ok"
+        except ConflictError as exc:
+            assert exc.code == "duplicate_trx_id"
+            return "conflict"
+
+    async def _race_plan() -> str:
+        try:
+            async with pg() as s:
+                u = await s.get(User, partner_id)
+                assert u is not None
+                await dropship_subscription_service.create_manual_payment_request(
+                    s,
+                    u,
+                    ManualPlanPaymentCreateRequest(
+                        plan_id=growth_id,
+                        billing_cycle="monthly",
+                        payment_method="bkash",
+                        sender_number="01700000022",
+                        transaction_id=f" {shared_trx.lower()} ",
+                    ),
+                    idempotency_key=f"race-p-{suffix}",
+                )
+            return "ok"
+        except ConflictError as exc:
+            assert exc.code == "duplicate_trx_id"
+            return "conflict"
+
+    outcomes = await asyncio.gather(_race_topup(), _race_plan())
+    assert sorted(outcomes) == ["conflict", "ok"]
+
+    async with pg() as db:
+        topup_cnt = int(
+            await db.scalar(
+                select(func.count(DropshipperTopupRequest.id)).where(
+                    DropshipperTopupRequest.dropshipper_id == partner_id,
+                    DropshipperTopupRequest.idempotency_key == topup_key,
+                )
+            )
+            or 0
+        )
+        plan_cnt = int(
+            await db.scalar(
+                select(func.count(DropshipperPlanPaymentRequest.id)).where(
+                    DropshipperPlanPaymentRequest.dropshipper_id == partner_id,
+                    DropshipperPlanPaymentRequest.idempotency_key == plan_key,
+                )
+            )
+            or 0
+        )
+        assert topup_cnt == 1
+        assert plan_cnt == 1

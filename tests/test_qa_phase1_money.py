@@ -752,7 +752,247 @@ async def test_payout_idempotency_key_creates_single_payout(
     assert profile.available_balance == 1400
 
 
+@pytest.mark.asyncio
+async def test_b01_storefront_checkout_below_minimum_accepted_and_held(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """Storefront/auto checkout below wholesale+fees must never 422 or leak fees to customers."""
+    from app.models.dropshipper_store import DropshipperStore, DropshipperStoreProduct
+    from app.models.order import Order, OrderActivity
+    from app.models.product import Product
+
+    user, profile, _headers = await _seed_partner(
+        db_session, client, email="b01-storefront@example.com", available_balance=1000
+    )
+    user_id = user.id
+    profile.auto_forward_orders = True
+    slug = f"b01-store-{uuid.uuid4().hex[:6]}"
+    store = DropshipperStore(
+        dropshipper_id=user_id,
+        profile_id=profile.id,
+        slug=slug,
+        is_published=True,
+        template_id="modern_tech",
+        brand_config={"shop_name": profile.shop_name, "phone": "01700000001"},
+    )
+    db_session.add(store)
+    await db_session.flush()
+
+    # Wholesale=1000, platform_fee=5% (50) + packaging=20 -> min_selling_price=1070
+    prod = Product(
+        title="Storefront Mug",
+        slug=f"storefront-mug-{uuid.uuid4().hex[:6]}",
+        price=1500,
+        quantity=10,
+        status="available",
+        published=True,
+        allow_dropshipping=True,
+        dropship_price=1000,
+        content={},
+    )
+    db_session.add(prod)
+    await db_session.flush()
+
+    # Partner's storefront listing is priced at 1020 (below 1070 -> profit = -50)
+    db_session.add(
+        DropshipperStoreProduct(
+            store_id=store.id,
+            product_id=prod.id,
+            selling_price=1020,
+            is_featured=True,
+        )
+    )
+    await db_session.commit()
+    prod_id = str(prod.id)
+
+    res = await client.post(
+        f"/api/v1/public/stores/{slug}/orders",
+        headers={"Idempotency-Key": f"sf-neg-{uuid.uuid4().hex}"},
+        json={
+            "customer_name": "Store Customer",
+            "phone": "01700000088",
+            "district": "Dhaka",
+            "area": "Mirpur",
+            "address": "House 12, Road 5",
+            "items": [{"product_id": prod_id, "quantity": 1}],
+        },
+    )
+    assert res.status_code == 201, res.text
+    raw_text = res.text.lower()
+    for forbidden in ("wholesale", "platform_fee", "packaging_fee", "negative_profit", "হোলসেল"):
+        assert forbidden not in raw_text
+
+    body = res.json()
+    order = await db_session.scalar(select(Order).where(Order.number == body["order_number"]))
+    assert order is not None
+    assert order.partner_fulfillment_status == "pending_partner"
+    assert order.sent_to_implesia_at is None
+    assert order.dropship_profit_amount == -50
+
+    activities = (
+        await db_session.scalars(select(OrderActivity).where(OrderActivity.order_id == order.id))
+    ).all()
+    assert any(
+        isinstance(a.detail, dict) and a.detail.get("needs_admin_review") is True
+        for a in activities
+    )
 
 
+@pytest.mark.asyncio
+async def test_b01_profit_thresholds_zero_low_warning_and_negative(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """Partner flows: profit=0 & profit=10 accepted with low_profit_warning; profit=-1 rejected."""
+    from app.models.product import Product
+
+    _user, _profile, headers = await _seed_partner(
+        db_session, client, email="b01-thresh@example.com", available_balance=1000
+    )
+    # Wholesale=1000, platform_fee=5% (50) + packaging=20 -> min=1070
+    prod = Product(
+        title="Threshold Lamp",
+        slug=f"thresh-lamp-{uuid.uuid4().hex[:6]}",
+        price=1500,
+        quantity=10,
+        status="available",
+        published=True,
+        allow_dropshipping=True,
+        dropship_price=1000,
+        content={},
+    )
+    db_session.add(prod)
+    await db_session.commit()
+    prod_id = str(prod.id)
+
+    # profit = -1 (selling 1069) -> 422 negative_profit
+    q_neg = await client.post(
+        "/api/v1/dropshipper/orders/quote",
+        headers=headers,
+        json={
+            "district": "Dhaka",
+            "area": "Dhanmondi",
+            "items": [{"product_id": prod_id, "quantity": 1, "selling_price": 1069}],
+        },
+    )
+    assert q_neg.status_code == 422, q_neg.text
+    assert q_neg.json()["error"]["code"] == "negative_profit"
+
+    # profit = 0 (selling 1070) -> 200 accepted + low_profit_warning=True
+    q_zero = await client.post(
+        "/api/v1/dropshipper/orders/quote",
+        headers=headers,
+        json={
+            "district": "Dhaka",
+            "area": "Dhanmondi",
+            "items": [{"product_id": prod_id, "quantity": 1, "selling_price": 1070}],
+        },
+    )
+    assert q_zero.status_code == 200, q_zero.text
+    assert q_zero.json()["profit_amount"] == 0
+    assert q_zero.json()["low_profit_warning"] is True
+    assert q_zero.json()["low_profit_threshold"] == 20
+
+    # profit = 10 (selling 1080) -> 200 quote + 201 create with low_profit_warning=True
+    q_low = await client.post(
+        "/api/v1/dropshipper/orders/quote",
+        headers=headers,
+        json={
+            "district": "Dhaka",
+            "area": "Dhanmondi",
+            "items": [{"product_id": prod_id, "quantity": 1, "selling_price": 1080}],
+        },
+    )
+    assert q_low.status_code == 200, q_low.text
+    assert q_low.json()["profit_amount"] == 10
+    assert q_low.json()["low_profit_warning"] is True
+    assert q_low.json()["low_profit_threshold"] == 20
+
+    o_low = await client.post(
+        "/api/v1/dropshipper/orders",
+        headers={**headers, "Idempotency-Key": f"b01-low-{uuid.uuid4().hex}"},
+        json={
+            "customer_name": "Low Margin Buyer",
+            "phone": "01700000077",
+            "district": "Dhaka",
+            "area": "Dhanmondi",
+            "address": "House 9, Road 3",
+            "items": [{"product_id": prod_id, "quantity": 1, "selling_price": 1080}],
+        },
+    )
+    assert o_low.status_code == 201, o_low.text
+    assert o_low.json()["profit_amount"] == 10
+    assert o_low.json()["low_profit_warning"] is True
+    assert o_low.json()["low_profit_threshold"] == 20
+
+    # profit = 20 (selling 1090) -> 200 accepted, low_profit_warning=False
+    q_ok = await client.post(
+        "/api/v1/dropshipper/orders/quote",
+        headers=headers,
+        json={
+            "district": "Dhaka",
+            "area": "Dhanmondi",
+            "items": [{"product_id": prod_id, "quantity": 1, "selling_price": 1090}],
+        },
+    )
+    assert q_ok.status_code == 200, q_ok.text
+    assert q_ok.json()["profit_amount"] == 20
+    assert q_ok.json()["low_profit_warning"] is False
+    assert q_ok.json()["low_profit_threshold"] is None
 
 
+@pytest.mark.asyncio
+async def test_a01_grace_and_expired_renewal_starts_from_now(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """Renewing a GRACE or EXPIRED subscription starts the new period from now (not past end)."""
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    growth = await _get_plan(db_session, "growth")
+    growth_id = str(growth.id)
+
+    for label, status_val, days_ago, phone in (
+        ("grace", SubscriptionStatus.GRACE.value, 2, "01700000051"),
+        ("expired", SubscriptionStatus.EXPIRED.value, 10, "01700000052"),
+    ):
+        user, _profile, headers = await _seed_partner(
+            db_session,
+            client,
+            email=f"a01-{label}@example.com",
+            phone=phone,
+            available_balance=5000,
+        )
+        user_id = user.id
+        now = datetime.now(UTC)
+        past_end = now - timedelta(days=days_ago)
+        db_session.add(
+            DropshipperSubscription(
+                dropshipper_id=user_id,
+                plan_id=growth.id,
+                billing_cycle="monthly",
+                status=status_val,
+                auto_renew=True,
+                current_period_start=past_end - timedelta(days=30),
+                current_period_end=past_end,
+                grace_ends_at=past_end + timedelta(days=3),
+            )
+        )
+        await db_session.commit()
+
+        before = datetime.now(UTC)
+        res = await client.post(
+            "/api/v1/dropshipper/billing/subscribe-wallet",
+            headers={**headers, "Idempotency-Key": f"renew-{label}-{uuid.uuid4().hex}"},
+            json={"plan_id": growth_id, "billing_cycle": "monthly", "auto_renew": True},
+        )
+        assert res.status_code == 200, res.text
+
+        sub = await db_session.scalar(
+            select(DropshipperSubscription).where(DropshipperSubscription.dropshipper_id == user_id)
+        )
+        assert sub is not None and sub.current_period_end is not None
+        new_end = (
+            sub.current_period_end.replace(tzinfo=UTC)
+            if sub.current_period_end.tzinfo is None
+            else sub.current_period_end
+        )
+        expected_end = before + timedelta(days=30)
+        assert abs((new_end - expected_end).total_seconds()) < 10
