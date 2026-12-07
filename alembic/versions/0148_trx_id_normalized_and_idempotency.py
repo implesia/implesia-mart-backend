@@ -91,6 +91,23 @@ def _backfill_trx_normalized(conn: sa.Connection) -> None:
                 )
 
 
+def _ensure_valid_unique_index_pg(conn: sa.Connection, index_name: str, create_sql: str) -> None:
+    """Drop an invalid index (pg_index.indisvalid=false) concurrently before recreating it."""
+    is_invalid = conn.execute(
+        sa.text(
+            "SELECT EXISTS ("
+            "  SELECT 1 FROM pg_class c "
+            "  JOIN pg_index i ON i.indexrelid = c.oid "
+            "  WHERE c.relname = :idx AND NOT i.indisvalid"
+            ")"
+        ),
+        {"idx": index_name},
+    ).scalar()
+    if is_invalid:
+        op.execute(sa.text(f"DROP INDEX CONCURRENTLY IF EXISTS {index_name}"))
+    op.execute(sa.text(create_sql))
+
+
 def upgrade() -> None:
     op.add_column(
         "dropshipper_topup_requests",
@@ -115,38 +132,38 @@ def upgrade() -> None:
     is_pg = conn.dialect.name == "postgresql"
     if is_pg:
         with op.get_context().autocommit_block():
-            op.execute(
-                sa.text(
-                    "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
-                    "uq_dropshipper_topup_requests_method_trx_active "
-                    "ON dropshipper_topup_requests (LOWER(payment_method), trx_id_normalized) "
-                    "WHERE status <> 'rejected' AND trx_id_normalized IS NOT NULL"
-                )
+            _ensure_valid_unique_index_pg(
+                conn,
+                "uq_dropshipper_topup_requests_method_trx_active",
+                "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
+                "uq_dropshipper_topup_requests_method_trx_active "
+                "ON dropshipper_topup_requests (LOWER(payment_method), trx_id_normalized) "
+                "WHERE status <> 'rejected' AND trx_id_normalized IS NOT NULL",
             )
-            op.execute(
-                sa.text(
-                    "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
-                    "uq_dropshipper_plan_payment_requests_method_trx_active "
-                    "ON dropshipper_plan_payment_requests "
-                    "(LOWER(payment_method), trx_id_normalized) "
-                    "WHERE status <> 'rejected' AND trx_id_normalized IS NOT NULL"
-                )
+            _ensure_valid_unique_index_pg(
+                conn,
+                "uq_dropshipper_plan_payment_requests_method_trx_active",
+                "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
+                "uq_dropshipper_plan_payment_requests_method_trx_active "
+                "ON dropshipper_plan_payment_requests "
+                "(LOWER(payment_method), trx_id_normalized) "
+                "WHERE status <> 'rejected' AND trx_id_normalized IS NOT NULL",
             )
-            op.execute(
-                sa.text(
-                    "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
-                    "uq_dropshipper_topup_requests_idem_key "
-                    "ON dropshipper_topup_requests (dropshipper_id, idempotency_key) "
-                    "WHERE idempotency_key IS NOT NULL"
-                )
+            _ensure_valid_unique_index_pg(
+                conn,
+                "uq_dropshipper_topup_requests_idem_key",
+                "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
+                "uq_dropshipper_topup_requests_idem_key "
+                "ON dropshipper_topup_requests (dropshipper_id, idempotency_key) "
+                "WHERE idempotency_key IS NOT NULL",
             )
-            op.execute(
-                sa.text(
-                    "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
-                    "uq_dropshipper_plan_payment_requests_idem_key "
-                    "ON dropshipper_plan_payment_requests (dropshipper_id, idempotency_key) "
-                    "WHERE idempotency_key IS NOT NULL"
-                )
+            _ensure_valid_unique_index_pg(
+                conn,
+                "uq_dropshipper_plan_payment_requests_idem_key",
+                "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "
+                "uq_dropshipper_plan_payment_requests_idem_key "
+                "ON dropshipper_plan_payment_requests (dropshipper_id, idempotency_key) "
+                "WHERE idempotency_key IS NOT NULL",
             )
     else:
         op.execute(
