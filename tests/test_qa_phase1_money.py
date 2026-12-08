@@ -1665,10 +1665,114 @@ async def test_b01_held_order_never_autocancelled_and_sends_single_24h_admin_rem
     assert held_after.partner_fulfillment_status == "pending_partner"
     assert ok_after.status == OrderStatus.CANCELLED.value
 
-    # Re-running 2 hours later must NOT cancel held order and must NOT send a second reminder
+    # Re-running 2 hours later (same day / < 24h) must NOT cancel or send duplicate reminder
     res2 = await dropship_expiry_service.run_pending_partner_orders_job(
         db_session, now=future_now + timedelta(hours=2)
     )
     assert res2["auto_cancelled"] == 0
     assert res2["admin_reminded_24h"] == 0
     assert len(admin_reminders) == 1
+
+    # Re-running 25 hours later (next day / >= 24h) sends reminder #2 while still held
+    res3 = await dropship_expiry_service.run_pending_partner_orders_job(
+        db_session, now=future_now + timedelta(hours=25)
+    )
+    assert res3["auto_cancelled"] == 0
+    assert res3["admin_reminded_24h"] == 1
+    assert len(admin_reminders) == 2
+
+
+@pytest.mark.asyncio
+async def test_b01_held_state_deterministic_on_identical_timestamps(
+    db_session: AsyncSession, client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    """Hold/approval check must be order-independent even when timestamps tie."""
+    from app.models.order import ActivityAction, Order, OrderActivity, OrderStatus
+    from app.services import dropship_routing_service
+
+    user, _profile, headers = await _seed_partner(
+        db_session, client, email="b01-tie@example.com", available_balance=1000
+    )
+    user_id = user.id
+    same_ts = datetime(2026, 12, 7, 12, 0, 0, tzinfo=UTC)
+    order = Order(
+        number=f"IM-TIE{uuid.uuid4().hex[:5].upper()}",
+        source="direct",
+        delivery_zone="inside",
+        status=OrderStatus.NEW.value,
+        dropshipper_id=user_id,
+        fulfillment_owner="implesia",
+        partner_fulfillment_status="pending_partner",
+        dropship_profit_amount=-50,
+        customer_name="Tie Buyer",
+        phone="01700000089",
+        district="Dhaka",
+        area="Dhanmondi",
+        address="House 9, Road 1",
+        subtotal=1020,
+        shipping=60,
+        total=1080,
+        inventory_held=True,
+    )
+    db_session.add(order)
+    await db_session.flush()
+    order_id = order.id
+    order_number = order.number
+
+    # Force approval UUID < hold UUID with IDENTICAL created_at timestamp
+    low_uuid = uuid.UUID("00000000-0000-0000-0000-000000000001")
+    high_uuid = uuid.UUID("ffffffff-ffff-ffff-ffff-ffffffffffff")
+    db_session.add_all(
+        [
+            OrderActivity(
+                id=low_uuid,
+                order_id=order_id,
+                actor_user_id=None,
+                action=ActivityAction.NOTE_CHANGED.value,
+                summary="Admin approved pricing review hold",
+                detail={"admin_review_approved": True, "needs_admin_review": False},
+                created_at=same_ts,
+            ),
+            OrderActivity(
+                id=high_uuid,
+                order_id=order_id,
+                actor_user_id=None,
+                action=ActivityAction.NOTE_CHANGED.value,
+                summary="Storefront order held for pricing review",
+                detail={"needs_admin_review": True, "reason": "negative_profit"},
+                created_at=same_ts,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    # Must deterministically report NOT held (approval exists)
+    assert (
+        await dropship_routing_service.is_order_held_for_admin_review(db_session, order_id) is False
+    )
+
+    # Repeat approve must be idempotent (no 2nd approval row written)
+    rep = await client.post(
+        f"/api/v1/admin/orders/{order_id}/approve-pricing-review",
+        headers=auth_headers,
+    )
+    assert rep.status_code == 200, rep.text
+    assert rep.json()["needs_admin_review"] is False
+    approvals = [
+        a
+        for a in (
+            await db_session.scalars(
+                select(OrderActivity).where(OrderActivity.order_id == order_id)
+            )
+        ).all()
+        if isinstance(a.detail, dict) and a.detail.get("admin_review_approved") is True
+    ]
+    assert len(approvals) == 1
+
+    # Partner forward must succeed cleanly
+    fwd = await client.post(
+        f"/api/v1/dropshipper/orders/{order_number}/send-to-implesia",
+        headers=headers,
+    )
+    assert fwd.status_code == 200, fwd.text
+    assert fwd.json()["partner_fulfillment_status"] == "sent_to_implesia"

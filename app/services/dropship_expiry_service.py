@@ -641,19 +641,35 @@ async def run_pending_partner_orders_job(
     held_ids = await dropship_routing_service.get_orders_held_for_admin_review(
         db, [o.id for o in pending_orders]
     )
-    admin_reminded_ids: set[uuid.UUID] = set()
-    if held_ids:
+    day_bucket = now_dt.strftime("%Y-%m-%d")
+    is_pg = db.bind is not None and db.bind.dialect.name != "sqlite"
+
+    async def _already_reminded_today_or_recent(oid: uuid.UUID) -> bool:
         rem_rows = (
-            await db.execute(
-                select(OrderActivity.order_id, OrderActivity.detail).where(
-                    OrderActivity.order_id.in_(list(held_ids)),
-                    OrderActivity.action == ActivityAction.NOTE_CHANGED.value,
+            (
+                await db.execute(
+                    select(OrderActivity.detail).where(
+                        OrderActivity.order_id == oid,
+                        OrderActivity.action == ActivityAction.NOTE_CHANGED.value,
+                    )
                 )
             )
-        ).all()
-        for oid, detail in rem_rows:
-            if isinstance(detail, dict) and detail.get("admin_review_reminded_24h") is True:
-                admin_reminded_ids.add(oid)
+            .scalars()
+            .all()
+        )
+        for detail in rem_rows:
+            if not isinstance(detail, dict):
+                continue
+            if detail.get("admin_review_reminder_day") == day_bucket:
+                return True
+            if detail.get("admin_review_reminded_24h") is True:
+                raw_ts = detail.get("reminded_at")
+                if isinstance(raw_ts, str):
+                    with contextlib.suppress(ValueError):
+                        prev_dt = _utc(datetime.fromisoformat(raw_ts))
+                        if (now_dt - prev_dt).total_seconds() < remind_hours * 3600:
+                            return True
+        return False
 
     reminded = 0
     admin_reminded = 0
@@ -667,40 +683,56 @@ async def run_pending_partner_orders_job(
         dropshipper_id = order.dropshipper_id
 
         # Orders held for admin pricing review must NEVER be auto-cancelled;
-        # instead send one admin reminder after 24h of no review.
+        # instead repeat one admin reminder every 24h until approved (deduped per day,
+        # safe against overlapping job runs via row lock + re-check).
         if order_id in held_ids:
-            if age_hours >= remind_hours and order_id not in admin_reminded_ids:
-                shop_label = order.white_label_shop_name or "Partner Store"
-                await dropship_notification_service.notify_admin_dropship_event(
-                    db,
-                    event_type="storefront_pricing_review_reminder",
-                    title=(
-                        f"Reminder: Order #{order_number} still needs pricing review "
-                        f"({int(age_hours)}h+)"
-                    ),
-                    body=(
-                        f"Storefront order #{order_number} from {shop_label} has been held "
-                        f"for admin pricing review for {int(age_hours)}h+ and was skipped from "
-                        f"auto-cancel. Please review and approve or cancel."
-                    ),
-                    telegram_lines=[
-                        f"Order: #{order_number}",
-                        f"Shop: {shop_label}",
-                        f"Held for: {int(age_hours)}h+ (skipped auto-cancel; needs review)",
-                    ],
-                    admin_path=f"/admin/orders/{order_number}",
-                    entity_id=str(order_id),
-                )
-                order_service.log_activity(
-                    db,
-                    order_id,
-                    None,
-                    ActivityAction.NOTE_CHANGED.value,
-                    "Sent 24h admin reminder for pending pricing review hold",
-                    {"admin_review_reminded_24h": True, "reminded_at": now_dt.isoformat()},
-                )
-                admin_reminded_ids.add(order_id)
-                admin_reminded += 1
+            if age_hours >= remind_hours:
+                if is_pg:
+                    locked_id = await db.scalar(
+                        select(Order.id)
+                        .where(Order.id == order_id)
+                        .with_for_update(skip_locked=True)
+                    )
+                    if locked_id is None:
+                        continue
+                if not await dropship_routing_service.is_order_held_for_admin_review(db, order_id):
+                    continue
+                if not await _already_reminded_today_or_recent(order_id):
+                    shop_label = order.white_label_shop_name or "Partner Store"
+                    await dropship_notification_service.notify_admin_dropship_event(
+                        db,
+                        event_type="storefront_pricing_review_reminder",
+                        title=(
+                            f"Reminder: Order #{order_number} still needs pricing review "
+                            f"({int(age_hours)}h+)"
+                        ),
+                        body=(
+                            f"Storefront order #{order_number} from {shop_label} has been held "
+                            f"for admin pricing review for {int(age_hours)}h+ and was skipped "
+                            f"from auto-cancel. Please review and approve or cancel."
+                        ),
+                        telegram_lines=[
+                            f"Order: #{order_number}",
+                            f"Shop: {shop_label}",
+                            f"Held for: {int(age_hours)}h+ (skipped auto-cancel; needs review)",
+                        ],
+                        admin_path=f"/admin/orders/{order_number}",
+                        entity_id=f"{order_id}:{day_bucket}",
+                    )
+                    order_service.log_activity(
+                        db,
+                        order_id,
+                        None,
+                        ActivityAction.NOTE_CHANGED.value,
+                        f"Sent 24h admin reminder ({day_bucket}) for pending pricing review hold",
+                        {
+                            "admin_review_reminded_24h": True,
+                            "admin_review_reminder_day": day_bucket,
+                            "reminded_at": now_dt.isoformat(),
+                        },
+                    )
+                    await db.flush()
+                    admin_reminded += 1
             continue
 
         if age_hours >= cancel_hours:

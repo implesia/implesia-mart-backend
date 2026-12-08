@@ -70,36 +70,46 @@ class ForwardGuardResult:
     http_status: int = 422
 
 
-async def get_orders_held_for_admin_review(
+async def get_admin_review_states(
     db: AsyncSession,
     order_ids: list[uuid.UUID],
-) -> set[uuid.UUID]:
-    """Return the subset of order_ids currently held for admin pricing review.
+) -> dict[uuid.UUID, tuple[bool, bool]]:
+    """Return ``{order_id: (has_hold, has_approval)}`` deterministically (order-independent).
 
-    Walks chronological review markers so unrelated note edits never clear or
-    re-trigger a hold; only an explicit ``admin_review_approved: True`` clears it.
+    An order is held for admin pricing review iff ``has_hold and not has_approval``.
+    Completely immune to identical ``created_at`` timestamps or random UUID ordering.
     """
     if not order_ids:
-        return set()
+        return {}
     rows = (
         await db.execute(
-            select(OrderActivity.order_id, OrderActivity.detail)
-            .where(
+            select(OrderActivity.order_id, OrderActivity.detail).where(
                 OrderActivity.order_id.in_(order_ids),
                 OrderActivity.action == ActivityAction.NOTE_CHANGED.value,
             )
-            .order_by(OrderActivity.created_at.asc(), OrderActivity.id.asc())
         )
     ).all()
-    held_map: dict[uuid.UUID, bool] = {}
+    held_set: set[uuid.UUID] = set()
+    approved_set: set[uuid.UUID] = set()
     for oid, detail in rows:
         if not isinstance(detail, dict):
             continue
         if detail.get("needs_admin_review") is True:
-            held_map[oid] = True
-        elif detail.get("admin_review_approved") is True:
-            held_map[oid] = False
-    return {oid for oid, is_held in held_map.items() if is_held}
+            held_set.add(oid)
+        if detail.get("admin_review_approved") is True:
+            approved_set.add(oid)
+    return {oid: (oid in held_set, oid in approved_set) for oid in order_ids}
+
+
+async def get_orders_held_for_admin_review(
+    db: AsyncSession,
+    order_ids: list[uuid.UUID],
+) -> set[uuid.UUID]:
+    """Return the subset of order_ids currently held for admin pricing review."""
+    states = await get_admin_review_states(db, order_ids)
+    return {
+        oid for oid, (has_hold, has_approval) in states.items() if has_hold and not has_approval
+    }
 
 
 async def is_order_held_for_admin_review(

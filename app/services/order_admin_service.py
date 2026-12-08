@@ -949,36 +949,14 @@ async def approve_pricing_review(
     if order.dropshipper_id is None:
         raise UnprocessableError("Only dropship orders can have a pricing-review hold")
 
-    # Inspect chronological review markers to distinguish: held, already approved (idempotent),
-    # or never held (reject with 422).
-    review_rows = (
-        (
-            await db.execute(
-                select(OrderActivity.detail)
-                .where(
-                    OrderActivity.order_id == order.id,
-                    OrderActivity.action == ActivityAction.NOTE_CHANGED.value,
-                )
-                .order_by(OrderActivity.created_at.asc(), OrderActivity.id.asc())
-            )
-        )
-        .scalars()
-        .all()
-    )
-    currently_held = False
-    ever_approved = False
-    for detail in review_rows:
-        if not isinstance(detail, dict):
-            continue
-        if detail.get("needs_admin_review") is True:
-            currently_held = True
-        elif detail.get("admin_review_approved") is True:
-            currently_held = False
-            ever_approved = True
+    # Deterministic, order-independent check: held iff has_hold and not has_approval.
+    states = await dropship_routing_service.get_admin_review_states(db, [order.id])
+    has_hold, has_approval = states.get(order.id, (False, False))
 
-    if not currently_held:
-        if ever_approved:
-            return await order_service.get_order(db, order_id)
+    if has_approval:
+        return await order_service.get_order(db, order_id)
+
+    if not has_hold:
         raise UnprocessableError(
             "Order is not held for admin pricing review",
             code="order_not_held_for_review",
@@ -990,7 +968,6 @@ async def approve_pricing_review(
             code="order_not_pending_partner",
         )
 
-    del dropship_routing_service
     now = datetime.now(UTC)
     order_service.log_activity(
         db,
