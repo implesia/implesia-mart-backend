@@ -86,9 +86,7 @@ async def test_reports_count_delivered_at_and_keep_unknown_cost(
     known = await _create(
         client, auth_headers, title="Known lamp", price=500, quantity=10, cost_price="40.50"
     )
-    unknown = await _create(
-        client, auth_headers, title="Unknown lamp", price=200, quantity=10
-    )
+    unknown = await _create(client, auth_headers, title="Unknown lamp", price=200, quantity=10)
     idle = await _create(
         client, auth_headers, title="Idle cup", price=100, quantity=2, cost_price="10.00"
     )
@@ -360,9 +358,7 @@ async def test_reports_count_delivered_at_and_keep_unknown_cost(
     )
 
 
-async def test_reports_are_staff_reads(
-    client: AsyncClient, auth_headers: dict[str, str]
-) -> None:
+async def test_reports_are_staff_reads(client: AsyncClient, auth_headers: dict[str, str]) -> None:
     anonymous = await client.get(
         "/api/v1/admin/reports/sales", params={"from": "2026-11-01", "to": "2026-11-02"}
     )

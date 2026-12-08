@@ -65,9 +65,7 @@ class DropshipperStore(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     is_published: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
-    published_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     template_id: Mapped[str] = mapped_column(
         String(32),
         nullable=False,
@@ -145,9 +143,7 @@ class DropshipperStoreSlugRedirect(Base):
     """Previous storefront slug that permanently redirects (301) to the store's current slug."""
 
     __tablename__ = "dropshipper_store_slug_redirects"
-    __table_args__ = (
-        Index("ix_dropshipper_store_slug_redirects_store_id", "store_id"),
-    )
+    __table_args__ = (Index("ix_dropshipper_store_slug_redirects_store_id", "store_id"),)
 
     slug: Mapped[str] = mapped_column(String(80), primary_key=True)
     store_id: Mapped[uuid.UUID] = mapped_column(
@@ -194,9 +190,7 @@ class DropshipperStoreProduct(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
     )
-    sort_order: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0, server_default="0"
-    )
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 
     store: Mapped[DropshipperStore] = relationship(foreign_keys=[store_id])
     product: Mapped[Product] = relationship(foreign_keys=[product_id])

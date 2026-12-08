@@ -42,17 +42,13 @@ from app.services import dropshipper_hybrid_service
 
 
 async def _require_approved_profile(db: AsyncSession, user: User) -> DropshipperProfile:
-    prof = await db.scalar(
-        select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
-    )
+    prof = await db.scalar(select(DropshipperProfile).where(DropshipperProfile.user_id == user.id))
     if prof is None or prof.status != DropshipperStatus.APPROVED.value:
         raise PermissionDeniedError("Approved dropshipper account required.")
     return prof
 
 
-async def get_onboarding_checklist(
-    db: AsyncSession, user: User
-) -> OnboardingChecklistResponse:
+async def get_onboarding_checklist(db: AsyncSession, user: User) -> OnboardingChecklistResponse:
     prof = await _require_approved_profile(db, user)
     settings_row = await db.get(DropshippingSettings, 1)
     store = await db.scalar(

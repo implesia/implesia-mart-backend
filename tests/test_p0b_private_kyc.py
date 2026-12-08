@@ -28,9 +28,7 @@ from scripts.migrate_public_nid_to_private import migrate_public_nids
 from tests.conftest import TEST_PASSWORD
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-MIGRATION_0125_PATH = (
-    BACKEND_ROOT / "alembic" / "versions" / "0125_dropshipper_private_kyc_keys.py"
-)
+MIGRATION_0125_PATH = BACKEND_ROOT / "alembic" / "versions" / "0125_dropshipper_private_kyc_keys.py"
 
 # Minimal valid 1x1 PNG bytes
 _MINIMAL_PNG = (
@@ -166,9 +164,7 @@ async def test_nid_goes_to_private_storage_only_and_never_exposes_public_url_or_
     tmp_path: Path,
 ) -> None:
     media_dir, private_dir = _configure_tmp_storage(monkeypatch, tmp_path)
-    headers = await _register_user(
-        client, phone="01744000001", email="kyc-user1@example.com"
-    )
+    headers = await _register_user(client, phone="01744000001", email="kyc-user1@example.com")
 
     up_front = await client.post(
         "/api/v1/dropshipper/profile/upload",
@@ -679,14 +675,10 @@ def test_r2_private_storage_upload_verify_and_presign(
     assert calls["put"]["Key"] == key
     assert calls["put"]["CacheControl"] == "private, no-store"
 
-    assert private_kyc_storage.verify_private_object(
-        key, expected_size=len(_MINIMAL_PNG)
-    )
+    assert private_kyc_storage.verify_private_object(key, expected_size=len(_MINIMAL_PNG))
     assert calls["head"] == {"Bucket": "implesia-kyc-private", "Key": key}
 
-    url, _expires_at, ttl = private_kyc_storage.create_signed_url(
-        key, expires_in=3600
-    )
+    url, _expires_at, ttl = private_kyc_storage.create_signed_url(key, expires_in=3600)
     assert ttl == private_kyc_storage.MAX_SIGNED_URL_TTL_SECONDS == 600
     assert calls["presign"]["method"] == "get_object"
     assert calls["presign"]["params"] == {
@@ -695,4 +687,3 @@ def test_r2_private_storage_upload_verify_and_presign(
     }
     assert calls["presign"]["expires_in"] == 600
     assert url.startswith("https://private-r2.example/")
-

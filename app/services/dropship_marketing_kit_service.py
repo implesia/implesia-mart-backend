@@ -222,11 +222,7 @@ def generate_bangla_captions(
     """Template-based Bangla caption generator (zero external AI calls)."""
     price_str = f"৳{price:,}"
     bullet_block = "\n".join(f"✅ {h}" for h in highlights[:5])
-    link_line = (
-        f"🛒 অর্ডার করুন: {store_url}"
-        if store_url
-        else "📩 অর্ডার করতে ইনবক্স করুন বা কল করুন"
-    )
+    link_line = f"🛒 অর্ডার করুন: {store_url}" if store_url else "📩 অর্ডার করতে ইনবক্স করুন বা কল করুন"
     footer_clean = footer.strip()
     if not footer_clean:
         parts = [shop_name.strip()]

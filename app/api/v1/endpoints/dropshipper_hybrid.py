@@ -90,9 +90,7 @@ async def update_external_product(
     db: DbSession,
     user: RequireApprovedDropshipper,
 ) -> ExternalProductRead:
-    return await dropshipper_hybrid_service.update_external_product(
-        db, user, product_id, payload
-    )
+    return await dropshipper_hybrid_service.update_external_product(db, user, product_id, payload)
 
 
 @router.delete("/external-products/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -183,9 +181,7 @@ async def update_incomplete_order(
     db: DbSession,
     user: RequireApprovedDropshipper,
 ) -> DropshipperIncompleteOrderRead:
-    return await dropshipper_hybrid_service.update_incomplete_order(
-        db, user, record_id, payload
-    )
+    return await dropshipper_hybrid_service.update_incomplete_order(db, user, record_id, payload)
 
 
 # ---------------------------------------------------------------------------

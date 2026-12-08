@@ -117,8 +117,6 @@ async def test_phase12_link_targets_custom_page_gating_and_contact_inbox(
     assert r_inbox.json()[0]["id"] == inq_id
     assert r_inbox.json()[0]["is_read"] is False
 
-    r_read = await client.patch(
-        f"/api/v1/dropshipper/store/inquiries/{inq_id}/read", headers=hdr
-    )
+    r_read = await client.patch(f"/api/v1/dropshipper/store/inquiries/{inq_id}/read", headers=hdr)
     assert r_read.status_code == 200
     assert r_read.json()["is_read"] is True

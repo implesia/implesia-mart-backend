@@ -63,8 +63,7 @@ async def _snapshot(db: AsyncSession, product_id: uuid.UUID, order_id: uuid.UUID
     order = (
         await db.execute(
             text(
-                "SELECT number, status, total, customer_name, updated_at "
-                "FROM orders WHERE id = :id"
+                "SELECT number, status, total, customer_name, updated_at FROM orders WHERE id = :id"
             ),
             {"id": order_id},
         )
@@ -226,9 +225,7 @@ async def test_0093_adds_tables_and_leaves_existing_rows(
             await db.commit()
             note = (
                 await db.execute(
-                    text(
-                        "SELECT quantity, note, product_id FROM stock_movements WHERE id = :id"
-                    ),
+                    text("SELECT quantity, note, product_id FROM stock_movements WHERE id = :id"),
                     {"id": movement_id},
                 )
             ).one()
@@ -241,8 +238,7 @@ async def test_0093_adds_tables_and_leaves_existing_rows(
             gone = (
                 await db.execute(
                     text(
-                        "SELECT proname FROM pg_proc "
-                        "WHERE proname = 'stock_movements_insert_only'"
+                        "SELECT proname FROM pg_proc WHERE proname = 'stock_movements_insert_only'"
                     )
                 )
             ).scalar_one_or_none()

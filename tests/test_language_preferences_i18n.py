@@ -72,9 +72,7 @@ def test_0123_upgrade_keeps_existing_rows_and_fresh_table(tmp_path: Path) -> Non
             assert "admin_preferred_language" in cols
             row = conn.execute(sa.text("SELECT email, preferred_language FROM users")).one()
             assert row == ("kept@example.com", None)
-            conn.execute(
-                sa.text("UPDATE users SET preferred_language = 'bn' WHERE id = 'user-1'")
-            )
+            conn.execute(sa.text("UPDATE users SET preferred_language = 'bn' WHERE id = 'user-1'"))
             stored = conn.execute(sa.text("SELECT preferred_language FROM users")).scalar_one()
             assert stored == "bn"
 

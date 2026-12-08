@@ -175,9 +175,7 @@ def upgrade() -> None:
             batch_op.add_column(
                 sa.Column("dropshipper_id", postgresql.UUID(as_uuid=True), nullable=True)
             )
-            batch_op.add_column(
-                sa.Column("dropship_wholesale_total", sa.Integer(), nullable=True)
-            )
+            batch_op.add_column(sa.Column("dropship_wholesale_total", sa.Integer(), nullable=True))
             batch_op.add_column(sa.Column("dropship_profit_amount", sa.Integer(), nullable=True))
             batch_op.add_column(sa.Column("dropship_platform_fee", sa.Integer(), nullable=True))
             batch_op.add_column(
@@ -253,9 +251,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("enabled", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("registration_fee", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column(
-            "new_seller_max_active_orders", sa.Integer(), nullable=False, server_default="3"
-        ),
+        sa.Column("new_seller_max_active_orders", sa.Integer(), nullable=False, server_default="3"),
         sa.Column("trusted_delivery_threshold", sa.Integer(), nullable=False, server_default="5"),
         sa.Column("negative_wallet_limit", sa.Integer(), nullable=False, server_default="-200"),
         sa.Column("payout_unlock_days", sa.Integer(), nullable=False, server_default="3"),
@@ -374,22 +370,14 @@ def upgrade() -> None:
         sa.Column("nid_number", sa.String(length=40), nullable=False, server_default=""),
         sa.Column("nid_front_url", sa.String(length=500), nullable=True),
         sa.Column("nid_back_url", sa.String(length=500), nullable=True),
-        sa.Column(
-            "payout_method", sa.String(length=24), nullable=False, server_default="bkash"
-        ),
-        sa.Column(
-            "payout_account_number", sa.String(length=64), nullable=False, server_default=""
-        ),
-        sa.Column(
-            "payout_account_name", sa.String(length=160), nullable=False, server_default=""
-        ),
+        sa.Column("payout_method", sa.String(length=24), nullable=False, server_default="bkash"),
+        sa.Column("payout_account_number", sa.String(length=64), nullable=False, server_default=""),
+        sa.Column("payout_account_name", sa.String(length=160), nullable=False, server_default=""),
         sa.Column("bank_name", sa.String(length=120), nullable=True),
         sa.Column("bank_branch", sa.String(length=120), nullable=True),
         sa.Column("pending_balance", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("available_balance", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column(
-            "locked_withdrawal_balance", sa.Integer(), nullable=False, server_default="0"
-        ),
+        sa.Column("locked_withdrawal_balance", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("total_earned", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("total_withdrawn", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("delivered_count", sa.Integer(), nullable=False, server_default="0"),
@@ -442,9 +430,7 @@ def upgrade() -> None:
             name=op.f("ck_dropshipper_profiles_counters_non_negative"),
         ),
     )
-    op.create_index(
-        op.f("ix_dropshipper_profiles_status"), "dropshipper_profiles", ["status"]
-    )
+    op.create_index(op.f("ix_dropshipper_profiles_status"), "dropshipper_profiles", ["status"])
     op.create_index(
         op.f("ix_dropshipper_profiles_shop_slug"), "dropshipper_profiles", ["shop_slug"]
     )
@@ -530,9 +516,7 @@ def upgrade() -> None:
         sa.Column("status", sa.String(length=24), nullable=False, server_default="pending"),
         sa.Column("payout_method", sa.String(length=24), nullable=False),
         sa.Column("payout_account_number", sa.String(length=64), nullable=False),
-        sa.Column(
-            "payout_account_name", sa.String(length=160), nullable=False, server_default=""
-        ),
+        sa.Column("payout_account_name", sa.String(length=160), nullable=False, server_default=""),
         sa.Column("bank_name", sa.String(length=120), nullable=True),
         sa.Column("bank_branch", sa.String(length=120), nullable=True),
         sa.Column("transaction_id", sa.String(length=120), nullable=True),
@@ -741,15 +725,9 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_products_allow_dropshipping"), table_name="products")
     if is_sqlite:
         with op.batch_alter_table("products", schema=None) as batch_op:
-            batch_op.drop_constraint(
-                op.f("ck_products_max_sell_price_non_negative"), type_="check"
-            )
-            batch_op.drop_constraint(
-                op.f("ck_products_min_sell_price_non_negative"), type_="check"
-            )
-            batch_op.drop_constraint(
-                op.f("ck_products_dropship_price_non_negative"), type_="check"
-            )
+            batch_op.drop_constraint(op.f("ck_products_max_sell_price_non_negative"), type_="check")
+            batch_op.drop_constraint(op.f("ck_products_min_sell_price_non_negative"), type_="check")
+            batch_op.drop_constraint(op.f("ck_products_dropship_price_non_negative"), type_="check")
             batch_op.drop_column("max_sell_price")
             batch_op.drop_column("min_sell_price")
             batch_op.drop_column("dropship_price")

@@ -138,9 +138,7 @@ async def test_editor_can_add_reorder_and_remove_a_showcase_product(
     scarf = await _create(
         client, auth_headers, title="Scarf", slug="showcase-scarf", category="gadgets"
     )
-    await _create(
-        client, auth_headers, title="Gown", slug="showcase-gown", category="fashion"
-    )
+    await _create(client, auth_headers, title="Gown", slug="showcase-gown", category="fashion")
 
     listed = await client.get("/api/v1/admin/home/showcase", headers=auth_headers)
     assert listed.status_code == 200, listed.text

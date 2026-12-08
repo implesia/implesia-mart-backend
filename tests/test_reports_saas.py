@@ -26,9 +26,7 @@ ADMIN_REPORTS = "/api/v1/admin/reports"
 def test_new_report_presets_dhaka_calendar() -> None:
     moment = datetime(2026, 11, 10, 15, 0, tzinfo=SHOP)
 
-    _p, start, end, _o, _c = window_bounds(
-        preset="today", date_from=None, date_to=None, now=moment
-    )
+    _p, start, end, _o, _c = window_bounds(preset="today", date_from=None, date_to=None, now=moment)
     assert (start, end) == (date(2026, 11, 10), date(2026, 11, 10))
 
     _p, start, end, _o, _c = window_bounds(preset="7d", date_from=None, date_to=None, now=moment)
@@ -212,9 +210,7 @@ async def test_phase_b_saas_reports_and_exports(
             "purchased_on": "2026-11-09",
             "invoice_no": "INV-900",
             "note": "Restock",
-            "items": [
-                {"product_id": profitable["id"], "quantity": 5, "unit_cost": "600.00"}
-            ],
+            "items": [{"product_id": profitable["id"], "quantity": 5, "unit_cost": "600.00"}],
         },
     )
     assert purch.status_code == 201, purch.text
@@ -284,9 +280,7 @@ async def test_phase_b_saas_reports_and_exports(
     params = {"from": "2026-11-09", "to": "2026-11-09"}
 
     # --- A. Profit & Loss Summary (/profit-loss) ---
-    pnl_res = await client.get(
-        f"{ADMIN_REPORTS}/profit-loss", headers=auth_headers, params=params
-    )
+    pnl_res = await client.get(f"{ADMIN_REPORTS}/profit-loss", headers=auth_headers, params=params)
     assert pnl_res.status_code == 200, pnl_res.text
     pnl = pnl_res.json()
     assert pnl["gross_sales"] == cod_gross + 300 + 250
@@ -577,9 +571,7 @@ async def test_single_product_analytics_endpoint(
     assert "return" in types
 
     # 404 on missing product
-    missing = await client.get(
-        f"{ADMIN_PRODUCTS}/{uuid.uuid4()}/analytics", headers=auth_headers
-    )
+    missing = await client.get(f"{ADMIN_PRODUCTS}/{uuid.uuid4()}/analytics", headers=auth_headers)
     assert missing.status_code == 404
 
 
@@ -649,4 +641,3 @@ async def test_phase_b_filters_sorts_presets_and_empty_window(
     # Anonymous access is rejected (401)
     anon = await client.get(f"{ADMIN_REPORTS}/profit-loss", params={"preset": "today"})
     assert anon.status_code == 401
-

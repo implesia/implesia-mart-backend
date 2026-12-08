@@ -30,10 +30,7 @@ pytestmark = pytest.mark.asyncio
 
 def _load_migration_0127() -> Any:
     path = (
-        Path(__file__).resolve().parents[1]
-        / "alembic"
-        / "versions"
-        / "0127_email_auth_tokens.py"
+        Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0127_email_auth_tokens.py"
     )
     spec = importlib.util.spec_from_file_location("mig_0127", path)
     assert spec is not None and spec.loader is not None
@@ -55,9 +52,7 @@ class _CapturedEmail:
             context: dict[str, Any] | None = None,
             dev_console_link: str | None = None,
         ) -> bool:
-            rendered = email_service.render_template(
-                template, language=language, context=context
-            )
+            rendered = email_service.render_template(template, language=language, context=context)
             self.sent.append(
                 {
                     "to_email": to_email,
@@ -503,9 +498,7 @@ async def test_email_verification_and_dropshipper_email_requirement(
     assert captured.sent == []
 
     # Sending verification without email -> 422 email_required
-    send_no_email = await client.post(
-        "/api/v1/customer/email/send-verification", headers=headers
-    )
+    send_no_email = await client.post("/api/v1/customer/email/send-verification", headers=headers)
     assert send_no_email.status_code == 422
     assert send_no_email.json()["error"]["code"] == "email_required"
 
@@ -516,9 +509,7 @@ async def test_email_verification_and_dropshipper_email_requirement(
         "payout_method": "bkash",
         "payout_account_number": phone,
     }
-    apply_fail = await client.post(
-        "/api/v1/dropshipper/apply", headers=headers, json=apply_base
-    )
+    apply_fail = await client.post("/api/v1/dropshipper/apply", headers=headers, json=apply_base)
     assert apply_fail.status_code == 422
     assert apply_fail.json()["error"]["code"] == "email_required_for_dropshipper"
 
@@ -538,9 +529,7 @@ async def test_email_verification_and_dropshipper_email_requirement(
     assert prof.json()["email_verified_at"] is None
 
     # Request email verification -> sends link, verify succeeds once
-    send_ok = await client.post(
-        "/api/v1/customer/email/send-verification", headers=headers
-    )
+    send_ok = await client.post("/api/v1/customer/email/send-verification", headers=headers)
     assert send_ok.status_code == 200
     assert send_ok.json()["sent"] is True
     assert len(captured.sent) == 1
@@ -560,17 +549,13 @@ async def test_email_verification_and_dropshipper_email_requirement(
     # Profile now shows email_verified_at set; re-requesting returns already_verified=True
     prof2 = await client.get("/api/v1/customer/profile", headers=headers)
     assert prof2.json()["email_verified_at"] is not None
-    send_again = await client.post(
-        "/api/v1/customer/email/send-verification", headers=headers
-    )
+    send_again = await client.post("/api/v1/customer/email/send-verification", headers=headers)
     assert send_again.status_code == 200
     assert send_again.json()["already_verified"] is True
 
     # Changing email resets email_verified_at to None
     new_email = f"changed-{uuid.uuid4().hex[:8]}@example.com"
-    upd = await client.patch(
-        "/api/v1/customer/profile", headers=headers, json={"email": new_email}
-    )
+    upd = await client.patch("/api/v1/customer/profile", headers=headers, json={"email": new_email})
     assert upd.status_code == 200
     assert upd.json()["email"] == new_email
     assert upd.json()["email_verified_at"] is None

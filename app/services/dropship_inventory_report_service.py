@@ -83,9 +83,7 @@ def _safe_cell(value: object) -> object:
     return value
 
 
-def _build_xlsx(
-    title: str, headers: Sequence[str], rows: Sequence[Sequence[object]]
-) -> bytes:
+def _build_xlsx(title: str, headers: Sequence[str], rows: Sequence[Sequence[object]]) -> bytes:
     wb = Workbook()
     ws = wb.active
     assert ws is not None
@@ -205,9 +203,7 @@ async def _collect_demand_vs_stock(
     # Primary variant SKU lookup (first active variant SKU or product.slug)
     variants = list(
         (
-            await db.scalars(
-                select(ProductVariant).where(ProductVariant.product_id.in_(prod_ids))
-            )
+            await db.scalars(select(ProductVariant).where(ProductVariant.product_id.in_(prod_ids)))
         ).all()
     )
     sku_by_prod: dict[uuid.UUID, str] = {}
@@ -320,8 +316,7 @@ async def _collect_demand_vs_stock(
         target_stock = math.ceil(vel_ref * eff_lead)
         reorder = max(0, target_stock - avail) if avail is not None else 0
         low_flag = bool(
-            avail is not None
-            and (avail <= low_thresh or (doc7 is not None and doc7 < eff_lead))
+            avail is not None and (avail <= low_thresh or (doc7 is not None and doc7 < eff_lead))
         )
         result.append(
             DemandVsStockRow(
@@ -900,8 +895,7 @@ async def preview_catalog_import(
             and Decimal(ds_price) < prod.cost_price
         ):
             errs.append(
-                f"dropship_price ({ds_price}) is below cost_price "
-                f"({float(prod.cost_price):.2f})."
+                f"dropship_price ({ds_price}) is below cost_price ({float(prod.cost_price):.2f})."
             )
 
         is_valid = len(errs) == 0 and prod is not None and allow_val is not None
@@ -961,8 +955,7 @@ async def confirm_catalog_import(
 ) -> CatalogImportBatchRead:
     prod_ids = list({r.product_id for r in payload.rows})
     prods = {
-        p.id: p
-        for p in (await db.scalars(select(Product).where(Product.id.in_(prod_ids)))).all()
+        p.id: p for p in (await db.scalars(select(Product).where(Product.id.in_(prod_ids)))).all()
     }
 
     snapshot: list[dict[str, Any]] = []
@@ -1083,8 +1076,7 @@ async def undo_catalog_import_batch(
     entries = json.loads(batch.snapshot_json or "[]")
     prod_ids = [uuid.UUID(e["product_id"]) for e in entries if e.get("product_id")]
     prods = {
-        p.id: p
-        for p in (await db.scalars(select(Product).where(Product.id.in_(prod_ids)))).all()
+        p.id: p for p in (await db.scalars(select(Product).where(Product.id.in_(prod_ids)))).all()
     }
     for entry in entries:
         pid = uuid.UUID(entry["product_id"])
@@ -1158,8 +1150,7 @@ async def notify_partners_low_stock_if_enabled(
         return 0
 
     users = {
-        u.id: u
-        for u in (await db.scalars(select(User).where(User.id.in_(partner_ids)))).all()
+        u.id: u for u in (await db.scalars(select(User).where(User.id.in_(partner_ids)))).all()
     }
     is_oos = product.quantity <= 0
     sent = 0
@@ -1168,9 +1159,7 @@ async def notify_partners_low_stock_if_enabled(
         lang = u.preferred_language if (u and u.preferred_language in ("bn", "en")) else "bn"
         if is_oos:
             title = (
-                f"স্টক শেষ: {product.title}"
-                if lang == "bn"
-                else f"Out of Stock: {product.title}"
+                f"স্টক শেষ: {product.title}" if lang == "bn" else f"Out of Stock: {product.title}"
             )
             msg = (
                 f"আপনার স্টোরে থাকা '{product.title}' পণ্যটির স্টক শেষ হয়ে গেছে। "
@@ -1180,9 +1169,7 @@ async def notify_partners_low_stock_if_enabled(
             )
         else:
             title = (
-                f"স্টক কম: {product.title}"
-                if lang == "bn"
-                else f"Low Stock Alert: {product.title}"
+                f"স্টক কম: {product.title}" if lang == "bn" else f"Low Stock Alert: {product.title}"
             )
             msg = (
                 f"'{product.title}' এর মাত্র {product.quantity} টি স্টক বাকি আছে।"

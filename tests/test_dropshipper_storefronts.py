@@ -379,9 +379,7 @@ async def test_public_store_live_stock_auto_hide_and_direct_checkout(
     assert capi_calls[0]["event_id"] == o_data["analytics_event_id"]
 
     # Verify order routed into dropship engine & delivering credits dropshipper's wallet!
-    order_row = await db_session.scalar(
-        select(Order).where(Order.number == o_data["order_number"])
-    )
+    order_row = await db_session.scalar(select(Order).where(Order.number == o_data["order_number"]))
     assert order_row is not None
     assert order_row.channel == "dropship"
     assert order_row.white_label_shop_name == "Apex Hub"

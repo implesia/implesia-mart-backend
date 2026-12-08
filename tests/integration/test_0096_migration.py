@@ -39,10 +39,7 @@ async def _run(db: AsyncSession, direction: str) -> None:
 
 async def _tables(db: AsyncSession) -> set[str]:
     rows = await db.execute(
-        text(
-            "SELECT table_name FROM information_schema.tables "
-            "WHERE table_schema = 'public'"
-        )
+        text("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")
     )
     return {row[0] for row in rows}
 

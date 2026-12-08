@@ -106,9 +106,7 @@ def _parcel_settled_amount(
     return max(int(order.total) - paid_before, 0)
 
 
-async def get_balance(
-    *, client: SteadfastClient = steadfast_client
-) -> SteadfastBalanceResponse:
+async def get_balance(*, client: SteadfastClient = steadfast_client) -> SteadfastBalanceResponse:
     raw = await client.get_balance()
     bal_raw = raw.get("current_balance")
     balance: float | None = None
@@ -206,14 +204,12 @@ async def _cross_match_parcels(
     for p in parcels:
         cid = _str_or_none(p.get("consignment_id"))
         inv = _str_or_none(p.get("invoice"))
-        shipment = (
-            (shipments_by_cid.get(cid) if cid else None)
-            or (shipments_by_invoice.get(inv) if inv else None)
+        shipment = (shipments_by_cid.get(cid) if cid else None) or (
+            shipments_by_invoice.get(inv) if inv else None
         )
         order = (
-            (orders_by_id.get(shipment.order_id) if shipment and shipment.order_id else None)
-            or (orders_by_number.get(inv) if inv else None)
-        )
+            orders_by_id.get(shipment.order_id) if shipment and shipment.order_id else None
+        ) or (orders_by_number.get(inv) if inv else None)
         if order is None:
             unmatched.append(p)
             continue

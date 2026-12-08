@@ -22,9 +22,7 @@ class UserAuthToken(UUIDPrimaryKeyMixin, Base):
     """
 
     __tablename__ = "user_auth_tokens"
-    __table_args__ = (
-        Index("ix_user_auth_tokens_user_purpose", "user_id", "purpose"),
-    )
+    __table_args__ = (Index("ix_user_auth_tokens_user_purpose", "user_id", "purpose"),)
 
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"),

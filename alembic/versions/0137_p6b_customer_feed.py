@@ -68,12 +68,8 @@ def upgrade() -> None:
     op.create_index(
         "ix_customer_return_requests_order_id", "customer_return_requests", ["order_id"]
     )
-    op.create_index(
-        "ix_customer_return_requests_user_id", "customer_return_requests", ["user_id"]
-    )
-    op.create_index(
-        "ix_customer_return_requests_status", "customer_return_requests", ["status"]
-    )
+    op.create_index("ix_customer_return_requests_user_id", "customer_return_requests", ["user_id"])
+    op.create_index("ix_customer_return_requests_status", "customer_return_requests", ["status"])
 
 
 def downgrade() -> None:

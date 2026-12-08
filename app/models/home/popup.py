@@ -16,9 +16,7 @@ class HomePopup(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     badge_text: Mapped[str] = mapped_column(
         String(60), nullable=False, default="", server_default=""
     )
-    heading: Mapped[str] = mapped_column(
-        String(140), nullable=False, default="", server_default=""
-    )
+    heading: Mapped[str] = mapped_column(String(140), nullable=False, default="", server_default="")
     body: Mapped[str] = mapped_column(String(400), nullable=False, default="", server_default="")
     coupon_code: Mapped[str] = mapped_column(
         String(40), nullable=False, default="", server_default=""

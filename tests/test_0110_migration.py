@@ -36,8 +36,7 @@ def test_alembic_has_single_head_0110() -> None:
     # additive revisions (0111, 0112, ...) do not require rewriting this test.
     ancestry = [rev.revision for rev in script.walk_revisions(base="base", head=head)]
     assert "0110" in ancestry, (
-        f"Expected 0110 to be the current head or an ancestor of {head}, "
-        f"ancestry={ancestry}"
+        f"Expected 0110 to be the current head or an ancestor of {head}, ancestry={ancestry}"
     )
 
     rev = script.get_revision("0110")
@@ -158,9 +157,7 @@ def test_0110_upgrade_and_downgrade_schema_and_rbac_seed(tmp_path: Path) -> None
             assert "conversation_read_states" not in tables_after
 
             remaining_seeded = conn.execute(
-                sa.text(
-                    "SELECT COUNT(*) FROM role_permissions WHERE module_key = 'communication'"
-                )
+                sa.text("SELECT COUNT(*) FROM role_permissions WHERE module_key = 'communication'")
             ).scalar()
             assert remaining_seeded == 0
     finally:

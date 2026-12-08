@@ -120,8 +120,7 @@ async def test_communication_rbac_matrix_and_custom_role_isolation(
     assert "communication" in module_keys
 
     perms_by_role = {
-        r["role"]: {p["module_key"]: p["access"] for p in r["permissions"]}
-        for r in body["roles"]
+        r["role"]: {p["module_key"]: p["access"] for p in r["permissions"]} for r in body["roles"]
     }
     assert perms_by_role["superadmin"]["communication"] == "full"
     assert perms_by_role["editor"]["communication"] == "read_write"
@@ -264,9 +263,7 @@ async def test_customer_isolation_reuse_and_internal_note_privacy(
 
     # Customer B cannot read, post, mark read, or upload to Customer A's thread
     assert (
-        await client.get(
-            f"/api/v1/customer/conversations/{conv_id}/messages", headers=headers_b
-        )
+        await client.get(f"/api/v1/customer/conversations/{conv_id}/messages", headers=headers_b)
     ).status_code == 404
     assert (
         await client.post(
@@ -276,9 +273,7 @@ async def test_customer_isolation_reuse_and_internal_note_privacy(
         )
     ).status_code == 404
     assert (
-        await client.post(
-            f"/api/v1/customer/conversations/{conv_id}/read", headers=headers_b
-        )
+        await client.post(f"/api/v1/customer/conversations/{conv_id}/read", headers=headers_b)
     ).status_code == 404
     b_list = await client.get("/api/v1/customer/conversations", headers=headers_b)
     assert b_list.status_code == 200

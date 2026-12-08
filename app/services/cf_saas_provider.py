@@ -155,9 +155,7 @@ class MockCustomHostnameProvider:
 
         if entry.get("forced"):
             return ProviderHostnameResult(
-                provider_hostname_id=str(
-                    entry.get("provider_hostname_id") or provider_hostname_id
-                ),
+                provider_hostname_id=str(entry.get("provider_hostname_id") or provider_hostname_id),
                 hostname=key,
                 status=entry["status"],
                 ssl_status=entry["ssl_status"],

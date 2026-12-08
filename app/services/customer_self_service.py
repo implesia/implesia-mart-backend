@@ -253,9 +253,7 @@ async def create_return_request(
         else:
             await telegram_notify.send_message(f"return:{order.number}", msg)
 
-    return _serialize_return(
-        row, order=order, include_signed_urls=True, api_base_url=api_base_url
-    )
+    return _serialize_return(row, order=order, include_signed_urls=True, api_base_url=api_base_url)
 
 
 async def list_my_return_requests(
@@ -361,9 +359,7 @@ async def admin_review_return_request(
     await db.commit()
     await db.refresh(row)
 
-    return _serialize_return(
-        row, order=order, include_signed_urls=True, api_base_url=api_base_url
-    )
+    return _serialize_return(row, order=order, include_signed_urls=True, api_base_url=api_base_url)
 
 
 async def reorder_past_order(
@@ -439,9 +435,7 @@ async def reorder_past_order(
         var_id = variant.id if variant is not None else None
         live_price = int(variant.price if variant and variant.price else product.price)
 
-        if prod_status != StockStatus.AVAILABLE or (
-            prod_qty is not None and prod_qty <= 0
-        ):
+        if prod_status != StockStatus.AVAILABLE or (prod_qty is not None and prod_qty <= 0):
             skipped_count += 1
             results.append(
                 CustomerReorderItem(

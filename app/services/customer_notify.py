@@ -125,9 +125,7 @@ async def _resolve_dropship_branding(
         select(DropshipperStore.slug).where(DropshipperStore.dropshipper_id == order.dropshipper_id)
     )
     cleaned_slug = (
-        store_slug.strip().lower()
-        if isinstance(store_slug, str) and store_slug.strip()
-        else None
+        store_slug.strip().lower() if isinstance(store_slug, str) and store_slug.strip() else None
     )
     brand = (order.white_label_shop_name or "").strip()
     if not brand:

@@ -460,9 +460,7 @@ async def test_realtime_order_and_notification_events_dispatched(
             db_session, order_row, OrderStatus.CONFIRMED.value
         )
         assert notif is not None
-        assert any(
-            ch == user_ch and env["type"] == "notification.created" for ch, env in captured
-        )
+        assert any(ch == user_ch and env["type"] == "notification.created" for ch, env in captured)
 
         captured.clear()
         read_res = await client.patch(

@@ -63,8 +63,7 @@ async def _columns(db: AsyncSession, table: str) -> set[str]:
 async def _order_index_names(db: AsyncSession) -> set[str]:
     rows = await db.execute(
         text(
-            "SELECT indexname FROM pg_indexes "
-            "WHERE schemaname = 'public' AND tablename = 'orders'"
+            "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'orders'"
         )
     )
     return {row[0] for row in rows}

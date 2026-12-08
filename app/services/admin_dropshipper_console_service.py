@@ -1544,9 +1544,9 @@ async def _collect_partner_performance(
     }
     attr = sort_by if sort_by in valid_attrs else "orders_received"
     rows.sort(
-        key=lambda r: getattr(r, attr).lower()
-        if isinstance(getattr(r, attr), str)
-        else getattr(r, attr),
+        key=lambda r: (
+            getattr(r, attr).lower() if isinstance(getattr(r, attr), str) else getattr(r, attr)
+        ),
         reverse=reverse,
     )
     return rows
@@ -1784,9 +1784,7 @@ async def export_partners_xlsx(
             p.total_earned,
             p.delivered_count,
             p.returned_count,
-            "Locked OFF"
-            if p.auto_forward_locked
-            else ("ON" if p.auto_forward_orders else "OFF"),
+            "Locked OFF" if p.auto_forward_locked else ("ON" if p.auto_forward_orders else "OFF"),
             p.created_at,
         )
         for p in profiles

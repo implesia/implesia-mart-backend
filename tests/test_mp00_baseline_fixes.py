@@ -382,9 +382,7 @@ async def test_one_click_add_and_undo_dropshipping_link_cms(
 
 
 @pytest.mark.asyncio
-async def test_readonly_smoke_checks_local(
-    client: AsyncClient, db_session: AsyncSession
-) -> None:
+async def test_readonly_smoke_checks_local(client: AsyncClient, db_session: AsyncSession) -> None:
     admin, partner, profile = await _seed_superadmin_and_partner(db_session, suffix="smk1")
     admin_hdrs = await _admin_headers(client, admin)
     partner_hdrs = await _partner_headers(client, partner)
