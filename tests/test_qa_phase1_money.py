@@ -1209,3 +1209,191 @@ async def test_b01_storefront_below_min_sell_price_with_positive_profit_held(
         and "below_min_sell_price" in (a.detail.get("reasons") or [])
         for a in activities
     )
+
+
+@pytest.mark.asyncio
+async def test_b01_partner_forward_blocked_while_held_single_bulk_and_allowed_after_admin_approve(
+    db_session: AsyncSession, client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    """Held storefront order cannot be forwarded by partner until admin approves."""
+    from app.models.dropshipper_store import DropshipperStore, DropshipperStoreProduct
+    from app.models.order import ActivityAction, Order, OrderActivity
+    from app.models.product import Product
+    from app.services import order_service
+
+    user, profile, headers = await _seed_partner(
+        db_session, client, email="b01-gate@example.com", available_balance=1000
+    )
+    user_id = user.id
+    # Disable auto-forward so both orders start as pending_partner (one held, one normal)
+    profile.auto_forward_orders = False
+    slug = f"b01-gate-{uuid.uuid4().hex[:6]}"
+    store = DropshipperStore(
+        dropshipper_id=user_id,
+        profile_id=profile.id,
+        slug=slug,
+        is_published=True,
+        template_id="modern_tech",
+        brand_config={"shop_name": profile.shop_name, "phone": "01700000001"},
+    )
+    db_session.add(store)
+    await db_session.flush()
+
+    # Held product: wholesale=1000, fees=70 -> storefront price=1020 -> negative profit (-50)
+    prod_held = Product(
+        title="Held Gadget",
+        slug=f"held-gadget-{uuid.uuid4().hex[:6]}",
+        price=1500,
+        quantity=10,
+        status="available",
+        published=True,
+        allow_dropshipping=True,
+        dropship_price=1000,
+        content={},
+    )
+    # Normal product: wholesale=1000, fees=70 -> storefront price=1250 -> profit=+180
+    prod_ok = Product(
+        title="Normal Gadget",
+        slug=f"normal-gadget-{uuid.uuid4().hex[:6]}",
+        price=1500,
+        quantity=10,
+        status="available",
+        published=True,
+        allow_dropshipping=True,
+        dropship_price=1000,
+        content={},
+    )
+    db_session.add_all([prod_held, prod_ok])
+    await db_session.flush()
+
+    db_session.add_all(
+        [
+            DropshipperStoreProduct(
+                store_id=store.id,
+                product_id=prod_held.id,
+                selling_price=1020,
+                is_featured=True,
+            ),
+            DropshipperStoreProduct(
+                store_id=store.id,
+                product_id=prod_ok.id,
+                selling_price=1250,
+                is_featured=False,
+            ),
+        ]
+    )
+    await db_session.commit()
+    prod_held_id = str(prod_held.id)
+    prod_ok_id = str(prod_ok.id)
+
+    r_held = await client.post(
+        f"/api/v1/public/stores/{slug}/orders",
+        headers={"Idempotency-Key": f"gate-held-{uuid.uuid4().hex}"},
+        json={
+            "customer_name": "Held Buyer",
+            "phone": "01700000083",
+            "district": "Dhaka",
+            "area": "Dhanmondi",
+            "address": "House 10, Road 4",
+            "items": [{"product_id": prod_held_id, "quantity": 1}],
+        },
+    )
+    assert r_held.status_code == 201, r_held.text
+    held_num = r_held.json()["order_number"]
+
+    r_ok = await client.post(
+        f"/api/v1/public/stores/{slug}/orders",
+        headers={"Idempotency-Key": f"gate-ok-{uuid.uuid4().hex}"},
+        json={
+            "customer_name": "Normal Buyer",
+            "phone": "01700000084",
+            "district": "Dhaka",
+            "area": "Dhanmondi",
+            "address": "House 11, Road 4",
+            "items": [{"product_id": prod_ok_id, "quantity": 1}],
+        },
+    )
+    assert r_ok.status_code == 201, r_ok.text
+    ok_num = r_ok.json()["order_number"]
+
+    # Partner order list reflects needs_admin_review accurately
+    list_res = await client.get("/api/v1/dropshipper/orders", headers=headers)
+    assert list_res.status_code == 200, list_res.text
+    by_num = {it["number"]: it for it in list_res.json()["items"]}
+    assert by_num[held_num]["needs_admin_review"] is True
+    assert by_num[ok_num]["needs_admin_review"] is False
+
+    # 1. Single partner Confirm & Send on held order -> 409 admin_review_pending
+    s1 = await client.post(
+        f"/api/v1/dropshipper/orders/{held_num}/send-to-implesia",
+        headers=headers,
+    )
+    assert s1.status_code == 409, s1.text
+    assert s1.json()["error"]["code"] == "admin_review_pending"
+
+    # Unrelated note_changed activity must NOT clear the admin review hold
+    held_order = await db_session.scalar(select(Order).where(Order.number == held_num))
+    assert held_order is not None
+    held_order_id = held_order.id
+    order_service.log_activity(
+        db_session,
+        held_order_id,
+        None,
+        ActivityAction.NOTE_CHANGED.value,
+        "Customer asked to call before delivery",
+        {"note": "Call before delivery"},
+    )
+    await db_session.commit()
+
+    s2 = await client.post(
+        f"/api/v1/dropshipper/orders/{held_num}/send-to-implesia",
+        headers=headers,
+    )
+    assert s2.status_code == 409, s2.text
+    assert s2.json()["error"]["code"] == "admin_review_pending"
+
+    # 2. Bulk confirm skips held order and reports it while confirming the normal order
+    bulk_res = await client.post(
+        "/api/v1/dropshipper/orders/bulk-confirm",
+        headers=headers,
+        json={"order_numbers": [held_num, ok_num]},
+    )
+    assert bulk_res.status_code == 200, bulk_res.text
+    bulk_body = bulk_res.json()
+    assert bulk_body["confirmed"] == [ok_num]
+    assert len(bulk_body["failed"]) == 1
+    assert bulk_body["failed"][0]["order_number"] == held_num
+    assert "admin" in bulk_body["failed"][0]["reason"].lower()
+
+    # 3. Admin approves pricing review (idempotent on repeat call)
+    a1 = await client.post(
+        f"/api/v1/admin/orders/{held_order_id}/approve-pricing-review",
+        headers=auth_headers,
+    )
+    assert a1.status_code == 200, a1.text
+
+    a2 = await client.post(
+        f"/api/v1/admin/orders/{held_order_id}/approve-pricing-review",
+        headers=auth_headers,
+    )
+    assert a2.status_code == 200, a2.text
+
+    approvals = [
+        act
+        for act in (
+            await db_session.scalars(
+                select(OrderActivity).where(OrderActivity.order_id == held_order_id)
+            )
+        ).all()
+        if isinstance(act.detail, dict) and act.detail.get("admin_review_approved") is True
+    ]
+    assert len(approvals) == 1
+
+    # 4. Partner can now forward the previously held order
+    s3 = await client.post(
+        f"/api/v1/dropshipper/orders/{held_num}/send-to-implesia",
+        headers=headers,
+    )
+    assert s3.status_code == 200, s3.text
+    assert s3.json()["partner_fulfillment_status"] == "sent_to_implesia"
+    assert s3.json()["needs_admin_review"] is False

@@ -1930,7 +1930,11 @@ async def public_create_order(
             else:
                 guard_failure = guard_result
 
-        created, was_replayed = await dropship_order_service.create_order_with_meta(
+        (
+            created,
+            was_replayed,
+            held_for_admin_review,
+        ) = await dropship_order_service.create_order_with_meta(
             db,
             owner,
             DropshipOrderCreateRequest(
@@ -1993,31 +1997,10 @@ async def public_create_order(
                 elif utm_changed:
                     await db.commit()
 
-                from app.models.order import ActivityAction, OrderActivity
                 from app.services import dropship_notification_service
 
-                pricing_hold_note = (
-                    (
-                        await db.execute(
-                            select(OrderActivity)
-                            .where(
-                                OrderActivity.order_id == imp_order.id,
-                                OrderActivity.action == ActivityAction.NOTE_CHANGED.value,
-                            )
-                            .order_by(OrderActivity.created_at.desc())
-                        )
-                    )
-                    .scalars()
-                    .first()
-                )
-                is_pricing_hold = (
-                    pricing_hold_note is not None
-                    and isinstance(pricing_hold_note.detail, dict)
-                    and pricing_hold_note.detail.get("needs_admin_review") is True
-                )
-
                 effective_guard_failure = guard_failure
-                if is_pricing_hold:
+                if held_for_admin_review:
                     effective_guard_failure = dropship_routing_service.ForwardGuardResult(
                         ok=False,
                         code="pricing_review_required",

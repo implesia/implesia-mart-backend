@@ -603,7 +603,7 @@ async def create_offline_order(
             )
         )
 
-    created, _replayed = await dropship_order_service.create_order_with_meta(
+    created, _replayed, _held = await dropship_order_service.create_order_with_meta(
         db,
         user,
         DropshipOrderCreateRequest(
@@ -753,9 +753,7 @@ async def upsert_public_incomplete_checkout(
     # Task 3: incomplete-checkout alert ONLY if the partner's effective plan allows it.
     from app.services import dropship_notification_service, dropship_subscription_service
 
-    effective = await dropship_subscription_service.resolve_effective_plan(
-        db, store.dropshipper_id
-    )
+    effective = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
     if effective.plan.allow_incomplete_recovery:
         profile = await db.scalar(
             select(DropshipperProfile).where(DropshipperProfile.user_id == store.dropshipper_id)

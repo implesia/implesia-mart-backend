@@ -80,7 +80,7 @@ def _dropship_actor(user: User) -> str:
     return f"dropshipper:{user.id}"
 
 
-def _order_to_summary(order: Order) -> DropshipOrderSummary:
+def _order_to_summary(order: Order, *, needs_admin_review: bool = False) -> DropshipOrderSummary:
     items = list(order.items or [])
     return DropshipOrderSummary(
         id=order.id,
@@ -107,11 +107,12 @@ def _order_to_summary(order: Order) -> DropshipOrderSummary:
         fulfillment_owner=order.fulfillment_owner,
         partner_fulfillment_status=order.partner_fulfillment_status,
         sent_to_implesia_at=order.sent_to_implesia_at,
+        needs_admin_review=needs_admin_review,
     )
 
 
-def _order_to_detail(order: Order) -> DropshipOrderDetail:
-    summary = _order_to_summary(order)
+def _order_to_detail(order: Order, *, needs_admin_review: bool = False) -> DropshipOrderDetail:
+    summary = _order_to_summary(order, needs_admin_review=needs_admin_review)
     threshold = int(app_settings.dropship_low_profit_warning_threshold)
     low_warn = 0 <= summary.profit_amount < threshold
     return DropshipOrderDetail(
@@ -397,15 +398,16 @@ async def create_order_with_meta(
     initial_forwarded_source: str | None = "partner",
     routing_source: str = "partner",
     order_origin: str = OrderOrigin.ONLINE.value,
-) -> tuple[DropshipOrderDetail, bool]:
-    """Create a dropship order and return ``(detail, was_replayed)``."""
+) -> tuple[DropshipOrderDetail, bool, bool]:
+    """Create a dropship order and return ``(detail, was_replayed, held_for_admin_review)``."""
     from app.services import dropship_routing_service
 
     key = order_service.require_idempotency_key(idempotency_key)
     actor = _dropship_actor(user)
     existing = await _replay(db, actor, key)
     if existing is not None:
-        return _order_to_detail(existing), True
+        held = await dropship_routing_service.is_order_held_for_admin_review(db, existing.id)
+        return _order_to_detail(existing, needs_admin_review=held), True, held
 
     telegram_notify.discard_low_stock(db)
     inventory_service.clear_pending_sales(db)
@@ -618,7 +620,8 @@ async def create_order_with_meta(
         telegram_notify.discard_low_stock(db)
         replayed = await _replay(db, actor, key)
         if replayed is not None:
-            return _order_to_detail(replayed), True
+            held = await dropship_routing_service.is_order_held_for_admin_review(db, replayed.id)
+            return _order_to_detail(replayed, needs_admin_review=held), True, held
         raise ConflictError("Could not place the order. Try again.") from None
 
     db.expire_all()
@@ -637,7 +640,11 @@ async def create_order_with_meta(
             source=source_val,  # type: ignore[arg-type]
         )
     telegram_notify.flush_low_stock(db, background)
-    return _order_to_detail(loaded), False
+    return (
+        _order_to_detail(loaded, needs_admin_review=storefront_pricing_hold),
+        False,
+        storefront_pricing_hold,
+    )
 
 
 async def create_order(
@@ -647,7 +654,7 @@ async def create_order(
     idempotency_key: str,
     background: BackgroundTasks | None = None,
 ) -> DropshipOrderDetail:
-    detail, _replayed = await create_order_with_meta(
+    detail, _replayed, _held = await create_order_with_meta(
         db,
         user,
         payload,
@@ -666,6 +673,8 @@ async def list_orders(
     page: int = 1,
     page_size: int = 20,
 ) -> DropshipOrderListResponse:
+    from app.services import dropship_routing_service
+
     conds: list[Any] = [Order.dropshipper_id == user.id]
     if status:
         conds.append(Order.status == status)
@@ -689,8 +698,11 @@ async def list_orders(
         )
     ).all()
 
+    held_ids = await dropship_routing_service.get_orders_held_for_admin_review(
+        db, [o.id for o in orders]
+    )
     return DropshipOrderListResponse(
-        items=[_order_to_summary(o) for o in orders],
+        items=[_order_to_summary(o, needs_admin_review=(o.id in held_ids)) for o in orders],
         total=total,
         page=page,
         page_size=page_size,
@@ -699,6 +711,8 @@ async def list_orders(
 
 
 async def get_order(db: AsyncSession, user: User, order_number: str) -> DropshipOrderDetail:
+    from app.services import dropship_routing_service
+
     order = (
         await db.execute(
             select(Order)
@@ -708,7 +722,8 @@ async def get_order(db: AsyncSession, user: User, order_number: str) -> Dropship
     ).scalar_one_or_none()
     if order is None:
         raise NotFoundError("Order not found")
-    return _order_to_detail(order)
+    held = await dropship_routing_service.is_order_held_for_admin_review(db, order.id)
+    return _order_to_detail(order, needs_admin_review=held)
 
 
 async def get_order_tracking(

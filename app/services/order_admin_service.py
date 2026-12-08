@@ -874,6 +874,20 @@ async def forward_to_implesia(
         raise UnprocessableError("Cancelled or returned orders cannot be forwarded to Implesia")
 
     now = datetime.now(UTC)
+    if await dropship_routing_service.is_order_held_for_admin_review(db, order.id):
+        order_service.log_activity(
+            db,
+            order.id,
+            actor.id,
+            ActivityAction.NOTE_CHANGED.value,
+            "Admin approved pricing review hold via direct forward",
+            {
+                "admin_review_approved": True,
+                "needs_admin_review": False,
+                "approved_by": str(actor.id),
+                "approved_at": now.isoformat(),
+            },
+        )
     order.partner_fulfillment_status = "sent_to_implesia"
     order.sent_to_implesia_at = now
     order.forwarded_source = "admin"
@@ -909,6 +923,56 @@ async def forward_to_implesia(
         loaded,
         source="admin",
     )
+    return await order_service.get_order(db, order_id)
+
+
+async def approve_pricing_review(
+    db: AsyncSession,
+    order_id: uuid.UUID,
+    *,
+    actor: User,
+) -> OrderRead:
+    """Idempotently clear an admin pricing-review hold on a dropship order.
+
+    Once approved, the partner (or existing Confirm & Send flow) may forward the
+    order to Implesia. Re-approving an already-cleared order is a safe no-op.
+    """
+    from app.services import dropship_routing_service
+
+    order = await order_service._load(db, order_id)
+    if order.dropshipper_id is None:
+        raise UnprocessableError("Only dropship orders can have a pricing-review hold")
+
+    if not await dropship_routing_service.is_order_held_for_admin_review(db, order.id):
+        return await order_service.get_order(db, order_id)
+
+    now = datetime.now(UTC)
+    order_service.log_activity(
+        db,
+        order.id,
+        actor.id,
+        ActivityAction.NOTE_CHANGED.value,
+        "Admin approved pricing review hold; order unlocked for forwarding",
+        {
+            "admin_review_approved": True,
+            "needs_admin_review": False,
+            "approved_by": str(actor.id),
+            "approved_at": now.isoformat(),
+        },
+    )
+    await audit_service.record(
+        db,
+        actor_id=actor.id,
+        action=AuditAction.ADMIN_WRITE,
+        target_type="order",
+        target_id=str(order.id),
+        metadata={
+            "action": "approve_pricing_review",
+            "order_number": order.number,
+            "dropshipper_id": str(order.dropshipper_id),
+        },
+    )
+    await db.commit()
     return await order_service.get_order(db, order_id)
 
 

@@ -588,6 +588,7 @@ class DropshipOrderSummary(BaseModel):
     fulfillment_owner: str | None = None
     partner_fulfillment_status: str | None = None
     sent_to_implesia_at: datetime | None = None
+    needs_admin_review: bool = False
 
 
 class DropshipOrderDetail(DropshipOrderSummary):

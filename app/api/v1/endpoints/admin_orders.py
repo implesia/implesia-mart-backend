@@ -47,9 +47,7 @@ from app.services.order_risk_service import (
 
 # The new-order feed stays open to a viewer with orders read_only.
 # The rest of this router treats that same grant as not enough (see deps).
-_OrdersFeed = Annotated[
-    User, Depends(require_module_access("orders", "read", viewer_read=True))
-]
+_OrdersFeed = Annotated[User, Depends(require_module_access("orders", "read", viewer_read=True))]
 _OrdersWrite = Annotated[User, Depends(require_module_access("orders", "write"))]
 _AuditDeleteFull = Annotated[User, Depends(require_module_access("audit_deletes", "full"))]
 
@@ -191,6 +189,22 @@ async def forward_order_to_implesia(
         order_id,
         actor=actor,
         background=background,
+    )
+
+
+@router.post("/{order_id}/approve-pricing-review", response_model=OrderRead)
+@limiter.limit(settings.rate_limit_product_writes)
+async def approve_order_pricing_review(
+    request: Request,
+    db: DbSession,
+    actor: _OrdersWrite,
+    order_id: uuid.UUID,
+) -> OrderRead:
+    del request
+    return await order_admin_service.approve_pricing_review(
+        db,
+        order_id,
+        actor=actor,
     )
 
 
