@@ -26,6 +26,7 @@ from app.models.dropshipper_subscription import (
     DropshipperPlan,
     DropshipperPlanPaymentRequest,
     DropshipperSubscription,
+    DropshipperSubscriptionPeriod,
     PlanPaymentStatus,
     SubscriptionPeriodMethod,
     SubscriptionPeriodStatus,
@@ -267,7 +268,9 @@ def _to_sub_read(sub: DropshipperSubscription) -> DropshipperSubscriptionRead:
     )
 
 
-def _to_payment_read(req: DropshipperPlanPaymentRequest) -> PlanPaymentRequestRead:
+def _to_payment_read(
+    req: DropshipperPlanPaymentRequest, *, has_duplicate_trx_id: bool = False
+) -> PlanPaymentRequestRead:
     return PlanPaymentRequestRead(
         id=req.id,
         dropshipper_id=req.dropshipper_id,
@@ -283,6 +286,7 @@ def _to_payment_read(req: DropshipperPlanPaymentRequest) -> PlanPaymentRequestRe
         admin_note=req.admin_note,
         processed_at=req.processed_at,
         created_at=req.created_at,
+        has_duplicate_trx_id=has_duplicate_trx_id,
     )
 
 
@@ -680,14 +684,29 @@ async def _activate_subscription(
     delta = (
         timedelta(days=duration_days) if duration_days is not None else _period_delta(billing_cycle)
     )
-    period_end = now + delta
-    grace_end = period_end + timedelta(days=grace_days)
 
     sub = await db.scalar(
         select(DropshipperSubscription).where(
             DropshipperSubscription.dropshipper_id == dropshipper_id
         )
     )
+    period_start = now
+    if (
+        sub is not None
+        and sub.plan_id == plan.id
+        and sub.status in (SubscriptionStatus.ACTIVE.value, SubscriptionStatus.GRACE.value)
+        and sub.current_period_end is not None
+    ):
+        existing_end = (
+            sub.current_period_end.replace(tzinfo=UTC)
+            if sub.current_period_end.tzinfo is None
+            else sub.current_period_end
+        )
+        period_start = max(now, existing_end)
+
+    period_end = period_start + delta
+    grace_end = period_end + timedelta(days=grace_days)
+
     if sub is None:
         event_type = AccountEventType.PLAN_PURCHASED
         sub = DropshipperSubscription(
@@ -702,6 +721,11 @@ async def _activate_subscription(
         )
         db.add(sub)
     else:
+        extending_same_plan = (
+            sub.plan_id == plan.id
+            and sub.status in (SubscriptionStatus.ACTIVE.value, SubscriptionStatus.GRACE.value)
+            and period_start > now
+        )
         if sub.plan_id == plan.id:
             event_type = AccountEventType.PLAN_RENEWED
         else:
@@ -710,7 +734,8 @@ async def _activate_subscription(
         sub.billing_cycle = billing_cycle
         sub.status = SubscriptionStatus.ACTIVE.value
         sub.auto_renew = auto_renew
-        sub.current_period_start = now
+        if not extending_same_plan or sub.current_period_start is None:
+            sub.current_period_start = now
         sub.current_period_end = period_end
         sub.grace_ends_at = grace_end
         sub.warned_7d_at = None
@@ -724,13 +749,15 @@ async def _activate_subscription(
             reason="Subscription renewed or payment approved",
         )
     await db.flush()
-    return sub, event_type, now, period_end
+    return sub, event_type, period_start, period_end
 
 
 async def subscribe_with_wallet(
     db: AsyncSession,
     user: User,
     payload: SubscribeWalletRequest,
+    *,
+    idempotency_key: str | None = None,
 ) -> EffectivePlanResponse:
     await ensure_default_plans(db)
     plan = await db.get(DropshipperPlan, payload.plan_id)
@@ -748,14 +775,54 @@ async def subscribe_with_wallet(
     if profile is None:
         raise PermissionDeniedError("Approved dropshipper profile required")
 
+    client_key = (idempotency_key or "").strip()[:80] or None
     idem: str | None = None
+    if client_key is not None:
+        idem = f"sub_wallet:{user.id}:{plan.id}:{client_key}"
+        existing_tx = await db.scalar(
+            select(DropshipperWalletTransaction.id).where(
+                DropshipperWalletTransaction.dropshipper_id == user.id,
+                DropshipperWalletTransaction.idempotency_key == idem,
+            )
+        )
+        existing_period = (
+            existing_tx
+            if existing_tx is not None
+            else await db.scalar(
+                select(DropshipperSubscriptionPeriod.id).where(
+                    DropshipperSubscriptionPeriod.dropshipper_id == user.id,
+                    DropshipperSubscriptionPeriod.payment_reference == idem,
+                )
+            )
+        )
+        if existing_period is not None:
+            return await resolve_effective_plan(db, user.id)
+    else:
+        cutoff = datetime.now(UTC) - timedelta(seconds=60)
+        recent_period = await db.scalar(
+            select(DropshipperSubscriptionPeriod.id).where(
+                DropshipperSubscriptionPeriod.dropshipper_id == user.id,
+                DropshipperSubscriptionPeriod.plan_id == plan.id,
+                DropshipperSubscriptionPeriod.payment_method
+                == SubscriptionPeriodMethod.WALLET.value,
+                DropshipperSubscriptionPeriod.created_at >= cutoff,
+            )
+        )
+        if recent_period is not None:
+            raise ConflictError(
+                "A subscription purchase for this plan was just processed. Please wait a moment.",
+                code="duplicate_subscription_attempt",
+            )
+        if amount > 0:
+            idem = f"sub_wallet:{user.id}:{plan.id}:{uuid.uuid4().hex[:12]}"
+
     if amount > 0:
         if profile.available_balance < amount:
             raise UnprocessableError(
                 f"Insufficient wallet balance (available: ৳{profile.available_balance}, "
                 f"required: ৳{amount}). Top up your wallet or pay via bKash/Bangla QR."
             )
-        idem = f"sub_wallet:{user.id}:{plan.id}:{uuid.uuid4().hex[:12]}"
+        assert idem is not None
         profile.available_balance -= amount
         db.add(
             DropshipperWalletTransaction(
@@ -818,7 +885,12 @@ async def create_manual_payment_request(
     db: AsyncSession,
     user: User,
     payload: ManualPlanPaymentCreateRequest,
+    *,
+    idempotency_key: str | None = None,
 ) -> PlanPaymentRequestRead:
+    from app.services import dropship_wallet_service
+
+    user_id = user.id
     await ensure_default_plans(db)
     plan = await db.get(DropshipperPlan, payload.plan_id)
     if plan is None or not plan.is_active:
@@ -832,24 +904,71 @@ async def create_manual_payment_request(
     if amount <= 0:
         raise UnprocessableError("Starter plan is free; no payment is required")
 
+    # Serialize concurrent submits for the same partner before checking Idempotency-Key,
+    # so a same-key double submit replays instead of racing into the TrxID check (409).
+    await _lock_profile(db, user_id)
+
+    client_key = (idempotency_key or "").strip()[:160] or None
+    if client_key is not None:
+        existing = (
+            await db.execute(
+                select(DropshipperPlanPaymentRequest)
+                .options(selectinload(DropshipperPlanPaymentRequest.plan))
+                .where(
+                    DropshipperPlanPaymentRequest.dropshipper_id == user_id,
+                    DropshipperPlanPaymentRequest.idempotency_key == client_key,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            return _to_payment_read(existing)
+
+    norm_trx = await dropship_wallet_service.ensure_unique_trx_id(
+        db,
+        payment_method=payload.payment_method,
+        transaction_id=payload.transaction_id,
+    )
+
     req = DropshipperPlanPaymentRequest(
-        dropshipper_id=user.id,
+        dropshipper_id=user_id,
         plan_id=plan.id,
         billing_cycle=payload.billing_cycle,
         amount=amount,
         payment_method=payload.payment_method,
         sender_number=payload.sender_number,
         transaction_id=payload.transaction_id,
+        trx_id_normalized=norm_trx,
+        idempotency_key=client_key,
         status=PlanPaymentStatus.PENDING.value,
     )
-    db.add(req)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(req)
+            await db.flush()
+    except IntegrityError as exc:
+        if client_key is not None:
+            replayed = (
+                await db.execute(
+                    select(DropshipperPlanPaymentRequest)
+                    .options(selectinload(DropshipperPlanPaymentRequest.plan))
+                    .where(
+                        DropshipperPlanPaymentRequest.dropshipper_id == user_id,
+                        DropshipperPlanPaymentRequest.idempotency_key == client_key,
+                    )
+                )
+            ).scalar_one_or_none()
+            if replayed is not None:
+                return _to_payment_read(replayed)
+        raise ConflictError(
+            "এই TrxID ইতিমধ্যে ব্যবহার করা হয়েছে। / This TrxID has already been used.",
+            code="duplicate_trx_id",
+        ) from exc
     await dropship_history_service.record_account_event(
         db,
-        dropshipper_id=user.id,
+        dropshipper_id=user_id,
         event_type=AccountEventType.PLAN_PAYMENT_SUBMITTED,
         actor_type=AccountEventActorType.PARTNER,
-        actor_user_id=user.id,
+        actor_user_id=user_id,
         plan_id=plan.id,
         amount=amount,
         method=payload.payment_method,
@@ -940,6 +1059,8 @@ async def update_auto_renew(
 async def admin_list_plan_payments(
     db: AsyncSession, *, status_filter: str | None = None
 ) -> PlanPaymentRequestListResponse:
+    from app.services import dropship_wallet_service
+
     stmt = select(DropshipperPlanPaymentRequest).options(
         selectinload(DropshipperPlanPaymentRequest.plan)
     )
@@ -948,8 +1069,22 @@ async def admin_list_plan_payments(
     rows = list(
         (await db.scalars(stmt.order_by(DropshipperPlanPaymentRequest.created_at.desc()))).all()
     )
+    dup_keys = await dropship_wallet_service.find_duplicate_trx_keys(db)
     return PlanPaymentRequestListResponse(
-        items=[_to_payment_read(r) for r in rows],
+        items=[
+            _to_payment_read(
+                r,
+                has_duplicate_trx_id=(
+                    r.status != PlanPaymentStatus.REJECTED.value
+                    and (
+                        r.payment_method.strip().lower(),
+                        dropship_wallet_service.normalize_trx_id(r.transaction_id),
+                    )
+                    in dup_keys
+                ),
+            )
+            for r in rows
+        ],
         total=len(rows),
     )
 
@@ -960,17 +1095,20 @@ async def admin_approve_plan_payment(
     actor: User,
     admin_note: str = "",
 ) -> PlanPaymentRequestRead:
-    req = (
-        await db.execute(
-            select(DropshipperPlanPaymentRequest)
-            .options(selectinload(DropshipperPlanPaymentRequest.plan))
-            .where(DropshipperPlanPaymentRequest.id == payment_id)
-        )
-    ).scalar_one_or_none()
+    stmt = (
+        select(DropshipperPlanPaymentRequest)
+        .options(selectinload(DropshipperPlanPaymentRequest.plan))
+        .where(DropshipperPlanPaymentRequest.id == payment_id)
+    )
+    if not _is_sqlite(db):
+        stmt = stmt.with_for_update()
+    req = (await db.execute(stmt)).scalar_one_or_none()
     if req is None:
         raise NotFoundError("Plan payment request not found")
+    if req.status == PlanPaymentStatus.APPROVED.value:
+        return _to_payment_read(req)
     if req.status != PlanPaymentStatus.PENDING.value:
-        raise ConflictError("Plan payment request has already been processed")
+        raise ConflictError("Plan payment request has already been rejected")
 
     req.status = PlanPaymentStatus.APPROVED.value
     req.admin_note = admin_note.strip()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -14,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import settings as app_settings
 from app.core.exceptions import (
     ConflictError,
     NotFoundError,
@@ -59,6 +61,8 @@ from app.services import (
 )
 from app.services.courier import service as courier_service
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass
 class _ValidatedLine:
@@ -76,7 +80,7 @@ def _dropship_actor(user: User) -> str:
     return f"dropshipper:{user.id}"
 
 
-def _order_to_summary(order: Order) -> DropshipOrderSummary:
+def _order_to_summary(order: Order, *, needs_admin_review: bool = False) -> DropshipOrderSummary:
     items = list(order.items or [])
     return DropshipOrderSummary(
         id=order.id,
@@ -103,11 +107,14 @@ def _order_to_summary(order: Order) -> DropshipOrderSummary:
         fulfillment_owner=order.fulfillment_owner,
         partner_fulfillment_status=order.partner_fulfillment_status,
         sent_to_implesia_at=order.sent_to_implesia_at,
+        needs_admin_review=needs_admin_review,
     )
 
 
-def _order_to_detail(order: Order) -> DropshipOrderDetail:
-    summary = _order_to_summary(order)
+def _order_to_detail(order: Order, *, needs_admin_review: bool = False) -> DropshipOrderDetail:
+    summary = _order_to_summary(order, needs_admin_review=needs_admin_review)
+    threshold = int(app_settings.dropship_low_profit_warning_threshold)
+    low_warn = 0 <= summary.profit_amount < threshold
     return DropshipOrderDetail(
         **summary.model_dump(),
         address=order.address,
@@ -131,6 +138,8 @@ def _order_to_detail(order: Order) -> DropshipOrderDetail:
             )
             for item in (order.items or [])
         ],
+        low_profit_warning=low_warn,
+        low_profit_threshold=threshold if low_warn else None,
     )
 
 
@@ -140,6 +149,7 @@ async def _validate_items_and_compute(
     profile: DropshipperProfile,
     *,
     check_stock: bool = True,
+    reject_negative_profit: bool = True,
 ) -> tuple[list[_ValidatedLine], DropshipOrderQuoteResponse]:
     settings = await dropshipping_service.get_settings_row(db)
     if not settings.enabled:
@@ -148,9 +158,7 @@ async def _validate_items_and_compute(
         raise PermissionDeniedError("Only approved dropshippers can quote or place orders")
 
     product_ids = list({item.product_id for item in payload.items})
-    products_list = (
-        await db.scalars(select(Product).where(Product.id.in_(product_ids)))
-    ).all()
+    products_list = (await db.scalars(select(Product).where(Product.id.in_(product_ids)))).all()
     products_by_id = {p.id: p for p in products_list}
 
     variants_list = (
@@ -213,12 +221,16 @@ async def _validate_items_and_compute(
         if wholesale_price is None:
             raise UnprocessableError(f"'{product.title}' does not have a dropship price configured")
 
-        if item.selling_price < wholesale_price:
+        if reject_negative_profit and item.selling_price < wholesale_price:
             raise UnprocessableError(
                 f"Selling price for '{product.title}' (৳{item.selling_price}) "
                 f"cannot be below wholesale price (৳{wholesale_price})"
             )
-        if product.min_sell_price is not None and item.selling_price < product.min_sell_price:
+        if (
+            reject_negative_profit
+            and product.min_sell_price is not None
+            and item.selling_price < product.min_sell_price
+        ):
             raise UnprocessableError(
                 f"Selling price for '{product.title}' must be at least ৳{product.min_sell_price}"
             )
@@ -269,17 +281,26 @@ async def _validate_items_and_compute(
     if not available:
         raise UnprocessableError("Delivery is not available for this location")
 
-    breakdown = delivery_service.calculate_weight_shipping(
-        zone, total_weight_grams, rates
-    )
+    breakdown = delivery_service.calculate_weight_shipping(zone, total_weight_grams, rates)
     shipping = breakdown.total_fee
     weight_surcharge = breakdown.extra_weight_fee
-    platform_fee = (
-        int(round(wholesale_total * settings.platform_fee_percent / 100))
-        + settings.packaging_fee_flat
-    )
+    platform_fee_only = int(round(wholesale_total * settings.platform_fee_percent / 100))
+    packaging_fee = int(settings.packaging_fee_flat)
+    platform_fee = platform_fee_only + packaging_fee
+    min_selling_price = wholesale_total + platform_fee
     customer_total = customer_subtotal + shipping
     profit_amount = customer_subtotal - wholesale_total - platform_fee
+
+    if reject_negative_profit and profit_amount < 0:
+        raise UnprocessableError(
+            f"বিক্রয় মূল্য কমপক্ষে ৳{min_selling_price} হতে হবে (হোলসেল + ফি), "
+            f"নাহলে প্রফিট নেগেটিভ হয়। / Selling price must be at least ৳{min_selling_price} "
+            f"(wholesale + fees) so profit is not negative.",
+            code="negative_profit",
+        )
+
+    low_profit_threshold = int(app_settings.dropship_low_profit_warning_threshold)
+    low_profit_warning = 0 <= profit_amount < low_profit_threshold
 
     # Check soft warnings for quote UI
     blocked_reason: str | None = None
@@ -298,6 +319,8 @@ async def _validate_items_and_compute(
                 f"{settings.new_seller_max_active_orders} active orders)."
             )
 
+    from app.schemas.dropshipping import DropshipFeeBreakdown
+
     quote = DropshipOrderQuoteResponse(
         lines=quote_lines,
         delivery_zone=zone,
@@ -311,6 +334,13 @@ async def _validate_items_and_compute(
         profit_amount=profit_amount,
         can_place_order=blocked_reason is None,
         blocked_reason=blocked_reason,
+        fee_breakdown=DropshipFeeBreakdown(
+            platform_fee=platform_fee_only,
+            packaging_fee=packaging_fee,
+            min_selling_price=min_selling_price,
+        ),
+        low_profit_warning=low_profit_warning,
+        low_profit_threshold=low_profit_threshold if low_profit_warning else None,
     )
     return validated, quote
 
@@ -332,9 +362,7 @@ async def quote_order(
     return quote
 
 
-async def _load_dropship_order(
-    db: AsyncSession, order_id: uuid.UUID
-) -> Order:
+async def _load_dropship_order(db: AsyncSession, order_id: uuid.UUID) -> Order:
     order = (
         await db.execute(
             select(Order).options(selectinload(Order.items)).where(Order.id == order_id)
@@ -370,15 +398,16 @@ async def create_order_with_meta(
     initial_forwarded_source: str | None = "partner",
     routing_source: str = "partner",
     order_origin: str = OrderOrigin.ONLINE.value,
-) -> tuple[DropshipOrderDetail, bool]:
-    """Create a dropship order and return ``(detail, was_replayed)``."""
+) -> tuple[DropshipOrderDetail, bool, bool]:
+    """Create a dropship order and return ``(detail, was_replayed, held_for_admin_review)``."""
     from app.services import dropship_routing_service
 
     key = order_service.require_idempotency_key(idempotency_key)
     actor = _dropship_actor(user)
     existing = await _replay(db, actor, key)
     if existing is not None:
-        return _order_to_detail(existing), True
+        held = await dropship_routing_service.is_order_held_for_admin_review(db, existing.id)
+        return _order_to_detail(existing, needs_admin_review=held), True, held
 
     telegram_notify.discard_low_stock(db)
     inventory_service.clear_pending_sales(db)
@@ -396,12 +425,47 @@ async def create_order_with_meta(
         await dropship_routing_service.require_forward_guards(db, profile=profile)
         assert profile is not None
 
+    is_storefront_auto = routing_source == "auto"
     validated, quote = await _validate_items_and_compute(
         db,
         payload,
         profile,
         check_stock=not allow_unheld_on_stock_shortage,
+        reject_negative_profit=not is_storefront_auto,
     )
+
+    below_wholesale = any(line.selling_price < line.wholesale_price for line in validated)
+    below_min_sell = any(
+        line.product.min_sell_price is not None and line.selling_price < line.product.min_sell_price
+        for line in validated
+    )
+    negative_profit = quote.profit_amount < 0
+    storefront_pricing_hold = is_storefront_auto and (
+        negative_profit or below_wholesale or below_min_sell
+    )
+    pricing_hold_reasons: list[str] = []
+    if negative_profit:
+        pricing_hold_reasons.append("negative_profit")
+    if below_wholesale:
+        pricing_hold_reasons.append("below_wholesale")
+    if below_min_sell:
+        pricing_hold_reasons.append("below_min_sell_price")
+
+    if storefront_pricing_hold:
+        logger.warning(
+            "dropship_storefront_pricing_hold_order dropshipper_id=%s shop=%s reasons=%s "
+            "profit=%s subtotal=%s wholesale=%s platform_fee=%s",
+            user.id,
+            profile.shop_name,
+            ",".join(pricing_hold_reasons),
+            quote.profit_amount,
+            quote.customer_subtotal,
+            quote.wholesale_total,
+            quote.platform_fee,
+        )
+        initial_partner_fulfillment_status = "pending_partner"
+        initial_forwarded_source = None
+        notify_implesia = False
 
     phone = payload.phone.strip()
     with contextlib.suppress(ValueError):
@@ -510,6 +574,12 @@ async def create_order_with_meta(
     if sent_now and initial_forwarded_source:
         activity_detail["forwarded_by"] = initial_forwarded_source
         activity_detail["forwarded_at"] = now.isoformat()
+    if storefront_pricing_hold:
+        activity_detail["needs_admin_review"] = True
+        activity_detail["pricing_hold"] = True
+        activity_detail["pricing_hold_reasons"] = pricing_hold_reasons
+        if negative_profit:
+            activity_detail["negative_profit_hold"] = True
 
     order_service.log_activity(
         db,
@@ -519,6 +589,25 @@ async def create_order_with_meta(
         f"Dropship order placed by {profile.shop_name}",
         activity_detail,
     )
+    if storefront_pricing_hold:
+        order_service.log_activity(
+            db,
+            order.id,
+            None,
+            ActivityAction.NOTE_CHANGED,
+            (
+                "Storefront order accepted below pricing floor; "
+                "held as pending_partner for partner/admin review"
+            ),
+            {
+                "needs_admin_review": True,
+                "reason": ",".join(pricing_hold_reasons),
+                "reasons": pricing_hold_reasons,
+                "profit_amount": quote.profit_amount,
+                "wholesale_total": quote.wholesale_total,
+                "platform_fee": quote.platform_fee,
+            },
+        )
     if can_claim_stock:
         inventory_service.attach_pending_sales(db, order.id)
     db.add(OrderIdempotency(actor=actor, idempotency_key=key, order_id=order.id))
@@ -531,7 +620,8 @@ async def create_order_with_meta(
         telegram_notify.discard_low_stock(db)
         replayed = await _replay(db, actor, key)
         if replayed is not None:
-            return _order_to_detail(replayed), True
+            held = await dropship_routing_service.is_order_held_for_admin_review(db, replayed.id)
+            return _order_to_detail(replayed, needs_admin_review=held), True, held
         raise ConflictError("Could not place the order. Try again.") from None
 
     db.expire_all()
@@ -550,7 +640,11 @@ async def create_order_with_meta(
             source=source_val,  # type: ignore[arg-type]
         )
     telegram_notify.flush_low_stock(db, background)
-    return _order_to_detail(loaded), False
+    return (
+        _order_to_detail(loaded, needs_admin_review=storefront_pricing_hold),
+        False,
+        storefront_pricing_hold,
+    )
 
 
 async def create_order(
@@ -560,7 +654,7 @@ async def create_order(
     idempotency_key: str,
     background: BackgroundTasks | None = None,
 ) -> DropshipOrderDetail:
-    detail, _replayed = await create_order_with_meta(
+    detail, _replayed, _held = await create_order_with_meta(
         db,
         user,
         payload,
@@ -579,6 +673,8 @@ async def list_orders(
     page: int = 1,
     page_size: int = 20,
 ) -> DropshipOrderListResponse:
+    from app.services import dropship_routing_service
+
     conds: list[Any] = [Order.dropshipper_id == user.id]
     if status:
         conds.append(Order.status == status)
@@ -602,8 +698,11 @@ async def list_orders(
         )
     ).all()
 
+    held_ids = await dropship_routing_service.get_orders_held_for_admin_review(
+        db, [o.id for o in orders]
+    )
     return DropshipOrderListResponse(
-        items=[_order_to_summary(o) for o in orders],
+        items=[_order_to_summary(o, needs_admin_review=(o.id in held_ids)) for o in orders],
         total=total,
         page=page,
         page_size=page_size,
@@ -611,9 +710,9 @@ async def list_orders(
     )
 
 
-async def get_order(
-    db: AsyncSession, user: User, order_number: str
-) -> DropshipOrderDetail:
+async def get_order(db: AsyncSession, user: User, order_number: str) -> DropshipOrderDetail:
+    from app.services import dropship_routing_service
+
     order = (
         await db.execute(
             select(Order)
@@ -623,7 +722,8 @@ async def get_order(
     ).scalar_one_or_none()
     if order is None:
         raise NotFoundError("Order not found")
-    return _order_to_detail(order)
+    held = await dropship_routing_service.is_order_held_for_admin_review(db, order.id)
+    return _order_to_detail(order, needs_admin_review=held)
 
 
 async def get_order_tracking(

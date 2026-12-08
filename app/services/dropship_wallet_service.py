@@ -216,7 +216,111 @@ async def _effective_min_withdrawal(
     return global_min
 
 
-def _topup_to_read(topup: DropshipperTopupRequest) -> DropshipperTopupRead:
+def normalize_trx_id(raw: str) -> str:
+    """Normalise a payment TrxID: strip, remove inner whitespace, upper-case."""
+    return "".join(raw.strip().split()).upper()
+
+
+async def ensure_unique_trx_id(
+    db: AsyncSession,
+    *,
+    payment_method: str,
+    transaction_id: str,
+) -> str:
+    """Enforce cross-table TrxID uniqueness across top-ups and manual plan payments.
+
+    Rejected requests never block reuse. On PostgreSQL, takes a transaction-scoped
+    advisory lock on (method, normalised TrxID) to prevent concurrent cross-table races.
+    """
+    from sqlalchemy import or_, text
+
+    from app.models.dropshipper_subscription import DropshipperPlanPaymentRequest
+
+    method = payment_method.strip().lower()
+    norm = normalize_trx_id(transaction_id)
+    if not norm:
+        raise UnprocessableError("Transaction ID cannot be blank")
+
+    if not _is_sqlite(db):
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
+            {"lock_key": f"trx:{method}:{norm}"},
+        )
+
+    dup_msg = "এই TrxID ইতিমধ্যে ব্যবহার করা হয়েছে। / This TrxID has already been used."
+
+    existing_topup = await db.scalar(
+        select(DropshipperTopupRequest.id).where(
+            func.lower(DropshipperTopupRequest.payment_method) == method,
+            DropshipperTopupRequest.status != TopupRequestStatus.REJECTED.value,
+            or_(
+                DropshipperTopupRequest.trx_id_normalized == norm,
+                func.upper(func.replace(func.trim(DropshipperTopupRequest.transaction_id), " ", ""))
+                == norm,
+            ),
+        )
+    )
+    if existing_topup is not None:
+        raise ConflictError(dup_msg, code="duplicate_trx_id")
+
+    existing_plan_pay = await db.scalar(
+        select(DropshipperPlanPaymentRequest.id).where(
+            func.lower(DropshipperPlanPaymentRequest.payment_method) == method,
+            DropshipperPlanPaymentRequest.status != "rejected",
+            or_(
+                DropshipperPlanPaymentRequest.trx_id_normalized == norm,
+                func.upper(
+                    func.replace(func.trim(DropshipperPlanPaymentRequest.transaction_id), " ", "")
+                )
+                == norm,
+            ),
+        )
+    )
+    if existing_plan_pay is not None:
+        raise ConflictError(dup_msg, code="duplicate_trx_id")
+
+    return norm
+
+
+async def find_duplicate_trx_keys(db: AsyncSession) -> set[tuple[str, str]]:
+    """Return (lower(method), normalized_trx_id) pairs shared by >1 non-rejected request."""
+    from collections import Counter
+
+    from app.models.dropshipper_subscription import DropshipperPlanPaymentRequest
+
+    counts: Counter[tuple[str, str]] = Counter()
+    topup_rows = (
+        await db.execute(
+            select(
+                DropshipperTopupRequest.payment_method,
+                DropshipperTopupRequest.transaction_id,
+            ).where(DropshipperTopupRequest.status != TopupRequestStatus.REJECTED.value)
+        )
+    ).all()
+    for method, trx in topup_rows:
+        norm = normalize_trx_id(trx or "")
+        if norm:
+            counts[(str(method).strip().lower(), norm)] += 1
+
+    plan_rows = (
+        await db.execute(
+            select(
+                DropshipperPlanPaymentRequest.payment_method,
+                DropshipperPlanPaymentRequest.transaction_id,
+            ).where(DropshipperPlanPaymentRequest.status != "rejected")
+        )
+    ).all()
+    for method, trx in plan_rows:
+        norm = normalize_trx_id(trx or "")
+        if norm:
+            counts[(str(method).strip().lower(), norm)] += 1
+
+    return {k for k, v in counts.items() if v > 1}
+
+
+def _topup_to_read(
+    topup: DropshipperTopupRequest, *, has_duplicate_trx_id: bool = False
+) -> DropshipperTopupRead:
     return DropshipperTopupRead(
         id=topup.id,
         dropshipper_id=topup.dropshipper_id,
@@ -229,6 +333,7 @@ def _topup_to_read(topup: DropshipperTopupRequest) -> DropshipperTopupRead:
         processed_at=topup.processed_at,
         created_at=topup.created_at,
         updated_at=topup.updated_at,
+        has_duplicate_trx_id=has_duplicate_trx_id,
     )
 
 
@@ -260,7 +365,19 @@ async def on_dropship_order_delivered(db: AsyncSession, order: Order) -> bool:
         return False
 
     settings = await _get_settings(db)
-    profit = int(order.dropship_profit_amount or 0)
+    raw_profit = int(order.dropship_profit_amount or 0)
+    if raw_profit < 0:
+        import structlog
+
+        structlog.get_logger(__name__).warning(
+            "dropship_negative_profit_clamped",
+            order_id=str(order.id),
+            order_number=order.number,
+            raw_profit=raw_profit,
+        )
+        profit = 0
+    else:
+        profit = raw_profit
     delivered_at = _utc_aware(order.delivered_at) if order.delivered_at else datetime.now(UTC)
     unlock_at = delivered_at + timedelta(days=settings.payout_unlock_days)
 
@@ -393,6 +510,37 @@ async def on_dropship_order_returned(db: AsyncSession, order: Order) -> bool:
             reversal_tx.running_balance = profile.pending_balance
             if pending_tx.amount > 0:
                 profile.total_earned = max(0, profile.total_earned - pending_tx.amount)
+    else:
+        from app.core.config import settings as app_settings
+
+        if app_settings.dropship_profit_clawback_enabled:
+            unlocked_tx = (
+                await db.execute(
+                    select(DropshipperWalletTransaction).where(
+                        DropshipperWalletTransaction.order_id == order.id,
+                        DropshipperWalletTransaction.entry_type
+                        == WalletEntryType.UNLOCK_AVAILABLE.value,
+                        DropshipperWalletTransaction.amount > 0,
+                    )
+                )
+            ).scalar_one_or_none()
+            if unlocked_tx is not None:
+                clawback_tx = DropshipperWalletTransaction(
+                    dropshipper_id=order.dropshipper_id,
+                    order_id=order.id,
+                    entry_type=WalletEntryType.PROFIT_CLAWBACK.value,
+                    amount=-unlocked_tx.amount,
+                    balance_bucket=WalletBucket.AVAILABLE.value,
+                    idempotency_key=f"clawback:{order.id}",
+                    note=(
+                        f"Unlocked profit ৳{unlocked_tx.amount} clawed back for "
+                        f"returned order #{order.number}"
+                    ),
+                )
+                if await _insert_ledger_tx(db, clawback_tx):
+                    profile.available_balance -= unlocked_tx.amount
+                    clawback_tx.running_balance = profile.available_balance
+                    profile.total_earned = max(0, profile.total_earned - unlocked_tx.amount)
 
     await db.flush()
 
@@ -637,8 +785,7 @@ async def create_payout_request(
             code="payout_account_not_verified",
         )
     if (
-        payload.payout_method is not None
-        and payload.payout_method.value != profile.payout_method
+        payload.payout_method is not None and payload.payout_method.value != profile.payout_method
     ) or (
         payload.payout_account_number is not None
         and payload.payout_account_number.strip() != profile.payout_account_number.strip()
@@ -695,9 +842,7 @@ async def create_payout_request(
     bank_name = profile.bank_name
     bank_branch = profile.bank_branch
     masked_acc = dropship_payout_schedule_service.mask_payout_account(account_number)
-    sched = dropship_payout_schedule_service.compute_next_payout_schedule(
-        settings, now=current_utc
-    )
+    sched = dropship_payout_schedule_service.compute_next_payout_schedule(settings, now=current_utc)
 
     payout = DropshipperPayoutRequest(
         dropshipper_id=user.id,
@@ -829,27 +974,66 @@ async def create_topup_request(
     db: AsyncSession,
     user: User,
     payload: DropshipperTopupCreateRequest,
+    *,
+    idempotency_key: str | None = None,
 ) -> DropshipperTopupRead:
-    profile = await _lock_profile_by_user(db, user.id)
+    user_id = user.id
+    profile = await _lock_profile_by_user(db, user_id)
     if profile is None or profile.status != DropshipperStatus.APPROVED.value:
         raise PermissionDeniedError("Only approved dropshippers can submit wallet top-ups")
 
+    client_key = (idempotency_key or "").strip()[:160] or None
+    if client_key is not None:
+        existing = await db.scalar(
+            select(DropshipperTopupRequest).where(
+                DropshipperTopupRequest.dropshipper_id == user_id,
+                DropshipperTopupRequest.idempotency_key == client_key,
+            )
+        )
+        if existing is not None:
+            return _topup_to_read(existing)
+
+    norm_trx = await ensure_unique_trx_id(
+        db,
+        payment_method=payload.payment_method,
+        transaction_id=payload.transaction_id,
+    )
+
     topup = DropshipperTopupRequest(
-        dropshipper_id=user.id,
+        dropshipper_id=user_id,
         amount=payload.amount,
         payment_method=payload.payment_method,
         sender_number=payload.sender_number,
         transaction_id=payload.transaction_id,
+        trx_id_normalized=norm_trx,
+        idempotency_key=client_key,
         status=TopupRequestStatus.PENDING.value,
     )
-    db.add(topup)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(topup)
+            await db.flush()
+    except IntegrityError as exc:
+        if client_key is not None:
+            replayed = await db.scalar(
+                select(DropshipperTopupRequest).where(
+                    DropshipperTopupRequest.dropshipper_id == user_id,
+                    DropshipperTopupRequest.idempotency_key == client_key,
+                )
+            )
+            if replayed is not None:
+                return _topup_to_read(replayed)
+        raise ConflictError(
+            "এই TrxID ইতিমধ্যে ব্যবহার করা হয়েছে। / This TrxID has already been used.",
+            code="duplicate_trx_id",
+        ) from exc
+
     await dropship_history_service.record_account_event(
         db,
-        dropshipper_id=user.id,
+        dropshipper_id=user_id,
         event_type=AccountEventType.TOPUP_SUBMITTED,
         actor_type=AccountEventActorType.PARTNER,
-        actor_user_id=user.id,
+        actor_user_id=user_id,
         amount=payload.amount,
         method=payload.payment_method,
         reference=payload.transaction_id,
@@ -1178,9 +1362,20 @@ async def admin_list_topups(
         )
     ).all()
 
+    dup_keys = await find_duplicate_trx_keys(db)
     items = [
         AdminDropshipperTopupRead(
-            **_topup_to_read(topup).model_dump(),
+            **_topup_to_read(
+                topup,
+                has_duplicate_trx_id=(
+                    topup.status != TopupRequestStatus.REJECTED.value
+                    and (
+                        topup.payment_method.strip().lower(),
+                        normalize_trx_id(topup.transaction_id),
+                    )
+                    in dup_keys
+                ),
+            ).model_dump(),
             shop_name=profile.shop_name,
             shop_phone=profile.shop_phone,
             user_full_name=user.full_name,
@@ -1807,4 +2002,3 @@ async def reconcile_all_wallets(
         mismatches_count=len(mismatches),
         mismatches=mismatches,
     )
-

@@ -24,9 +24,9 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTasks
 
-from app.core.exceptions import PermissionDeniedError, UnprocessableError
+from app.core.exceptions import ConflictError, PermissionDeniedError, UnprocessableError
 from app.models.dropshipping import DropshipperProfile, DropshipperStatus, DropshipperTier
-from app.models.order import Order, OrderStatus
+from app.models.order import ActivityAction, Order, OrderActivity, OrderStatus
 from app.models.product import Product, ProductVariant
 from app.services import (
     dropshipping_service,
@@ -68,6 +68,56 @@ class ForwardGuardResult:
     reason_en: str = ""
     reason_bn: str = ""
     http_status: int = 422
+
+
+async def get_admin_review_states(
+    db: AsyncSession,
+    order_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, tuple[bool, bool]]:
+    """Return ``{order_id: (has_hold, has_approval)}`` deterministically (order-independent).
+
+    An order is held for admin pricing review iff ``has_hold and not has_approval``.
+    Completely immune to identical ``created_at`` timestamps or random UUID ordering.
+    """
+    if not order_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(OrderActivity.order_id, OrderActivity.detail).where(
+                OrderActivity.order_id.in_(order_ids),
+                OrderActivity.action == ActivityAction.NOTE_CHANGED.value,
+            )
+        )
+    ).all()
+    held_set: set[uuid.UUID] = set()
+    approved_set: set[uuid.UUID] = set()
+    for oid, detail in rows:
+        if not isinstance(detail, dict):
+            continue
+        if detail.get("needs_admin_review") is True:
+            held_set.add(oid)
+        if detail.get("admin_review_approved") is True:
+            approved_set.add(oid)
+    return {oid: (oid in held_set, oid in approved_set) for oid in order_ids}
+
+
+async def get_orders_held_for_admin_review(
+    db: AsyncSession,
+    order_ids: list[uuid.UUID],
+) -> set[uuid.UUID]:
+    """Return the subset of order_ids currently held for admin pricing review."""
+    states = await get_admin_review_states(db, order_ids)
+    return {
+        oid for oid, (has_hold, has_approval) in states.items() if has_hold and not has_approval
+    }
+
+
+async def is_order_held_for_admin_review(
+    db: AsyncSession,
+    order_id: uuid.UUID,
+) -> bool:
+    """Return True if this order is currently held awaiting admin pricing review."""
+    return order_id in await get_orders_held_for_admin_review(db, [order_id])
 
 
 async def count_active_forwarded_orders(
@@ -121,6 +171,25 @@ async def evaluate_forward_guards(
             reason_en="Only approved dropshippers can forward orders to Implesia.",
             reason_bn="শুধু অনুমোদিত পার্টনাররা ইমপ্লেসিয়ায় অর্ডার পাঠাতে পারবেন।",
             http_status=403,
+        )
+
+    if (
+        order is not None
+        and order.partner_fulfillment_status == "pending_partner"
+        and await is_order_held_for_admin_review(db, order.id)
+    ):
+        return ForwardGuardResult(
+            ok=False,
+            code="admin_review_pending",
+            reason_en=(
+                "This order is held pending admin pricing review and cannot be forwarded "
+                "until an admin approves it."
+            ),
+            reason_bn=(
+                "এই অর্ডারটি অ্যাডমিন প্রাইসিং রিভিউ-এর জন্য আটকে আছে; "
+                "অ্যাডমিন অনুমোদন না করা পর্যন্ত ফরওয়ার্ড করা যাবে না।"
+            ),
+            http_status=409,
         )
 
     from app.services import dropship_expiry_service
@@ -243,6 +312,8 @@ async def require_forward_guards(
         return
     if result.http_status == 403:
         raise PermissionDeniedError(result.reason_en, code=result.code or "forbidden")
+    if result.http_status == 409:
+        raise ConflictError(result.reason_en, code=result.code or "conflict")
     raise UnprocessableError(result.reason_en, code=result.code or "unprocessable")
 
 

@@ -186,6 +186,7 @@ def _read(
     duplicate: bool = False,
     activity: list[OrderActivityRead] | None = None,
     call_to_confirm_flag: bool = False,
+    needs_admin_review: bool = False,
 ) -> OrderRead:
     paid = effective_paid(order)
     return OrderRead(
@@ -251,6 +252,7 @@ def _read(
         fulfillment_owner=order.fulfillment_owner,
         partner_fulfillment_status=order.partner_fulfillment_status,
         call_to_confirm_flag=call_to_confirm_flag,
+        needs_admin_review=needs_admin_review,
         sent_to_implesia_at=order.sent_to_implesia_at,
         forwarded_source=order.forwarded_source,
         dropship_wholesale_total=order.dropship_wholesale_total,
@@ -1032,8 +1034,10 @@ async def list_orders(
     ds_user_ids = {o.dropshipper_id for o in rows if o.dropshipper_id is not None}
     ds_delivered_map: dict[uuid.UUID, int] = {}
     call_confirm_threshold = 0
+    held_ids: set[uuid.UUID] = set()
     if ds_user_ids:
         from app.models.dropshipping import DropshipperProfile, DropshippingSettings
+        from app.services import dropship_routing_service
 
         ds_settings = await db.get(DropshippingSettings, 1)
         call_confirm_threshold = ds_settings.new_partner_call_confirm_orders if ds_settings else 3
@@ -1045,6 +1049,9 @@ async def list_orders(
             )
         ).all()
         ds_delivered_map = {uid: int(cnt) for uid, cnt in ds_rows}
+        held_ids = await dropship_routing_service.get_orders_held_for_admin_review(
+            db, [o.id for o in rows if o.dropshipper_id is not None]
+        )
 
     return AdminOrderList(
         items=[
@@ -1057,6 +1064,7 @@ async def list_orders(
                     and call_confirm_threshold > 0
                     and ds_delivered_map.get(order.dropshipper_id, 0) < call_confirm_threshold
                 ),
+                needs_admin_review=order.id in held_ids,
             )
             for order in rows
         ],
@@ -1353,11 +1361,17 @@ async def _activities(db: AsyncSession, order_id: uuid.UUID) -> list[OrderActivi
 async def present(db: AsyncSession, order: Order, *, with_activity: bool = False) -> OrderRead:
     histories, duplicates = await _histories(db, [order])
     activity = await _activities(db, order.id) if with_activity else []
+    needs_review = False
+    if order.dropshipper_id is not None:
+        from app.services import dropship_routing_service
+
+        needs_review = await dropship_routing_service.is_order_held_for_admin_review(db, order.id)
     return _read(
         order,
         history=histories[order.id],
         duplicate=order.id in duplicates,
         activity=activity,
+        needs_admin_review=needs_review,
     )
 
 

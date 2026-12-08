@@ -874,6 +874,20 @@ async def forward_to_implesia(
         raise UnprocessableError("Cancelled or returned orders cannot be forwarded to Implesia")
 
     now = datetime.now(UTC)
+    if await dropship_routing_service.is_order_held_for_admin_review(db, order.id):
+        order_service.log_activity(
+            db,
+            order.id,
+            actor.id,
+            ActivityAction.NOTE_CHANGED.value,
+            "Admin approved pricing review hold via direct forward",
+            {
+                "admin_review_approved": True,
+                "needs_admin_review": False,
+                "approved_by": str(actor.id),
+                "approved_at": now.isoformat(),
+            },
+        )
     order.partner_fulfillment_status = "sent_to_implesia"
     order.sent_to_implesia_at = now
     order.forwarded_source = "admin"
@@ -909,6 +923,78 @@ async def forward_to_implesia(
         loaded,
         source="admin",
     )
+    return await order_service.get_order(db, order_id)
+
+
+async def approve_pricing_review(
+    db: AsyncSession,
+    order_id: uuid.UUID,
+    *,
+    actor: User,
+) -> OrderRead:
+    """Idempotently clear an admin pricing-review hold on a held pending_partner dropship order.
+
+    Takes a row lock (FOR UPDATE on PostgreSQL) to serialize concurrent approvals.
+    Once approved, the partner (or existing Confirm & Send flow) may forward the
+    order to Implesia. Re-approving an already-approved order is a safe no-op.
+    """
+    from app.services import dropship_routing_service
+
+    stmt = select(Order).where(Order.id == order_id)
+    if db.bind is None or db.bind.dialect.name != "sqlite":
+        stmt = stmt.with_for_update()
+    order = (await db.execute(stmt)).scalar_one_or_none()
+    if order is None:
+        raise NotFoundError("Order not found")
+    if order.dropshipper_id is None:
+        raise UnprocessableError("Only dropship orders can have a pricing-review hold")
+
+    # Deterministic, order-independent check: held iff has_hold and not has_approval.
+    states = await dropship_routing_service.get_admin_review_states(db, [order.id])
+    has_hold, has_approval = states.get(order.id, (False, False))
+
+    if has_approval:
+        return await order_service.get_order(db, order_id)
+
+    if not has_hold:
+        raise UnprocessableError(
+            "Order is not held for admin pricing review",
+            code="order_not_held_for_review",
+        )
+
+    if order.partner_fulfillment_status != "pending_partner":
+        raise UnprocessableError(
+            "Only pending_partner orders can have a pricing-review hold approved",
+            code="order_not_pending_partner",
+        )
+
+    now = datetime.now(UTC)
+    order_service.log_activity(
+        db,
+        order.id,
+        actor.id,
+        ActivityAction.NOTE_CHANGED.value,
+        "Admin approved pricing review hold; order unlocked for forwarding",
+        {
+            "admin_review_approved": True,
+            "needs_admin_review": False,
+            "approved_by": str(actor.id),
+            "approved_at": now.isoformat(),
+        },
+    )
+    await audit_service.record(
+        db,
+        actor_id=actor.id,
+        action=AuditAction.ADMIN_WRITE,
+        target_type="order",
+        target_id=str(order.id),
+        metadata={
+            "action": "approve_pricing_review",
+            "order_number": order.number,
+            "dropshipper_id": str(order.dropshipper_id),
+        },
+    )
+    await db.commit()
     return await order_service.get_order(db, order_id)
 
 

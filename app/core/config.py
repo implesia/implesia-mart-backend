@@ -147,6 +147,11 @@ class Settings(BaseSettings):
     telegram_chat_fallback_chat_ids: CsvList = Field(default_factory=list)
     # Dropshipping admin alerts only. Empty falls back to telegram_chat_ids.
     telegram_dropship_chat_ids: CsvList = Field(default_factory=list)
+    # A-15: claw back unlocked dropship profit when an order is returned/refunded after T+3.
+    # Default False until product/policy decision on negative balance is confirmed.
+    dropship_profit_clawback_enabled: bool = False
+    # B-01: soft low-profit warning threshold (BDT) on partner quotes/orders (0 <= profit < thr).
+    dropship_low_profit_warning_threshold: int = Field(default=20, ge=0)
     # Partner RTO alert threshold (% of returned / (delivered + returned)) once
     # a partner reaches at least partner_rto_alert_min_orders resolved orders.
     partner_rto_alert_threshold_pct: int = Field(default=35, ge=5, le=100)

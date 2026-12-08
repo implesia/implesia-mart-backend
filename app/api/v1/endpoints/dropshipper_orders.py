@@ -237,8 +237,11 @@ async def create_dropshipper_topup(
     payload: DropshipperTopupCreateRequest,
     db: DbSession,
     user: RequireApprovedDropshipper,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> DropshipperTopupRead:
-    return await dropship_wallet_service.create_topup_request(db, user, payload)
+    return await dropship_wallet_service.create_topup_request(
+        db, user, payload, idempotency_key=idempotency_key
+    )
 
 
 @router.get("/topups", response_model=DropshipperTopupListResponse)

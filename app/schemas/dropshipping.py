@@ -512,6 +512,12 @@ class DropshipOrderQuoteLine(BaseModel):
     weight_grams: int
 
 
+class DropshipFeeBreakdown(BaseModel):
+    platform_fee: int
+    packaging_fee: int
+    min_selling_price: int
+
+
 class DropshipOrderQuoteResponse(BaseModel):
     lines: list[DropshipOrderQuoteLine]
     delivery_zone: str
@@ -525,6 +531,9 @@ class DropshipOrderQuoteResponse(BaseModel):
     profit_amount: int
     can_place_order: bool = True
     blocked_reason: str | None = None
+    fee_breakdown: DropshipFeeBreakdown | None = None
+    low_profit_warning: bool = False
+    low_profit_threshold: int | None = None
 
 
 class DropshipOrderCreateRequest(DropshipOrderQuoteRequest):
@@ -579,6 +588,7 @@ class DropshipOrderSummary(BaseModel):
     fulfillment_owner: str | None = None
     partner_fulfillment_status: str | None = None
     sent_to_implesia_at: datetime | None = None
+    needs_admin_review: bool = False
 
 
 class DropshipOrderDetail(DropshipOrderSummary):
@@ -589,6 +599,8 @@ class DropshipOrderDetail(DropshipOrderSummary):
     white_label_shop_phone: str | None
     white_label_logo_url: str | None
     items: list[DropshipOrderItemRead]
+    low_profit_warning: bool = False
+    low_profit_threshold: int | None = None
 
 
 class DropshipOrderListResponse(BaseModel):
@@ -827,6 +839,7 @@ class DropshipperTopupRead(BaseModel):
     processed_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    has_duplicate_trx_id: bool = False
 
 
 class AdminDropshipperTopupRead(DropshipperTopupRead):
