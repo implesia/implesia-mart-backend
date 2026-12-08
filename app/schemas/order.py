@@ -404,6 +404,7 @@ class OrderRead(BaseModel):
     fulfillment_owner: str | None = None
     partner_fulfillment_status: str | None = None
     call_to_confirm_flag: bool = False
+    needs_admin_review: bool = False
     sent_to_implesia_at: datetime | None = None
     forwarded_source: str | None = None
     dropship_wholesale_total: int | None = None

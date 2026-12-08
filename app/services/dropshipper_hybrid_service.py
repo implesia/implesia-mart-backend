@@ -436,7 +436,8 @@ async def send_order_to_implesia(
         raise UnprocessableError("Self-fulfilled external orders cannot be sent to Implesia")
 
     if order.partner_fulfillment_status == "sent_to_implesia":
-        return dropship_order_service._order_to_detail(order)
+        held = await dropship_routing_service.is_order_held_for_admin_review(db, order.id)
+        return dropship_order_service._order_to_detail(order, needs_admin_review=held)
 
     if order.status in (OrderStatus.CANCELLED.value, OrderStatus.RETURNED.value):
         raise UnprocessableError("Cancelled or returned orders cannot be sent to Implesia")
@@ -510,7 +511,8 @@ async def send_order_to_implesia(
         source="partner",
     )
 
-    return dropship_order_service._order_to_detail(reloaded)
+    held = await dropship_routing_service.is_order_held_for_admin_review(db, reloaded.id)
+    return dropship_order_service._order_to_detail(reloaded, needs_admin_review=held)
 
 
 async def create_offline_order(

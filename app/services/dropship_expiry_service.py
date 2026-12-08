@@ -635,7 +635,28 @@ async def run_pending_partner_orders_job(
         ).all()
     )
 
+    from app.models.order import ActivityAction, OrderActivity
+    from app.services import dropship_notification_service, dropship_routing_service
+
+    held_ids = await dropship_routing_service.get_orders_held_for_admin_review(
+        db, [o.id for o in pending_orders]
+    )
+    admin_reminded_ids: set[uuid.UUID] = set()
+    if held_ids:
+        rem_rows = (
+            await db.execute(
+                select(OrderActivity.order_id, OrderActivity.detail).where(
+                    OrderActivity.order_id.in_(list(held_ids)),
+                    OrderActivity.action == ActivityAction.NOTE_CHANGED.value,
+                )
+            )
+        ).all()
+        for oid, detail in rem_rows:
+            if isinstance(detail, dict) and detail.get("admin_review_reminded_24h") is True:
+                admin_reminded_ids.add(oid)
+
     reminded = 0
+    admin_reminded = 0
     cancelled = 0
     for order in pending_orders:
         age_hours = (now_dt - _utc(order.created_at)).total_seconds() / 3600.0
@@ -644,6 +665,43 @@ async def run_pending_partner_orders_job(
         order_id = order.id
         order_number = order.number
         dropshipper_id = order.dropshipper_id
+
+        # Orders held for admin pricing review must NEVER be auto-cancelled;
+        # instead send one admin reminder after 24h of no review.
+        if order_id in held_ids:
+            if age_hours >= remind_hours and order_id not in admin_reminded_ids:
+                shop_label = order.white_label_shop_name or "Partner Store"
+                await dropship_notification_service.notify_admin_dropship_event(
+                    db,
+                    event_type="storefront_pricing_review_reminder",
+                    title=(
+                        f"Reminder: Order #{order_number} still needs pricing review "
+                        f"({int(age_hours)}h+)"
+                    ),
+                    body=(
+                        f"Storefront order #{order_number} from {shop_label} has been held "
+                        f"for admin pricing review for {int(age_hours)}h+ and was skipped from "
+                        f"auto-cancel. Please review and approve or cancel."
+                    ),
+                    telegram_lines=[
+                        f"Order: #{order_number}",
+                        f"Shop: {shop_label}",
+                        f"Held for: {int(age_hours)}h+ (skipped auto-cancel; needs review)",
+                    ],
+                    admin_path=f"/admin/orders/{order_number}",
+                    entity_id=str(order_id),
+                )
+                order_service.log_activity(
+                    db,
+                    order_id,
+                    None,
+                    ActivityAction.NOTE_CHANGED.value,
+                    "Sent 24h admin reminder for pending pricing review hold",
+                    {"admin_review_reminded_24h": True, "reminded_at": now_dt.isoformat()},
+                )
+                admin_reminded_ids.add(order_id)
+                admin_reminded += 1
+            continue
 
         if age_hours >= cancel_hours:
             try:
@@ -664,8 +722,7 @@ async def run_pending_partner_orders_job(
                         "has been automatically cancelled. Stock and coupon (if any) were restored."
                     ),
                     title_bn=(
-                        f"অর্ডার #{order_number} স্বয়ংক্রিয়ভাবে বাতিল হয়েছে "
-                        f"({cancel_hours} ঘণ্টা অতিক্রান্ত)"
+                        f"অর্ডার #{order_number} স্বয়ংক্রিয়ভাবে বাতিল হয়েছে ({cancel_hours} ঘণ্টা অতিক্রান্ত)"
                     ),
                     message_bn=(
                         f"অর্ডার #{order_number} {cancel_hours} ঘণ্টার মধ্যে কনফার্ম না হওয়ায় "
@@ -705,7 +762,12 @@ async def run_pending_partner_orders_job(
             reminded += 1
 
     await db.commit()
-    return {"checked": len(pending_orders), "reminded_24h": reminded, "auto_cancelled": cancelled}
+    return {
+        "checked": len(pending_orders),
+        "reminded_24h": reminded,
+        "admin_reminded_24h": admin_reminded,
+        "auto_cancelled": cancelled,
+    }
 
 
 async def build_nightly_summary_text(

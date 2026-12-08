@@ -1397,3 +1397,278 @@ async def test_b01_partner_forward_blocked_while_held_single_bulk_and_allowed_af
     assert s3.status_code == 200, s3.text
     assert s3.json()["partner_fulfillment_status"] == "sent_to_implesia"
     assert s3.json()["needs_admin_review"] is False
+
+
+@pytest.mark.asyncio
+async def test_b01_admin_order_list_detail_needs_review_and_approve_guards(
+    db_session: AsyncSession, client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    """Admin order list & detail expose needs_admin_review; approve rejects non-held with 422."""
+    from app.models.dropshipper_store import DropshipperStore, DropshipperStoreProduct
+    from app.models.order import Order
+    from app.models.product import Product
+
+    user, profile, headers = await _seed_partner(
+        db_session, client, email="b01-r5-admin@example.com", available_balance=1000
+    )
+    user_id = user.id
+    profile.auto_forward_orders = False
+    slug = f"b01-r5-{uuid.uuid4().hex[:6]}"
+    store = DropshipperStore(
+        dropshipper_id=user_id,
+        profile_id=profile.id,
+        slug=slug,
+        is_published=True,
+        template_id="modern_tech",
+        brand_config={"shop_name": profile.shop_name, "phone": "01700000001"},
+    )
+    db_session.add(store)
+    await db_session.flush()
+
+    p_held = Product(
+        title="R5 Held Item",
+        slug=f"r5-held-{uuid.uuid4().hex[:6]}",
+        price=1500,
+        quantity=10,
+        status="available",
+        published=True,
+        allow_dropshipping=True,
+        dropship_price=1000,
+        content={},
+    )
+    p_ok = Product(
+        title="R5 Normal Item",
+        slug=f"r5-ok-{uuid.uuid4().hex[:6]}",
+        price=1500,
+        quantity=10,
+        status="available",
+        published=True,
+        allow_dropshipping=True,
+        dropship_price=1000,
+        content={},
+    )
+    db_session.add_all([p_held, p_ok])
+    await db_session.flush()
+    db_session.add_all(
+        [
+            DropshipperStoreProduct(
+                store_id=store.id, product_id=p_held.id, selling_price=1020, is_featured=True
+            ),
+            DropshipperStoreProduct(
+                store_id=store.id, product_id=p_ok.id, selling_price=1250, is_featured=False
+            ),
+        ]
+    )
+    await db_session.commit()
+    p_held_id, p_ok_id = str(p_held.id), str(p_ok.id)
+
+    r_held = await client.post(
+        f"/api/v1/public/stores/{slug}/orders",
+        headers={"Idempotency-Key": f"r5-held-{uuid.uuid4().hex}"},
+        json={
+            "customer_name": "R5 Held Buyer",
+            "phone": "01700000085",
+            "district": "Dhaka",
+            "area": "Dhanmondi",
+            "address": "House 1, Road 1",
+            "items": [{"product_id": p_held_id, "quantity": 1}],
+        },
+    )
+    assert r_held.status_code == 201, r_held.text
+    held_num = r_held.json()["order_number"]
+
+    r_ok = await client.post(
+        f"/api/v1/public/stores/{slug}/orders",
+        headers={"Idempotency-Key": f"r5-ok-{uuid.uuid4().hex}"},
+        json={
+            "customer_name": "R5 Normal Buyer",
+            "phone": "01700000086",
+            "district": "Dhaka",
+            "area": "Dhanmondi",
+            "address": "House 2, Road 1",
+            "items": [{"product_id": p_ok_id, "quantity": 1}],
+        },
+    )
+    assert r_ok.status_code == 201, r_ok.text
+    ok_num = r_ok.json()["order_number"]
+
+    held_order = await db_session.scalar(select(Order).where(Order.number == held_num))
+    ok_order = await db_session.scalar(select(Order).where(Order.number == ok_num))
+    assert held_order is not None and ok_order is not None
+    held_id, ok_id = held_order.id, ok_order.id
+
+    # Admin list & detail expose needs_admin_review
+    admin_list = await client.get("/api/v1/admin/orders?scope=all", headers=auth_headers)
+    assert admin_list.status_code == 200, admin_list.text
+    by_num = {it["number"]: it for it in admin_list.json()["items"]}
+    assert by_num[held_num]["needs_admin_review"] is True
+    assert by_num[ok_num]["needs_admin_review"] is False
+
+    admin_detail = await client.get(f"/api/v1/admin/orders/{held_id}", headers=auth_headers)
+    assert admin_detail.status_code == 200, admin_detail.text
+    assert admin_detail.json()["needs_admin_review"] is True
+
+    # Approving a non-held order returns 422 order_not_held_for_review
+    bad_approve = await client.post(
+        f"/api/v1/admin/orders/{ok_id}/approve-pricing-review",
+        headers=auth_headers,
+    )
+    assert bad_approve.status_code == 422, bad_approve.text
+    assert bad_approve.json()["error"]["code"] == "order_not_held_for_review"
+
+    # Approving the held order clears needs_admin_review and is idempotent on repeat
+    ok_approve = await client.post(
+        f"/api/v1/admin/orders/{held_id}/approve-pricing-review",
+        headers=auth_headers,
+    )
+    assert ok_approve.status_code == 200, ok_approve.text
+    assert ok_approve.json()["needs_admin_review"] is False
+
+    repeat_approve = await client.post(
+        f"/api/v1/admin/orders/{held_id}/approve-pricing-review",
+        headers=auth_headers,
+    )
+    assert repeat_approve.status_code == 200, repeat_approve.text
+    assert repeat_approve.json()["needs_admin_review"] is False
+
+    # Partner send_order_to_implesia (first call & replay) returns needs_admin_review=False
+    s1 = await client.post(
+        f"/api/v1/dropshipper/orders/{held_num}/send-to-implesia",
+        headers=headers,
+    )
+    assert s1.status_code == 200, s1.text
+    assert s1.json()["needs_admin_review"] is False
+
+    s2 = await client.post(
+        f"/api/v1/dropshipper/orders/{held_num}/send-to-implesia",
+        headers=headers,
+    )
+    assert s2.status_code == 200, s2.text
+    assert s2.json()["needs_admin_review"] is False
+
+
+@pytest.mark.asyncio
+async def test_b01_held_order_never_autocancelled_and_sends_single_24h_admin_reminder(
+    db_session: AsyncSession, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """pending_partner expiry job skips held orders from auto-cancel and sends 1 admin reminder."""
+    from app.models.dropshipper_store import DropshipperStore, DropshipperStoreProduct
+    from app.models.order import Order, OrderStatus
+    from app.models.product import Product
+    from app.services import dropship_expiry_service, dropship_notification_service
+
+    user, profile, _headers = await _seed_partner(
+        db_session, client, email="b01-r5-exp@example.com", available_balance=1000
+    )
+    user_id = user.id
+    profile.auto_forward_orders = False
+    slug = f"b01-exp-{uuid.uuid4().hex[:6]}"
+    store = DropshipperStore(
+        dropshipper_id=user_id,
+        profile_id=profile.id,
+        slug=slug,
+        is_published=True,
+        template_id="modern_tech",
+        brand_config={"shop_name": profile.shop_name, "phone": "01700000001"},
+    )
+    db_session.add(store)
+    await db_session.flush()
+
+    p_held = Product(
+        title="Exp Held Item",
+        slug=f"exp-held-{uuid.uuid4().hex[:6]}",
+        price=1500,
+        quantity=10,
+        status="available",
+        published=True,
+        allow_dropshipping=True,
+        dropship_price=1000,
+        content={},
+    )
+    p_ok = Product(
+        title="Exp Normal Item",
+        slug=f"exp-ok-{uuid.uuid4().hex[:6]}",
+        price=1500,
+        quantity=10,
+        status="available",
+        published=True,
+        allow_dropshipping=True,
+        dropship_price=1000,
+        content={},
+    )
+    db_session.add_all([p_held, p_ok])
+    await db_session.flush()
+    db_session.add_all(
+        [
+            DropshipperStoreProduct(
+                store_id=store.id, product_id=p_held.id, selling_price=1020, is_featured=True
+            ),
+            DropshipperStoreProduct(
+                store_id=store.id, product_id=p_ok.id, selling_price=1250, is_featured=False
+            ),
+        ]
+    )
+    await db_session.commit()
+    p_held_id, p_ok_id = str(p_held.id), str(p_ok.id)
+
+    r_held = await client.post(
+        f"/api/v1/public/stores/{slug}/orders",
+        headers={"Idempotency-Key": f"exp-held-{uuid.uuid4().hex}"},
+        json={
+            "customer_name": "Exp Held Buyer",
+            "phone": "01700000087",
+            "district": "Dhaka",
+            "area": "Mirpur",
+            "address": "House 3, Road 2",
+            "items": [{"product_id": p_held_id, "quantity": 1}],
+        },
+    )
+    assert r_held.status_code == 201, r_held.text
+    held_num = r_held.json()["order_number"]
+
+    r_ok = await client.post(
+        f"/api/v1/public/stores/{slug}/orders",
+        headers={"Idempotency-Key": f"exp-ok-{uuid.uuid4().hex}"},
+        json={
+            "customer_name": "Exp Normal Buyer",
+            "phone": "01700000088",
+            "district": "Dhaka",
+            "area": "Mirpur",
+            "address": "House 4, Road 2",
+            "items": [{"product_id": p_ok_id, "quantity": 1}],
+        },
+    )
+    assert r_ok.status_code == 201, r_ok.text
+    ok_num = r_ok.json()["order_number"]
+
+    admin_reminders: list[dict[str, object]] = []
+    orig_notify = dropship_notification_service.notify_admin_dropship_event
+
+    async def _spy_admin(*args: object, **kwargs: object) -> None:
+        if kwargs.get("event_type") == "storefront_pricing_review_reminder":
+            admin_reminders.append(dict(kwargs))
+        await orig_notify(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(dropship_notification_service, "notify_admin_dropship_event", _spy_admin)
+
+    # Simulate 50 hours later (past 48h auto-cancel threshold)
+    future_now = datetime.now(UTC) + timedelta(hours=50)
+    res1 = await dropship_expiry_service.run_pending_partner_orders_job(db_session, now=future_now)
+    assert res1["auto_cancelled"] == 1
+    assert res1["admin_reminded_24h"] == 1
+    assert len(admin_reminders) == 1
+
+    held_after = await db_session.scalar(select(Order).where(Order.number == held_num))
+    ok_after = await db_session.scalar(select(Order).where(Order.number == ok_num))
+    assert held_after is not None and ok_after is not None
+    assert held_after.status == OrderStatus.NEW.value
+    assert held_after.partner_fulfillment_status == "pending_partner"
+    assert ok_after.status == OrderStatus.CANCELLED.value
+
+    # Re-running 2 hours later must NOT cancel held order and must NOT send a second reminder
+    res2 = await dropship_expiry_service.run_pending_partner_orders_job(
+        db_session, now=future_now + timedelta(hours=2)
+    )
+    assert res2["auto_cancelled"] == 0
+    assert res2["admin_reminded_24h"] == 0
+    assert len(admin_reminders) == 1
