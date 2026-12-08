@@ -171,9 +171,7 @@ async def _make_order(
 async def test_customer_self_cancel_new_vs_confirmed(
     db_session: AsyncSession, client: AsyncClient
 ) -> None:
-    user, headers = await _create_customer_and_login(
-        db_session, client, "selfcancel@example.com"
-    )
+    user, headers = await _create_customer_and_login(db_session, client, "selfcancel@example.com")
     product = await _make_product(
         db_session,
         title="USB-C Fast Charger",
@@ -346,9 +344,7 @@ async def test_customer_return_request_private_photo_window_and_admin_review(
 async def test_customer_reorder_adds_live_price_and_skips_oos(
     db_session: AsyncSession, client: AsyncClient
 ) -> None:
-    user, headers = await _create_customer_and_login(
-        db_session, client, "reorder@example.com"
-    )
+    user, headers = await _create_customer_and_login(db_session, client, "reorder@example.com")
     live_prod = await _make_product(
         db_session,
         title="Smart LED Bulb",
@@ -429,9 +425,7 @@ async def test_customer_reorder_adds_live_price_and_skips_oos(
 
 
 @pytest.mark.asyncio
-async def test_product_xml_feed_validity(
-    db_session: AsyncSession, client: AsyncClient
-) -> None:
+async def test_product_xml_feed_validity(db_session: AsyncSession, client: AsyncClient) -> None:
     await _make_product(
         db_session,
         title="<b>TWS Earbuds</b>   Pro  ",

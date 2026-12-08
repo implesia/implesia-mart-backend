@@ -135,9 +135,7 @@ async def test_0108_seeds_missing_roles_without_rewriting_users(
             } <= slugs
             legacy = (
                 await db.execute(
-                    text(
-                        "SELECT admin_access, is_system FROM roles WHERE slug = 'super_admin'"
-                    )
+                    text("SELECT admin_access, is_system FROM roles WHERE slug = 'super_admin'")
                 )
             ).one()
             assert legacy == (False, False)
@@ -155,8 +153,7 @@ async def test_0108_seeds_missing_roles_without_rewriting_users(
             viewer_after = (
                 await db.execute(
                     text(
-                        "SELECT id, label, admin_access, is_system "
-                        "FROM roles WHERE slug = 'viewer'"
+                        "SELECT id, label, admin_access, is_system FROM roles WHERE slug = 'viewer'"
                     )
                 )
             ).one()

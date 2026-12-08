@@ -203,8 +203,7 @@ def downgrade() -> None:
         )
         if added:
             raise RuntimeError(
-                f"{added} courier activity row(s) exist; "
-                "downgrade would break the activity check."
+                f"{added} courier activity row(s) exist; downgrade would break the activity check."
             )
         _replace_check(
             "order_activities",

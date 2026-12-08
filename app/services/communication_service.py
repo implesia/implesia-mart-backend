@@ -191,9 +191,7 @@ async def can_access_conversation(
     if conv is None:
         return False
     return (
-        conv.customer_id == user_id
-        or conv.seller_id == user_id
-        or conv.dropshipper_id == user_id
+        conv.customer_id == user_id or conv.seller_id == user_id or conv.dropshipper_id == user_id
     )
 
 
@@ -364,9 +362,7 @@ async def _serialize_conversations(
         primary = _primary_external_participant_id(conv)
         primary_str = str(primary) if primary is not None else None
         is_online = bool(primary_str is not None and primary_str in online_ids)
-        last_seen_at = (
-            last_seen_map.get(primary_str) if primary_str is not None else None
-        )
+        last_seen_at = last_seen_map.get(primary_str) if primary_str is not None else None
         if last_seen_at is None and primary is not None:
             last_seen_at = last_logins.get(primary)
         result.append(
@@ -484,9 +480,7 @@ async def _maybe_notify_offline_customer(
         preview = _preview_for(msg.body, msg.attachment_url)
         from app.services import notification_service
 
-        lang = await notification_service.resolve_user_language(
-            db, conv.customer_id, fallback="bn"
-        )
+        lang = await notification_service.resolve_user_language(db, conv.customer_id, fallback="bn")
         default_msg = (
             "সাপোর্ট আপনার মেসেজের উত্তর দিয়েছে।"
             if lang == "bn"
@@ -718,8 +712,7 @@ async def _list_messages_cursor(
             )
         ).all()
         sender_info = {
-            uid: (str(name), _normalize_avatar_url(avatar))
-            for uid, name, avatar in user_rows
+            uid: (str(name), _normalize_avatar_url(avatar)) for uid, name, avatar in user_rows
         }
 
     items = [

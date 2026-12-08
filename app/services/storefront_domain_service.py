@@ -112,9 +112,7 @@ def normalize_and_validate_hostname(raw: str) -> tuple[str, bool]:
         raise UnprocessableError("ডোমেইন নাম খালি রাখা যাবে না। (Hostname is required.)")
 
     if "://" in value or "/" in value or ":" in value or " " in value or "@" in value:
-        raise UnprocessableError(
-            "শুধু ডোমেইন নাম দিন, যেমন shop.yourbrand.com (https:// বা path ছাড়া)।"
-        )
+        raise UnprocessableError("শুধু ডোমেইন নাম দিন, যেমন shop.yourbrand.com (https:// বা path ছাড়া)।")
 
     if len(value) > 253:
         raise UnprocessableError("ডোমেইন নাম অত্যন্ত বড়। (Hostname exceeds 253 characters.)")
@@ -131,9 +129,7 @@ def normalize_and_validate_hostname(raw: str) -> tuple[str, bool]:
         raise UnprocessableError("সঠিক ডোমেইন নাম দিন, যেমন shop.yourbrand.com।")
 
     if any(not _HOSTNAME_LABEL_RE.fullmatch(label) for label in labels):
-        raise UnprocessableError(
-            "ডোমেইন নামে শুধু ছোট হাতের অক্ষর, সংখ্যা এবং হাইফেন (-) ব্যবহার করা যাবে।"
-        )
+        raise UnprocessableError("ডোমেইন নামে শুধু ছোট হাতের অক্ষর, সংখ্যা এবং হাইফেন (-) ব্যবহার করা যাবে।")
 
     tld = labels[-1]
     if tld.isdigit() or len(tld) < 2:
@@ -144,9 +140,7 @@ def normalize_and_validate_hostname(raw: str) -> tuple[str, bool]:
             raise UnprocessableError("এই ডোমেইনটি কাস্টম ডোমেইন হিসেবে ব্যবহার করা যাবে না।")
 
     reserved = {
-        d.strip().lower().rstrip(".")
-        for d in settings.cf_saas_reserved_domains
-        if d.strip()
+        d.strip().lower().rstrip(".") for d in settings.cf_saas_reserved_domains if d.strip()
     }
     for own in reserved:
         if value == own or value.endswith(f".{own}"):
@@ -279,17 +273,13 @@ async def add_partner_domain(
         ).all()
     )
     if active_count >= _MAX_DOMAINS_PER_STORE:
-        raise UnprocessableError(
-            f"সর্বোচ্চ {_MAX_DOMAINS_PER_STORE}টি কাস্টম ডোমেইন যুক্ত করা যাবে।"
-        )
+        raise UnprocessableError(f"সর্বোচ্চ {_MAX_DOMAINS_PER_STORE}টি কাস্টম ডোমেইন যুক্ত করা যাবে।")
 
     existing = await db.scalar(
         select(StorefrontCustomDomain).where(StorefrontCustomDomain.hostname == hostname)
     )
     if existing is not None and existing.status != CustomDomainStatus.REMOVED.value:
-        raise ConflictError(
-            "এই ডোমেইনটি ইতিমধ্যেই অন্য একটি স্টোরে বা আপনার স্টোরে যুক্ত আছে।"
-        )
+        raise ConflictError("এই ডোমেইনটি ইতিমধ্যেই অন্য একটি স্টোরে বা আপনার স্টোরে যুক্ত আছে।")
 
     prov = provider or get_custom_hostname_provider()
     res = await prov.create_custom_hostname(hostname)
@@ -389,9 +379,7 @@ async def set_partner_primary_domain(
     store = await _require_business_custom_domain(db, user)
     row = await _get_owned_domain(db, store.id, domain_id)
     if row.status != CustomDomainStatus.ACTIVE.value:
-        raise UnprocessableError(
-            "শুধু সক্রিয় (Live) ডোমেইনকে প্রাইমারি হিসেবে সেট করা যাবে।"
-        )
+        raise UnprocessableError("শুধু সক্রিয় (Live) ডোমেইনকে প্রাইমারি হিসেবে সেট করা যাবে।")
 
     others = (
         await db.scalars(
@@ -520,9 +508,7 @@ async def store_has_active_custom_domains(db: AsyncSession, store_id: uuid.UUID)
     return found is not None
 
 
-async def get_primary_active_domain_for_store(
-    db: AsyncSession, store_id: uuid.UUID
-) -> str | None:
+async def get_primary_active_domain_for_store(db: AsyncSession, store_id: uuid.UUID) -> str | None:
     hostname = await db.scalar(
         select(StorefrontCustomDomain.hostname)
         .where(
@@ -613,9 +599,7 @@ async def run_custom_domain_sync(
     return counts
 
 
-async def public_resolve_host(
-    db: AsyncSession, raw_host: str
-) -> PublicHostResolveResponse:
+async def public_resolve_host(db: AsyncSession, raw_host: str) -> PublicHostResolveResponse:
     """Public host -> store slug resolver for Cloudflare Worker / proxy.ts.
 
     Returns only non-sensitive routing fields (no internal IDs, tokens, or PII).
@@ -721,17 +705,13 @@ async def admin_add_partner_domain(
         ).all()
     )
     if active_count >= _MAX_DOMAINS_PER_STORE:
-        raise UnprocessableError(
-            f"সর্বোচ্চ {_MAX_DOMAINS_PER_STORE}টি কাস্টম ডোমেইন যুক্ত করা যাবে।"
-        )
+        raise UnprocessableError(f"সর্বোচ্চ {_MAX_DOMAINS_PER_STORE}টি কাস্টম ডোমেইন যুক্ত করা যাবে।")
 
     existing = await db.scalar(
         select(StorefrontCustomDomain).where(StorefrontCustomDomain.hostname == hostname)
     )
     if existing is not None and existing.status != CustomDomainStatus.REMOVED.value:
-        raise ConflictError(
-            "এই ডোমেইনটি ইতিমধ্যেই অন্য একটি স্টোরে বা এই স্টোরে যুক্ত আছে।"
-        )
+        raise ConflictError("এই ডোমেইনটি ইতিমধ্যেই অন্য একটি স্টোরে বা এই স্টোরে যুক্ত আছে।")
 
     prov = provider or get_custom_hostname_provider()
     res = await prov.create_custom_hostname(hostname)
@@ -834,9 +814,7 @@ async def admin_set_partner_primary_domain(
     store = await _get_store_for_admin_partner_ref(db, partner_ref_id)
     row = await _get_owned_domain(db, store.id, domain_id)
     if row.status != CustomDomainStatus.ACTIVE.value:
-        raise UnprocessableError(
-            "শুধু সক্রিয় (Live) ডোমেইনকে প্রাইমারি হিসেবে সেট করা যাবে।"
-        )
+        raise UnprocessableError("শুধু সক্রিয় (Live) ডোমেইনকে প্রাইমারি হিসেবে সেট করা যাবে।")
 
     others = (
         await db.scalars(
@@ -909,4 +887,3 @@ async def admin_remove_partner_domain(
     )
     await db.commit()
     return {"removed": True}
-

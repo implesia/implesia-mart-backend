@@ -53,9 +53,7 @@ async def test_parallel_orders_stop_at_the_usage_limit(
         )
         async with pg() as db:
             try:
-                await order_service.create_order(
-                    db, Shopper(), payload, uuid.uuid4().hex, None
-                )
+                await order_service.create_order(db, Shopper(), payload, uuid.uuid4().hex, None)
             except CouponError as exc:
                 await db.rollback()
                 return exc.code

@@ -66,9 +66,7 @@ async def admin_decide_warranty_claim(
     db: DbSession,
     admin_user: RequireEditor,
 ) -> WarrantyClaimRead:
-    return await warranty_service.decide_admin_warranty_claim(
-        db, admin_user, claim_id, payload
-    )
+    return await warranty_service.decide_admin_warranty_claim(db, admin_user, claim_id, payload)
 
 
 @admin_router.get("/warranty-claims/report", response_model=list[ProductClaimRateRow])
@@ -102,6 +100,4 @@ async def partner_forward_warranty_claim(
     db: DbSession,
     user: RequireApprovedDropshipper,
 ) -> WarrantyClaimRead:
-    return await warranty_service.forward_partner_warranty_claim(
-        db, user, claim_id, payload
-    )
+    return await warranty_service.forward_partner_warranty_claim(db, user, claim_id, payload)

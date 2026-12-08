@@ -2,6 +2,11 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **QA-FMT — Ruff Format Cleanup (2026-12-08). Branch `fix/qa-fmt-ruff-format-v2` → `testing`.**
+  - Ran `uv run ruff format .` across the backend repo (78 `.py` files reformatted, `0` AST diffs, zero behaviour change) so `uv run ruff format --check .` passes cleanly (`903 files already formatted`).
+  - Added `.git-blame-ignore-revs` referencing commit `4365cdfad724fb10ac265639e4b4f489a501f564` to keep `git blame` history clean.
+  - Frontend: nothing to change.
+
 - **QA Fix Phase 1 — Money & Payments Integrity (2026-12-07). Branch `fix/qa-phase-1-money-payments` → `testing`. Additive migrations `0148`, `0149`.**
   - **A-01**: `_activate_subscription` now extends active/grace same-plan renewals from `max(now, current_period_end)` instead of resetting from `now`. `POST /api/v1/dropshipper/billing/subscribe-wallet` accepts `Idempotency-Key` header (`sub_wallet:{user_id}:{plan_id}:{client_key}`), returning the existing subscription on replay without double-debiting, and refuses repeat wallet subscribes for the same plan within 60 s when no header is sent (`409 duplicate_subscription_attempt`).
   - **A-02**: Added TrxID normalization (`strip`, remove inner spaces, uppercase) stored in new nullable `trx_id_normalized` columns on `dropshipper_topup_requests` and `dropshipper_plan_payment_requests` plus `idempotency_key` columns (migration `0148_trx_id_normalized_and_idempotency.py`, partial unique indexes `CONCURRENTLY`, batched backfill preserving legacy duplicates untouched as `NULL`). Cross-table non-rejected duplicates return `409 duplicate_trx_id` (advisory lock on PostgreSQL); rejected requests do not block reuse. Admin top-up and plan-payment lists now return additive `has_duplicate_trx_id: bool`.

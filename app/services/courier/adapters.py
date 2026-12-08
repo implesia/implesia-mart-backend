@@ -323,9 +323,12 @@ def _parse_steadfast_score_response(
     if body is None:
         return None
     data = as_dict(body.get("data"))
-    block = data if data is not None and any(
-        k in data for k in ("total_parcels", "total_delivered", "delivered")
-    ) else body
+    block = (
+        data
+        if data is not None
+        and any(k in data for k in ("total_parcels", "total_delivered", "delivered"))
+        else body
+    )
 
     delivered = first_count(block, _DELIVERED_KEYS)
     cancelled = first_count(block, _FAILED_KEYS)

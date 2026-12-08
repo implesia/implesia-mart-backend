@@ -496,9 +496,7 @@ async def list_partner_warranty_claims(
     stmt = select(WarrantyClaim).where(WarrantyClaim.dropshipper_id == user.id)
     if status_filter:
         stmt = stmt.where(WarrantyClaim.status == status_filter)
-    total = int(
-        await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    )
+    total = int(await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
     rows = (
         await db.scalars(
             stmt.order_by(WarrantyClaim.created_at.desc())
@@ -542,9 +540,7 @@ async def list_admin_warranty_claims(
     stmt = select(WarrantyClaim)
     if status_filter:
         stmt = stmt.where(WarrantyClaim.status == status_filter)
-    total = int(
-        await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    )
+    total = int(await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
     rows = (
         await db.scalars(
             stmt.order_by(WarrantyClaim.created_at.desc())

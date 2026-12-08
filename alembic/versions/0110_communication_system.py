@@ -109,9 +109,7 @@ def upgrade() -> None:
             name=op.f("ck_conversations_status_known"),
         ),
     )
-    op.create_index(
-        op.f("ix_conversations_customer_id"), "conversations", ["customer_id"]
-    )
+    op.create_index(op.f("ix_conversations_customer_id"), "conversations", ["customer_id"])
     op.create_index(op.f("ix_conversations_seller_id"), "conversations", ["seller_id"])
     op.create_index(op.f("ix_conversations_order_id"), "conversations", ["order_id"])
     op.create_index(op.f("ix_conversations_product_id"), "conversations", ["product_id"])
@@ -120,9 +118,7 @@ def upgrade() -> None:
         "conversations",
         ["assigned_staff_id"],
     )
-    op.create_index(
-        op.f("ix_conversations_last_message_at"), "conversations", ["last_message_at"]
-    )
+    op.create_index(op.f("ix_conversations_last_message_at"), "conversations", ["last_message_at"])
     op.create_index(
         op.f("ix_conversations_customer_last_msg"),
         "conversations",

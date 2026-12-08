@@ -319,13 +319,9 @@ async def test_pack_queue_print_and_overview(
     assert printed_order["items"][0]["quantity"] == 1
     assert len(slips.json()["missing"]) == 1
 
-    first = await client.post(
-        f"{DESK}/printed", headers=auth_headers, json={"ids": [body["id"]]}
-    )
+    first = await client.post(f"{DESK}/printed", headers=auth_headers, json={"ids": [body["id"]]})
     assert first.status_code == 200, first.text
-    second = await client.post(
-        f"{DESK}/printed", headers=auth_headers, json={"ids": [body["id"]]}
-    )
+    second = await client.post(f"{DESK}/printed", headers=auth_headers, json={"ids": [body["id"]]})
     detail = await client.get(f"{DESK}/{body['id']}", headers=auth_headers)
     prints = [row for row in detail.json()["activity"] if row["action"] == "printed"]
     assert len(prints) == 2

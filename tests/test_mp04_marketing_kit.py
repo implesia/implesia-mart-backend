@@ -143,14 +143,10 @@ def test_migration_0139_upgrade_and_downgrade(tmp_path: Path) -> None:
         conn.execute(sa.text("CREATE TABLE users (id CHAR(36) PRIMARY KEY)"))
         conn.execute(sa.text("CREATE TABLE products (id CHAR(36) PRIMARY KEY)"))
         conn.execute(
-            sa.text(
-                "CREATE TABLE dropshipper_plans (id CHAR(36) PRIMARY KEY, code VARCHAR(32))"
-            )
+            sa.text("CREATE TABLE dropshipper_plans (id CHAR(36) PRIMARY KEY, code VARCHAR(32))")
         )
         conn.execute(
-            sa.text(
-                "CREATE TABLE dropshipper_profiles (id CHAR(36) PRIMARY KEY, user_id CHAR(36))"
-            )
+            sa.text("CREATE TABLE dropshipper_profiles (id CHAR(36) PRIMARY KEY, user_id CHAR(36))")
         )
         conn.execute(
             sa.text(

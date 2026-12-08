@@ -231,9 +231,7 @@ async def process_steadfast_webhook(
     consignment_id = _str_or_none(payload.get("consignment_id"))
     invoice = _str_or_none(payload.get("invoice"))
     raw_status = (
-        _str_or_none(payload.get("delivery_status"))
-        or _str_or_none(payload.get("status"))
-        or ""
+        _str_or_none(payload.get("delivery_status")) or _str_or_none(payload.get("status")) or ""
     ).lower()
     explicit_return_status = (_str_or_none(payload.get("return_status")) or "").lower() or None
     tracking_message = _str_or_none(payload.get("tracking_message")) or ""
@@ -368,8 +366,7 @@ async def process_steadfast_webhook(
                         await db.refresh(order)
                     auto_delivered_order_id = order.id
                 elif (
-                    order.dropshipper_id is not None
-                    and order.status == OrderStatus.DELIVERED.value
+                    order.dropshipper_id is not None and order.status == OrderStatus.DELIVERED.value
                 ):
                     from app.services import dropship_wallet_service
 

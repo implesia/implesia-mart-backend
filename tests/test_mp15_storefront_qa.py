@@ -255,9 +255,7 @@ async def test_e2e_storefront_journey_business_and_starter(
     draft = applied.json()
 
     # Stale expected_updated_at triggers 409 Conflict (two-tab overwrite protection)
-    pages_payload = [
-        {k: v for k, v in p.items() if k != "id"} for p in draft["pages"]
-    ]
+    pages_payload = [{k: v for k, v in p.items() if k != "id"} for p in draft["pages"]]
     stale_save = await client.put(
         "/api/v1/dropshipper/store/builder/draft",
         headers=biz_h,
@@ -311,9 +309,7 @@ async def test_e2e_storefront_journey_business_and_starter(
         )
     ).json()
     await client.post(f"/api/v1/dropshipper/store/domains/{dom['id']}/check", headers=biz_h)
-    live = await client.post(
-        f"/api/v1/dropshipper/store/domains/{dom['id']}/check", headers=biz_h
-    )
+    live = await client.post(f"/api/v1/dropshipper/store/domains/{dom['id']}/check", headers=biz_h)
     assert live.status_code == 200
     assert live.json()["status"] == "active"
 

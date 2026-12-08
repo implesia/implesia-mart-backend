@@ -1102,9 +1102,7 @@ async def get_public_published_version(
         grace_end = grace_end.replace(tzinfo=UTC)
     in_grace = bool(grace_end is not None and now_utc < grace_end)
     allow_custom = bool(ent.allow_multi_page_templates or ent.max_custom_pages > 0 or in_grace)
-    visible_pages = [
-        p for p in pages if allow_custom or p.page_type != StorePageType.CUSTOM.value
-    ]
+    visible_pages = [p for p in pages if allow_custom or p.page_type != StorePageType.CUSTOM.value]
     return PublicStoreVersionRead(
         version_number=version.version_number,
         template_key=version.template_key,

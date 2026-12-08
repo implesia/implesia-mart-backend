@@ -192,9 +192,7 @@ def test_alembic_0130_single_head_and_upgrade_downgrade(tmp_path: Path) -> None:
         assert "dropshipper_subscription_periods" not in tables_after
         # 0129 owns dropshipper_account_events; 0130 downgrade only drops its own indexes.
         assert "dropshipper_account_events" in tables_after
-        event_indexes = {
-            ix["name"] for ix in insp_after.get_indexes("dropshipper_account_events")
-        }
+        event_indexes = {ix["name"] for ix in insp_after.get_indexes("dropshipper_account_events")}
         assert "ix_dropshipper_account_events_actor_user_id" not in event_indexes
         settings_after = {c["name"] for c in insp_after.get_columns("dropshipping_settings")}
         assert {"subscription_grace_days", "launch_free_mode"} <= settings_after

@@ -67,9 +67,7 @@ async def verify_checkout(request: Request, token: str | None) -> None:
         if settings.is_production:
             logger.error(
                 "turnstile_not_configured",
-                detail=(
-                    "TURNSTILE_SECRET_KEY is unset; refusing public checkout in production"
-                ),
+                detail=("TURNSTILE_SECRET_KEY is unset; refusing public checkout in production"),
             )
             raise TurnstileFailed()
         logger.debug(
@@ -96,9 +94,7 @@ async def verify_checkout(request: Request, token: str | None) -> None:
         raise TurnstileFailed() from None
 
     accepted = (
-        response.status_code < 400
-        and isinstance(payload, dict)
-        and payload.get("success") is True
+        response.status_code < 400 and isinstance(payload, dict) and payload.get("success") is True
     )
     if not accepted:
         logger.warning("turnstile_rejected")

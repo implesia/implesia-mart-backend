@@ -80,9 +80,7 @@ class CourierShipment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         default=list,
         nullable=False,
     )
-    last_synced_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     booked_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
@@ -90,9 +88,7 @@ class CourierShipment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         index=True,
     )
     booked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    settled_payment_id: Mapped[str | None] = mapped_column(
-        String(64), nullable=True, index=True
-    )
+    settled_payment_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     settled_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
     settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     raw_payload: Mapped[dict[str, Any]] = mapped_column(
@@ -110,9 +106,7 @@ class CourierShipment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class CourierWebhookEvent(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "courier_webhook_events"
-    __table_args__ = (
-        UniqueConstraint("event_key", name="uq_courier_webhook_events_event_key"),
-    )
+    __table_args__ = (UniqueConstraint("event_key", name="uq_courier_webhook_events_event_key"),)
 
     provider: Mapped[str] = mapped_column(
         String(32),

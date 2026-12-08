@@ -345,9 +345,7 @@ def chat_fallback_chat_ids() -> list[str]:
     return [chat for chat in settings.telegram_chat_ids if chat.strip()]
 
 
-async def send_message(
-    order_number: str, text: str, *, chat_ids: list[str] | None = None
-) -> None:
+async def send_message(order_number: str, text: str, *, chat_ids: list[str] | None = None) -> None:
     """POST the text to every chat. Retries network errors, 429, and 5xx. Never raises.
 
     Order, cancel, and low-stock alerts omit ``chat_ids`` and keep using

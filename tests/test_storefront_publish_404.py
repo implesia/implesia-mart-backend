@@ -126,9 +126,7 @@ def test_migration_0124_is_single_head_and_upgrade_downgrade_safe(tmp_path: Path
     assert rev is not None
     assert rev.down_revision == "0123"
 
-    mig_path = (
-        backend_root / "alembic" / "versions" / "0124_storefront_publish_and_slug_history.py"
-    )
+    mig_path = backend_root / "alembic" / "versions" / "0124_storefront_publish_and_slug_history.py"
     spec = importlib.util.spec_from_file_location("mig_0124", mig_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
@@ -186,9 +184,7 @@ def test_migration_0124_is_single_head_and_upgrade_downgrade_safe(tmp_path: Path
                 cols_after = {c["name"] for c in insp_after.get_columns("dropshipper_stores")}
                 assert "published_at" not in cols_after
                 if with_data:
-                    row_after = conn.execute(
-                        text("SELECT slug FROM dropshipper_stores")
-                    ).one()
+                    row_after = conn.execute(text("SELECT slug FROM dropshipper_stores")).one()
                     assert row_after[0] == "existing-shop"
         finally:
             engine.dispose()
@@ -271,9 +267,7 @@ async def test_publish_readiness_explicit_publish_unpublish_audit_and_preview(
         json={"brand_config": {"shop_name": "", "phone": ""}},
     )
     assert clear_brand.status_code == 200, clear_brand.text
-    readiness = (
-        await client.get("/api/v1/dropshipper/store/readiness", headers=ds_headers)
-    ).json()
+    readiness = (await client.get("/api/v1/dropshipper/store/readiness", headers=ds_headers)).json()
     codes = {b["code"] for b in readiness["blockers"]}
     assert {"no_products", "shop_name_missing", "shop_phone_missing"}.issubset(codes)
 
@@ -327,9 +321,7 @@ async def test_publish_readiness_explicit_publish_unpublish_audit_and_preview(
 
     # Admin partner list & 360 overview expose store_slug, store_published, store_published_at
     await client.post("/api/v1/dropshipper/store/publish", headers=ds_headers)
-    p_list = await client.get(
-        f"/api/v1/admin/dropshipping/partners?q={slug}", headers=auth_headers
-    )
+    p_list = await client.get(f"/api/v1/admin/dropshipping/partners?q={slug}", headers=auth_headers)
     assert p_list.status_code == 200, p_list.text
     matched = [p for p in p_list.json()["items"] if p["id"] == profile_id][0]
     assert matched["store_slug"] == slug

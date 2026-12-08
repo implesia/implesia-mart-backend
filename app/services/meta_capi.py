@@ -92,9 +92,7 @@ def hash_phone(phone: str) -> str | None:
 
 def _without_punctuation(value: str) -> str:
     """Drop punctuation and spaces. Letters, including Bengali vowel signs, stay."""
-    return "".join(
-        char for char in value if unicodedata.category(char)[0] not in {"P", "Z"}
-    )
+    return "".join(char for char in value if unicodedata.category(char)[0] not in {"P", "Z"})
 
 
 def normalize_location(value: str) -> str | None:
@@ -413,9 +411,7 @@ def schedule_custom_purchase(
 # Full-Funnel CAPI Events (ViewContent, AddToCart, InitiateCheckout)
 # ---------------------------------------------------------------------------
 
-FUNNEL_EVENT_NAMES: frozenset[str] = frozenset(
-    {"ViewContent", "AddToCart", "InitiateCheckout"}
-)
+FUNNEL_EVENT_NAMES: frozenset[str] = frozenset({"ViewContent", "AddToCart", "InitiateCheckout"})
 
 
 def build_funnel_event_body(

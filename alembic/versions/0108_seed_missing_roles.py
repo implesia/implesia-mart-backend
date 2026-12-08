@@ -125,10 +125,7 @@ def upgrade() -> None:
 
     used = list(
         bind.execute(
-            sa.text(
-                "SELECT DISTINCT role FROM users "
-                "WHERE role IS NOT NULL AND btrim(role) <> ''"
-            )
+            sa.text("SELECT DISTINCT role FROM users WHERE role IS NOT NULL AND btrim(role) <> ''")
         ).scalars()
     )
     known = {row[0] for row in bind.execute(sa.text("SELECT slug FROM roles"))}

@@ -79,9 +79,7 @@ async def test_notifications_flow(
     assert patch_resp.status_code == 200
 
     # 5. Mark all read
-    post_resp = await client.post(
-        "/api/v1/customer/notifications/mark-all-read", headers=headers
-    )
+    post_resp = await client.post("/api/v1/customer/notifications/mark-all-read", headers=headers)
     assert post_resp.status_code == 200
 
 

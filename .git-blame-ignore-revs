@@ -1,0 +1,3 @@
+# Formatting-only commits ignored by `git blame`
+# QA-FMT: apply ruff format (no behaviour change)
+4365cdfad724fb10ac265639e4b4f489a501f564

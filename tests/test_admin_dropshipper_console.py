@@ -48,9 +48,7 @@ async def _login_headers(
     return {"Authorization": f"Bearer {res.json()['access_token']}"}
 
 
-async def _seed_console_fixtures(
-    db: AsyncSession, *, suffix: str
-) -> dict[str, object]:
+async def _seed_console_fixtures(db: AsyncSession, *, suffix: str) -> dict[str, object]:
     now = datetime.now(UTC)
 
     admin = User(

@@ -165,9 +165,7 @@ def _partner_read(
 ) -> AdminDropshipperPartnerRead:
     base = _profile_read(profile)
     denom = (
-        max(0, profile.delivered_count)
-        + max(0, profile.returned_count)
-        + max(0, cancelled_count)
+        max(0, profile.delivered_count) + max(0, profile.returned_count) + max(0, cancelled_count)
     )
     cancel_rate = round((cancelled_count / denom) * 100.0, 2) if denom > 0 else 0.0
     eligible = False
@@ -177,9 +175,7 @@ def _partner_read(
         and not profile.auto_forward_locked
     ):
         rto_denom = max(0, profile.delivered_count) + max(0, profile.returned_count)
-        rto_pct = (
-            round((profile.returned_count / rto_denom) * 100.0, 2) if rto_denom > 0 else 0.0
-        )
+        rto_pct = round((profile.returned_count / rto_denom) * 100.0, 2) if rto_denom > 0 else 0.0
         eligible = (
             profile.delivered_count >= settings_row.auto_forward_eligible_min_delivered
             and rto_pct < float(settings_row.auto_forward_eligible_max_rto_percent)
@@ -1362,9 +1358,7 @@ async def _load_partner_pair(
     return row[0], row[1]
 
 
-async def admin_get_partner(
-    db: AsyncSession, profile_id: uuid.UUID
-) -> AdminDropshipperPartnerRead:
+async def admin_get_partner(db: AsyncSession, profile_id: uuid.UUID) -> AdminDropshipperPartnerRead:
     from app.models.order import Order
 
     profile, user = await _load_partner_pair(db, profile_id)

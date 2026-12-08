@@ -260,8 +260,6 @@ async def get_customer_live_tracking(
             pass
 
     tracking_url = (
-        f"https://steadfast.com.bd/t/{shipment.tracking_code}"
-        if shipment.tracking_code
-        else None
+        f"https://steadfast.com.bd/t/{shipment.tracking_code}" if shipment.tracking_code else None
     )
     return sanitize_customer_tracking_events(raw_events, shipment), tracking_url

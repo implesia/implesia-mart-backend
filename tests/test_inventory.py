@@ -122,9 +122,7 @@ async def _movements(
     return response.json()["items"]
 
 
-async def _preview(
-    client: AsyncClient, headers: dict[str, str], kind: str, name: str, data: bytes
-):
+async def _preview(client: AsyncClient, headers: dict[str, str], kind: str, name: str, data: bytes):
     return await client.post(
         f"{_BASE}/imports/preview",
         headers=headers,
@@ -759,9 +757,7 @@ async def test_roles_viewer_reads_and_editor_writes(
     ):
         denied = await client.post(path, headers=viewer, json=body)
         assert denied.status_code == 403, path
-    assert (
-        await client.post(f"{_BASE}/opening-stock", headers=viewer)
-    ).status_code == 403
+    assert (await client.post(f"{_BASE}/opening-stock", headers=viewer)).status_code == 403
     confirm = await _confirm(client, viewer, "opening", "opening.xlsx", blank)
     assert confirm.status_code == 403
     assert (await client.get(f"{_BASE}/movements")).status_code == 401

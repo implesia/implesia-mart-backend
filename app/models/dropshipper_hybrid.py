@@ -120,15 +120,9 @@ class DropshipperIncompleteOrder(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         String(160), nullable=False, default="", server_default=""
     )
     phone: Mapped[str] = mapped_column(String(24), nullable=False)
-    district: Mapped[str] = mapped_column(
-        String(80), nullable=False, default="", server_default=""
-    )
-    area: Mapped[str] = mapped_column(
-        String(120), nullable=False, default="", server_default=""
-    )
-    address: Mapped[str] = mapped_column(
-        String(500), nullable=False, default="", server_default=""
-    )
+    district: Mapped[str] = mapped_column(String(80), nullable=False, default="", server_default="")
+    area: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
+    address: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
     items_json: Mapped[list[dict[str, Any]]] = mapped_column(
         _json_col(), nullable=False, default=list
     )
