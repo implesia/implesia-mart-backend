@@ -1746,15 +1746,23 @@ async def _partition_public_items(
     ).all()
     by_implesia = {sp.product_id: sp for sp in store_products}
 
-    ext_products = (
-        await db.scalars(
-            select(DropshipperExternalProduct).where(
-                DropshipperExternalProduct.store_id == store.id,
-                DropshipperExternalProduct.id.in_(pids),
-                DropshipperExternalProduct.is_active.is_(True),
-            )
-        )
-    ).all()
+    from app.services import dropship_subscription_service
+
+    eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
+    visible_ext_ids = await _visible_external_product_ids(
+        db, store.id, eff.plan.max_external_products
+    )
+    ext_conds = [
+        DropshipperExternalProduct.store_id == store.id,
+        DropshipperExternalProduct.id.in_(pids),
+        DropshipperExternalProduct.is_active.is_(True),
+    ]
+    if visible_ext_ids is not None:
+        if visible_ext_ids:
+            ext_conds.append(DropshipperExternalProduct.id.in_(visible_ext_ids))
+        else:
+            ext_conds.append(DropshipperExternalProduct.id.is_(None))
+    ext_products = (await db.scalars(select(DropshipperExternalProduct).where(*ext_conds))).all()
     by_external = {ep.id: ep for ep in ext_products}
 
     implesia_items: list[DropshipOrderItemInput] = []
