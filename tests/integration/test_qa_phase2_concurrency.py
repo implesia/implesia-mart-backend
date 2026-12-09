@@ -18,7 +18,7 @@ from app.core.security import hash_password
 from app.models.dropshipper_hybrid import DropshipperExternalProduct
 from app.models.dropshipper_store import DropshipperStore
 from app.models.dropshipping import DropshipperProfile, DropshipperStatus
-from app.models.order import Order, OrderOrigin
+from app.models.order import Order, OrderOrigin, OrderSource
 from app.models.user import User, UserRole
 from app.schemas.dropshipper_hybrid import (
     DropshipOfflineOrderCreateRequest,
@@ -37,6 +37,7 @@ async def _seed_partner_and_store(
 ) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
     async with pg() as db:
         await dropship_subscription_service.ensure_default_plans(db)
+        await dropship_subscription_service._get_settings(db)
         partner = User(
             email=f"{tag}-{uuid.uuid4().hex[:8]}@example.com",
             full_name=f"Partner {tag}",
@@ -141,7 +142,9 @@ async def test_a04_parallel_offline_orders_respect_starter_monthly_cap(
             db.add(
                 Order(
                     number=f"IM-OFFRACE-{uuid.uuid4().hex[:8].upper()}",
+                    source=OrderSource.DIRECT.value,
                     origin=OrderOrigin.OFFLINE.value,
+                    channel="website",
                     customer_name=f"Cust {i}",
                     phone="01700000050",
                     district="Dhaka",
