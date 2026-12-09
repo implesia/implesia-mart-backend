@@ -387,5 +387,113 @@ async def test_b05_admin_free_plan_grant_caps_and_audit(
     assert "365" in exc_sup.value.message
 
 
+async def test_a05_read_time_gating_gtm_and_over_limit_external_products(
+    db_session: AsyncSession,
+) -> None:
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from app.models.dropshipper_hybrid import DropshipperExternalProduct
+    from app.models.dropshipper_store import DropshipperStore
+    from app.models.dropshipper_subscription import DropshipperPlan
+    from app.models.dropshipping import DropshipperProfile, DropshipperStatus
+    from app.schemas.dropshipper_subscription import AdminGrantSubscriptionRequest
+    from app.services import dropshipper_hybrid_service, dropshipper_store_service
+
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    growth = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "growth")
+    )
+    assert growth is not None
+
+    superadmin = User(
+        email="a05-super@example.com",
+        full_name="A05 Super",
+        password_hash=hash_password("super-pass-1234"),
+        role=UserRole.SUPERADMIN,
+        is_active=True,
+    )
+    partner = User(
+        email="a05-partner@example.com",
+        full_name="A05 Partner",
+        password_hash=hash_password("partner-pass-1234"),
+        role=UserRole.DROPSHIPPER,
+        is_active=True,
+    )
+    db_session.add_all([superadmin, partner])
+    await db_session.flush()
+
+    profile = DropshipperProfile(
+        user_id=partner.id,
+        shop_name="A05 Shop",
+        shop_slug="a05-shop",
+        shop_phone="01700000006",
+        status=DropshipperStatus.APPROVED.value,
+    )
+    db_session.add(profile)
+    await db_session.flush()
+
+    store = DropshipperStore(
+        dropshipper_id=partner.id,
+        profile_id=profile.id,
+        slug="a05-shop",
+        is_published=True,
+        template_id="modern_tech",
+        gtm_id="GTM-TEST1234",
+    )
+    db_session.add(store)
+    await db_session.flush()
+
+    base_time = datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
+    for i in range(7):
+        db_session.add(
+            DropshipperExternalProduct(
+                dropshipper_id=partner.id,
+                store_id=store.id,
+                title=f"A05 Product {i + 1}",
+                slug=f"a05-product-{i + 1}",
+                price=600,
+                stock=5,
+                is_active=True,
+                created_at=base_time + timedelta(minutes=i),
+            )
+        )
+    await db_session.commit()
+
+    # On Starter (effective plan), GTM is suppressed and only newest 5 external products are public
+    pub_starter = await dropshipper_store_service.public_get_store(db_session, "a05-shop")
+    assert pub_starter.gtm_id is None
+    pub_products = await dropshipper_store_service.public_list_products(
+        db_session, "a05-shop"
+    )
+    ext_public = [p for p in pub_products.items if p.source_type == "external"]
+    assert len(ext_public) == 5
+
+    # Dashboard still shows all 7 with 2 flagged hidden_over_plan_limit=True
+    dash = await dropshipper_hybrid_service.list_external_products(db_session, partner)
+    assert dash.total == 7
+    assert sum(1 for item in dash.items if item.hidden_over_plan_limit) == 2
+
+    # Re-grant Growth -> stored GTM and all 7 products become visible again without data loss
+    await dropship_subscription_service.admin_grant_subscription(
+        db_session,
+        profile_id=profile.id,
+        payload=AdminGrantSubscriptionRequest(
+            plan_id=growth.id, duration_days=30, reason="Re-upgrade test"
+        ),
+        actor=superadmin,
+    )
+    pub_growth = await dropshipper_store_service.public_get_store(db_session, "a05-shop")
+    assert pub_growth.gtm_id == "GTM-TEST1234"
+    pub_products_growth = await dropshipper_store_service.public_list_products(
+        db_session, "a05-shop"
+    )
+    assert len([p for p in pub_products_growth.items if p.source_type == "external"]) == 7
+    dash_growth = await dropshipper_hybrid_service.list_external_products(db_session, partner)
+    assert sum(1 for item in dash_growth.items if item.hidden_over_plan_limit) == 0
+
+
+
 
 

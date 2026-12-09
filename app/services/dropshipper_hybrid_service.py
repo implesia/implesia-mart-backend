@@ -76,7 +76,9 @@ def _slugify(value: str) -> str:
     return slug[:200] or f"item-{uuid.uuid4().hex[:8]}"
 
 
-def _to_external_read(row: DropshipperExternalProduct) -> ExternalProductRead:
+def _to_external_read(
+    row: DropshipperExternalProduct, *, hidden_over_plan_limit: bool = False
+) -> ExternalProductRead:
     return ExternalProductRead(
         id=row.id,
         dropshipper_id=row.dropshipper_id,
@@ -94,6 +96,7 @@ def _to_external_read(row: DropshipperExternalProduct) -> ExternalProductRead:
         variants_json=list(row.variants_json or []),
         is_featured=row.is_featured,
         is_active=row.is_active,
+        hidden_over_plan_limit=hidden_over_plan_limit,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -126,6 +129,28 @@ async def list_external_products(
     q: str | None = None,
     active_only: bool = False,
 ) -> ExternalProductListResponse:
+    from app.services import dropship_subscription_service
+
+    eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
+    max_ext = eff.plan.max_external_products
+    visible_active_ids: set[uuid.UUID] | None = None
+    if max_ext is not None:
+        allowed_rows = (
+            await db.scalars(
+                select(DropshipperExternalProduct.id)
+                .where(
+                    DropshipperExternalProduct.dropshipper_id == user.id,
+                    DropshipperExternalProduct.is_active.is_(True),
+                )
+                .order_by(
+                    DropshipperExternalProduct.created_at.desc(),
+                    DropshipperExternalProduct.id.desc(),
+                )
+                .limit(max(0, max_ext))
+            )
+        ).all()
+        visible_active_ids = set(allowed_rows)
+
     stmt = select(DropshipperExternalProduct).where(
         DropshipperExternalProduct.dropshipper_id == user.id
     )
@@ -145,7 +170,17 @@ async def list_external_products(
         ).all()
     )
     return ExternalProductListResponse(
-        items=[_to_external_read(r) for r in rows],
+        items=[
+            _to_external_read(
+                r,
+                hidden_over_plan_limit=(
+                    visible_active_ids is not None
+                    and r.is_active
+                    and r.id not in visible_active_ids
+                ),
+            )
+            for r in rows
+        ],
         total=len(rows),
     )
 
