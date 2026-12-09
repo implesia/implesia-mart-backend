@@ -7,7 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request,
 
 from app.api.deps import DbSession, RequireApprovedDropshipper, no_store
 from app.core.config import settings
-from app.rate_limit import limiter
+from app.rate_limit import courier_check_account_key, limiter
 from app.schemas.customer_report import CourierCheck
 from app.schemas.dropshipping import (
     DropshipOrderCreateRequest,
@@ -119,7 +119,7 @@ async def get_dropship_order_tracking_link(
 
 
 @router.get("/fraud-check", response_model=CourierCheck)
-@limiter.limit(settings.rate_limit_courier_check)
+@limiter.limit(settings.rate_limit_courier_check, key_func=courier_check_account_key)
 async def dropshipper_fraud_check(
     request: Request,
     db: DbSession,
@@ -127,12 +127,12 @@ async def dropshipper_fraud_check(
     phone: Annotated[str, Query(min_length=6, max_length=40)],
     refresh: bool = Query(default=False),
 ) -> CourierCheck:
-    del request, user
-    return await dropship_order_service.fraud_check(db, phone, refresh=refresh)
+    del request
+    return await dropship_order_service.fraud_check(db, phone, refresh=refresh, actor=user)
 
 
 @router.get("/risk-check", response_model=PartnerOrderRiskRead)
-@limiter.limit(settings.rate_limit_courier_check)
+@limiter.limit(settings.rate_limit_courier_check, key_func=courier_check_account_key)
 async def dropshipper_risk_check(
     request: Request,
     db: DbSession,

@@ -532,7 +532,38 @@ async def test_d_payout_lock_mark_paid_reject_refund_and_superadmin_adjust(
     assert w_end["locked_withdrawal_balance"] == 0
     assert w_end["total_withdrawn"] == 600
 
-    # Fraud-check endpoint works for approved dropshipper
+    # Fraud-check enforces B-06 own-phone guard (403 for unowned phone, 200 for owned order phone)
+    fc_unowned = await client.get(
+        "/api/v1/dropshipper/fraud-check",
+        headers=ds_headers,
+        params={"phone": "01811223344"},
+    )
+    assert fc_unowned.status_code == 403, fc_unowned.text
+    assert fc_unowned.json()["error"]["code"] == "fraud_check_phone_not_owned"
+
+    from app.models.order import Order, OrderOrigin, OrderSource
+
+    db_session.add(
+        Order(
+            number=f"IM-FC-{uuid.uuid4().hex[:6].upper()}",
+            source=OrderSource.DIRECT.value,
+            origin=OrderOrigin.ONLINE.value,
+            channel="website",
+            customer_name="Fraud Check Buyer",
+            phone="01811223344",
+            district="Dhaka",
+            area="Mirpur",
+            address="Road 1",
+            delivery_zone="inside",
+            subtotal=500,
+            shipping=80,
+            total=580,
+            due_amount=580,
+            dropshipper_id=uuid.UUID(user_id),
+        )
+    )
+    await db_session.commit()
+
     fc = await client.get(
         "/api/v1/dropshipper/fraud-check",
         headers=ds_headers,

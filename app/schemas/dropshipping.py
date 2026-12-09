@@ -209,12 +209,23 @@ class PublicCatalogPreviewResponse(BaseModel):
     items: list[PublicCatalogPreviewItem]
 
 
+def normalize_bd_nid(raw: str | None) -> str | None:
+    """Normalize Bangladesh NID (10, 13, or 17 digits) or return None when blank (B-03)."""
+    if not raw or not raw.strip():
+        return None
+    cleaned = raw.strip().replace(" ", "").replace("-", "")
+    if not cleaned.isdigit() or len(cleaned) not in (10, 13, 17):
+        raise ValueError("NID number must be 10, 13, or 17 digits")
+    return cleaned
+
+
 class DropshipperApplyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     shop_name: str = Field(min_length=2, max_length=160)
     shop_phone: str = Field(min_length=6, max_length=32)
     email: EmailStr | None = None
+    contact_email: EmailStr | None = None
     shop_slug: str | None = Field(default=None, max_length=80)
     shop_logo_url: str | None = Field(default=None, max_length=500)
     shop_address: str = Field(default="", max_length=400)
@@ -228,8 +239,9 @@ class DropshipperApplyRequest(BaseModel):
     bank_name: str | None = Field(default=None, max_length=120)
     bank_branch: str | None = Field(default=None, max_length=120)
     auto_forward_orders: bool | None = None
+    turnstile_token: str | None = Field(default=None, max_length=2048)
 
-    @field_validator("email", mode="before")
+    @field_validator("email", "contact_email", mode="before")
     @classmethod
     def _clean_email(cls, value: object) -> str | None:
         if value is None:
@@ -237,10 +249,19 @@ class DropshipperApplyRequest(BaseModel):
         text = str(value).strip().lower()
         return text or None
 
-    @field_validator("shop_name", "shop_phone", "shop_address", "nid_number", "payout_account_name")
+    @field_validator("shop_name", "shop_phone", "shop_address", "payout_account_name")
     @classmethod
     def _clean_text(cls, value: str) -> str:
         return clean_line(value, 400)
+
+    @field_validator("nid_number")
+    @classmethod
+    def _validate_nid(cls, value: str) -> str:
+        cleaned = clean_line(value, 40)
+        if not cleaned:
+            return ""
+        normalize_bd_nid(cleaned)
+        return cleaned
 
     @field_validator("shop_logo_url")
     @classmethod
@@ -289,6 +310,7 @@ class DropshipperProfileRead(BaseModel):
     shop_slug: str
     shop_name: str
     shop_phone: str
+    contact_email: str | None = None
     shop_logo_url: str | None
     shop_address: str
     business_url: str
@@ -297,6 +319,8 @@ class DropshipperProfileRead(BaseModel):
     has_nid_front: bool = False
     has_nid_back: bool = False
     has_legacy_unmigrated_nid: bool = False
+    duplicate_nid_warning: bool = False
+    nid_images_missing_warning: bool = False
     payout_method: PayoutMethod
     payout_account_number: str
     payout_account_name: str

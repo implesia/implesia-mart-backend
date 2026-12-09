@@ -325,6 +325,14 @@ def _store_to_read(
     *,
     readiness: StorePublishReadiness | None = None,
 ) -> DropshipperStoreRead:
+    from app.schemas.dropshipper_store import (
+        sanitize_brand_dict_for_read,
+        sanitize_footer_config_for_read,
+        sanitize_hero_dict_for_read,
+        sanitize_navbar_config_for_read,
+        sanitize_pages_config_for_read,
+    )
+
     return DropshipperStoreRead(
         id=store.id,
         dropshipper_id=store.dropshipper_id,
@@ -335,14 +343,16 @@ def _store_to_read(
         publish_readiness=readiness,
         template_id=StoreTemplateId(store.template_id),
         theme_config=StoreThemeConfig.model_validate(store.theme_config or {}),
-        brand_config=StoreBrandConfig.model_validate(store.brand_config or {}),
-        hero_config=StoreHeroConfig.model_validate(store.hero_config or {}),
+        brand_config=StoreBrandConfig.model_validate(
+            sanitize_brand_dict_for_read(store.brand_config)
+        ),
+        hero_config=StoreHeroConfig.model_validate(sanitize_hero_dict_for_read(store.hero_config)),
         sections_config=[
             StoreSectionConfig.model_validate(s) for s in (store.sections_config or [])
         ],
-        navbar_config=store.navbar_config,
-        footer_config=store.footer_config,
-        pages_config=store.pages_config,
+        navbar_config=sanitize_navbar_config_for_read(store.navbar_config),
+        footer_config=sanitize_footer_config_for_read(store.footer_config),
+        pages_config=sanitize_pages_config_for_read(store.pages_config),
         seo_title=store.seo_title,
         seo_description=store.seo_description,
         seo_og_image_url=store.seo_og_image_url,
@@ -361,18 +371,28 @@ def _store_to_read(
 
 def _store_to_public(store: DropshipperStore) -> PublicStorefrontRead:
     """Strictly scrubbed public storefront payload. NEVER includes secrets or wholesale data."""
+    from app.schemas.dropshipper_store import (
+        sanitize_brand_dict_for_read,
+        sanitize_footer_config_for_read,
+        sanitize_hero_dict_for_read,
+        sanitize_navbar_config_for_read,
+        sanitize_pages_config_for_read,
+    )
+
     return PublicStorefrontRead(
         slug=store.slug,
         template_id=StoreTemplateId(store.template_id),
         theme_config=StoreThemeConfig.model_validate(store.theme_config or {}),
-        brand_config=StoreBrandConfig.model_validate(store.brand_config or {}),
-        hero_config=StoreHeroConfig.model_validate(store.hero_config or {}),
+        brand_config=StoreBrandConfig.model_validate(
+            sanitize_brand_dict_for_read(store.brand_config)
+        ),
+        hero_config=StoreHeroConfig.model_validate(sanitize_hero_dict_for_read(store.hero_config)),
         sections_config=[
             StoreSectionConfig.model_validate(s) for s in (store.sections_config or [])
         ],
-        navbar_config=store.navbar_config,
-        footer_config=store.footer_config,
-        pages_config=store.pages_config,
+        navbar_config=sanitize_navbar_config_for_read(store.navbar_config),
+        footer_config=sanitize_footer_config_for_read(store.footer_config),
+        pages_config=sanitize_pages_config_for_read(store.pages_config),
         seo_title=store.seo_title,
         seo_description=store.seo_description,
         seo_og_image_url=store.seo_og_image_url,
@@ -617,6 +637,26 @@ async def update_my_store(
     profile = await _load_profile_for_user(db, user)
 
     if payload.slug is not None and payload.slug != store.slug:
+        from datetime import timedelta
+
+        from app.core.config import settings
+
+        cutoff_30d = datetime.now(UTC) - timedelta(days=30)
+        recent_changes = int(
+            await db.scalar(
+                select(func.count(DropshipperStoreSlugRedirect.slug)).where(
+                    DropshipperStoreSlugRedirect.store_id == store.id,
+                    DropshipperStoreSlugRedirect.created_at >= cutoff_30d,
+                )
+            )
+            or 0
+        )
+        if recent_changes >= settings.dropship_slug_change_max_per_30d:
+            raise ConflictError(
+                f"You can change your store slug at most "
+                f"{settings.dropship_slug_change_max_per_30d} times every 30 days.",
+                code="slug_change_rate_limited",
+            )
         if await _slug_is_taken(db, payload.slug, exclude_store_id=store.id):
             raise ConflictError(
                 f"Store slug '{payload.slug}' is already taken",
@@ -666,11 +706,11 @@ async def update_my_store(
     if payload.sections_config is not None:
         store.sections_config = [s.model_dump() for s in payload.sections_config]
     if payload.navbar_config is not None:
-        store.navbar_config = payload.navbar_config
+        store.navbar_config = payload.navbar_config.model_dump()
     if payload.footer_config is not None:
-        store.footer_config = payload.footer_config
+        store.footer_config = payload.footer_config.model_dump()
     if payload.pages_config is not None:
-        store.pages_config = payload.pages_config
+        store.pages_config = payload.pages_config.model_dump()
 
     if payload.is_published is not None:
         if payload.is_published and not store.is_published:
@@ -1938,6 +1978,34 @@ async def public_create_order(
         raise PermissionDeniedError(
             f"This store is temporarily not taking new orders.{contact_note}",
             code="partner_orders_on_hold",
+        )
+
+    # A-14: Per-phone-per-store hourly cap (replaces restrictive 5/hr/IP CGNAT bottleneck).
+    from datetime import timedelta
+
+    from app.core.config import settings
+    from app.core.exceptions import TooManyRequestsError
+    from app.schemas.customer import normalize_bd_phone
+
+    try:
+        norm_phone = normalize_bd_phone(payload.phone)
+    except ValueError:
+        norm_phone = payload.phone.strip()
+    phone_cutoff = datetime.now(UTC) - timedelta(hours=1)
+    recent_phone_orders = int(
+        await db.scalar(
+            select(func.count(Order.id)).where(
+                Order.dropshipper_id == store.dropshipper_id,
+                Order.phone == norm_phone,
+                Order.created_at >= phone_cutoff,
+            )
+        )
+        or 0
+    )
+    if recent_phone_orders >= settings.rate_limit_store_order_per_phone_hour:
+        raise TooManyRequestsError(
+            "Too many orders placed with this phone number recently. Please try again later.",
+            code="phone_order_rate_limited",
         )
     store_id = store.id
     profile_id = profile.id

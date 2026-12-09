@@ -66,13 +66,29 @@ def refresh_account_key(request: Request) -> str:
 
 
 def courier_check_account_key(request: Request) -> str:
-    """One courier-check bucket per staff account, so a new address does not reset it."""
+    """One courier-check bucket per staff/partner account, so a new IP does not reset it."""
     header = request.headers.get("authorization") or ""
     token = header[7:].strip() if header.lower().startswith("bearer ") else ""
     subject = _access_subject(token)
     if subject is None:
         return f"courier-check-account:{_rate_limit_key(request)}"
     return f"courier-check-account:{subject}"
+
+
+def partner_account_key(request: Request) -> str:
+    """One bucket per authenticated partner account (uploads, billing actions)."""
+    header = request.headers.get("authorization") or ""
+    token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    subject = _access_subject(token)
+    if subject is None:
+        return f"partner-account:{_rate_limit_key(request)}"
+    return f"partner-account:{subject}"
+
+
+def store_ip_key(request: Request) -> str:
+    """One bucket per (store slug, client IP) for public storefront endpoints (B-07)."""
+    slug = str(request.path_params.get("slug") or "unknown").strip().lower()
+    return f"store-ip:{slug}:{_rate_limit_key(request)}"
 
 
 def _access_subject(token: str) -> str | None:

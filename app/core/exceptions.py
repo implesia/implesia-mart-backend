@@ -153,7 +153,12 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
-        logger.exception("unhandled_error", path=request.url.path, error=str(exc))
+        logger.error(
+            "unhandled_error",
+            path=request.url.path,
+            error_type=type(exc).__name__,
+            exc_info=exc,
+        )
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content=_envelope("internal_error", "An unexpected error occurred"),

@@ -13,11 +13,14 @@ from fastapi import (
     File,
     Header,
     Query,
+    Request,
     UploadFile,
     status,
 )
 
 from app.api.deps import DbSession, RequireApprovedDropshipper, no_store
+from app.core.config import settings
+from app.rate_limit import limiter, partner_account_key
 from app.schemas.dropshipper_hybrid import (
     AdSpendCreateRequest,
     AdSpendListResponse,
@@ -75,10 +78,13 @@ async def create_external_product(
     response_model=ExternalProductImageUploadResponse,
     status_code=status.HTTP_201_CREATED,
 )
+@limiter.limit(settings.rate_limit_partner_upload, key_func=partner_account_key)
 async def upload_external_product_image(
+    request: Request,
     _user: RequireApprovedDropshipper,
     file: Annotated[UploadFile, File()],
 ) -> ExternalProductImageUploadResponse:
+    del request
     url = await dropshipper_hybrid_service.upload_external_product_image(file)
     return ExternalProductImageUploadResponse(url=url)
 

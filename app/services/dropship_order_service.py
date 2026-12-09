@@ -774,17 +774,99 @@ async def get_order_tracking(
     )
 
 
+_FRAUD_REFRESH_MEM: dict[str, int] = {}
+
+
+def _reset_fraud_refresh_mem_for_tests() -> None:
+    _FRAUD_REFRESH_MEM.clear()
+
+
+def _consume_fraud_refresh_quota(actor_id: uuid.UUID, max_per_day: int) -> None:
+    from app.core.config import settings as app_settings
+    from app.core.exceptions import TooManyRequestsError
+
+    today = datetime.now(UTC).strftime("%Y-%m-%d")
+    key = f"fraud-refresh:{actor_id}:{today}"
+    count: int | None = None
+    if app_settings.environment != "test" and app_settings.redis_url.startswith(
+        ("redis://", "rediss://", "redis+unix://", "unix://")
+    ):
+        try:
+            import redis
+
+            client = redis.from_url(app_settings.redis_url, socket_connect_timeout=1)
+            val = int(client.incr(key))
+            if val == 1:
+                client.expire(key, 86400)
+            count = val
+        except Exception:
+            count = None
+    if count is None:
+        count = _FRAUD_REFRESH_MEM.get(key, 0) + 1
+        _FRAUD_REFRESH_MEM[key] = count
+    if count > max_per_day:
+        raise TooManyRequestsError(
+            f"Daily courier refresh limit ({max_per_day}/day) reached. "
+            "Cached results remain available.",
+            code="fraud_refresh_limit_exceeded",
+        )
+
+
+async def _enforce_partner_phone_ownership(
+    db: AsyncSession,
+    actor: User,
+    normalized_phone: str,
+) -> None:
+    """Enforce B-06 own-phone guard when dropship_fraud_check_own_phones_only is enabled."""
+    from app.core.config import settings as app_settings
+    from app.models.dropshipper_hybrid import DropshipperIncompleteOrder
+
+    if not app_settings.dropship_fraud_check_own_phones_only:
+        return
+    has_order = await db.scalar(
+        select(Order.id)
+        .where(Order.dropshipper_id == actor.id, Order.phone == normalized_phone)
+        .limit(1)
+    )
+    has_incomplete = (
+        None
+        if has_order is not None
+        else await db.scalar(
+            select(DropshipperIncompleteOrder.id)
+            .where(
+                DropshipperIncompleteOrder.dropshipper_id == actor.id,
+                DropshipperIncompleteOrder.phone == normalized_phone,
+            )
+            .limit(1)
+        )
+    )
+    if has_order is None and has_incomplete is None:
+        raise PermissionDeniedError(
+            "You can only run fraud checks for phones from your own orders or checkouts.",
+            code="fraud_check_phone_not_owned",
+        )
+
+
 async def fraud_check(
     db: AsyncSession,
     phone: str,
     *,
     refresh: bool = False,
+    actor: User | None = None,
 ) -> CourierCheck:
+    from app.core.config import settings as app_settings
+
     normalized = phone.strip()
     try:
         normalized = normalize_bd_phone(normalized)
     except ValueError as exc:
         raise UnprocessableError(str(exc)) from exc
+
+    if actor is not None:
+        await _enforce_partner_phone_ownership(db, actor, normalized)
+
+    if refresh and actor is not None:
+        _consume_fraud_refresh_quota(actor.id, app_settings.dropship_fraud_refresh_per_day)
 
     if refresh:
         return await courier_service.refresh_courier_check(db, normalized)

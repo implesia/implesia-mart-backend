@@ -9,7 +9,7 @@ from fastapi import BackgroundTasks
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import ConflictError, PermissionDeniedError
+from app.core.exceptions import AppError, ConflictError, PermissionDeniedError
 from app.models.dropshipper_store import DropshipperStore, DropshipperStoreProduct
 from app.models.dropshipper_subscription import (
     DropshipperPlan,
@@ -231,8 +231,22 @@ async def bulk_confirm_orders(
                 db, user, cleaned, background=background
             )
             confirmed.append(cleaned)
-        except Exception as exc:
-            failed.append(BulkConfirmOrderFailure(order_number=cleaned, reason=str(exc)))
+        except AppError as exc:
+            failed.append(BulkConfirmOrderFailure(order_number=cleaned, reason=exc.message))
+        except Exception:
+            import structlog
+
+            structlog.get_logger(__name__).exception(
+                "bulk_confirm_order_unexpected_error",
+                order_number=cleaned,
+                user_id=str(user.id),
+            )
+            failed.append(
+                BulkConfirmOrderFailure(
+                    order_number=cleaned,
+                    reason="Could not confirm this order",
+                )
+            )
     return BulkConfirmOrdersResponse(confirmed=confirmed, failed=failed)
 
 

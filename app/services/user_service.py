@@ -257,7 +257,102 @@ async def delete_user(db: AsyncSession, user: User, *, actor: User) -> None:
     await db.commit()
 
 
+_LOGIN_LOCK_MEM: dict[str, tuple[int, float]] = {}
+
+
+def _reset_login_lockout_for_tests() -> None:
+    _LOGIN_LOCK_MEM.clear()
+
+
+def mask_email(email: str) -> str:
+    """Mask email for safe logging (e.g. ab***@example.com) (B-12)."""
+    cleaned = (email or "").strip().lower()
+    if "@" not in cleaned:
+        return "***"
+    local, domain = cleaned.split("@", 1)
+    prefix = local[:2] if len(local) >= 2 else local[:1]
+    return f"{prefix}***@{domain}"
+
+
+def _login_lock_key(identifier: str) -> str:
+    return f"login-lockout:{identifier.strip().lower()}"
+
+
+def _is_account_locked(identifier: str) -> bool:
+    import time
+
+    from app.core.config import settings as app_settings
+
+    key = _login_lock_key(identifier)
+    if app_settings.environment != "test" and app_settings.redis_url.startswith(
+        ("redis://", "rediss://", "redis+unix://", "unix://")
+    ):
+        try:
+            import redis
+
+            client = redis.from_url(app_settings.redis_url, socket_connect_timeout=1)
+            raw = client.get(key)
+            return raw is not None and int(raw) >= app_settings.login_lockout_max_attempts
+        except Exception:
+            pass
+    entry = _LOGIN_LOCK_MEM.get(key)
+    if entry is None:
+        return False
+    attempts, expires_at = entry
+    if time.monotonic() >= expires_at:
+        _LOGIN_LOCK_MEM.pop(key, None)
+        return False
+    return attempts >= app_settings.login_lockout_max_attempts
+
+
+def _record_login_failure(identifier: str) -> int:
+    import time
+
+    from app.core.config import settings as app_settings
+
+    key = _login_lock_key(identifier)
+    ttl_seconds = app_settings.login_lockout_minutes * 60
+    if app_settings.environment != "test" and app_settings.redis_url.startswith(
+        ("redis://", "rediss://", "redis+unix://", "unix://")
+    ):
+        try:
+            import redis
+
+            client = redis.from_url(app_settings.redis_url, socket_connect_timeout=1)
+            count = int(client.incr(key))
+            client.expire(key, ttl_seconds)
+            return count
+        except Exception:
+            pass
+    now = time.monotonic()
+    prev = _LOGIN_LOCK_MEM.get(key)
+    count = (prev[0] + 1) if (prev is not None and now < prev[1]) else 1
+    _LOGIN_LOCK_MEM[key] = (count, now + ttl_seconds)
+    return count
+
+
+def _clear_login_failures(identifier: str) -> None:
+    from app.core.config import settings as app_settings
+
+    key = _login_lock_key(identifier)
+    _LOGIN_LOCK_MEM.pop(key, None)
+    if app_settings.environment != "test" and app_settings.redis_url.startswith(
+        ("redis://", "rediss://", "redis+unix://", "unix://")
+    ):
+        try:
+            import redis
+
+            client = redis.from_url(app_settings.redis_url, socket_connect_timeout=1)
+            client.delete(key)
+        except Exception:
+            pass
+
+
 async def authenticate(db: AsyncSession, email: str, password: str) -> User:
+    if _is_account_locked(email):
+        logger.info("login_failed", reason="account_locked", email=mask_email(email))
+        raise AuthenticationError(_INVALID_LOGIN, code="invalid_credentials")
+
     user = await get_by_email(db, email)
     # A missing account still runs bcrypt verify, against a fixed hash.
     reference_hash = user.password_hash if user else DUMMY_PASSWORD_HASH
@@ -270,10 +365,12 @@ async def authenticate(db: AsyncSession, email: str, password: str) -> User:
             reason = "wrong_password"
         else:
             reason = "account_disabled"
-        logger.info("login_failed", reason=reason, email=email.lower())
+        _record_login_failure(email)
+        logger.info("login_failed", reason=reason, email=mask_email(email))
         await login_alert.note_failure(email, None if user is None else user.role)
         raise AuthenticationError(_INVALID_LOGIN, code="invalid_credentials")
 
+    _clear_login_failures(email)
     user.last_login_at = datetime.now(UTC)
     await db.commit()
     await db.refresh(user)

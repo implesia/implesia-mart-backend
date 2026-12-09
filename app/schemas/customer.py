@@ -25,6 +25,7 @@ class CustomerRegisterRequest(BaseModel):
     phone: str
     email: EmailStr | None = None
     password: str = Field(min_length=6, max_length=72)
+    turnstile_token: str | None = Field(default=None, max_length=2048)
 
     @field_validator("phone")
     @classmethod

@@ -94,7 +94,11 @@ class Settings(BaseSettings):
     rate_limit_login_account: str = "10/minute"
     rate_limit_refresh_ip: str = "10/minute"
     rate_limit_refresh_account: str = "10/minute"
-    rate_limit_orders: str = "5/hour"
+    rate_limit_orders: str = "30/hour"
+    rate_limit_register: str = "5/hour"
+    rate_limit_partner_upload: str = "10/minute"
+    rate_limit_incomplete_checkout: str = "10/hour"
+    rate_limit_store_order_per_phone_hour: int = Field(default=3, ge=1, le=100)
     rate_limit_order_lookup: str = "30/minute"
     rate_limit_search: str = "120/minute"
     rate_limit_product_writes: str = "30/minute"
@@ -104,6 +108,18 @@ class Settings(BaseSettings):
     rate_limit_password_reset_ip: str = "5/hour"
     rate_limit_password_reset_identifier: str = "3/hour"
     rate_limit_email_verify: str = "5/hour"
+    dropship_max_pending_topups: int = Field(default=3, ge=1, le=50)
+    dropship_max_pending_plan_payments: int = Field(default=3, ge=1, le=50)
+    dropship_slug_change_max_per_30d: int = Field(default=3, ge=1, le=100)
+    dropship_slug_redirect_max_keep: int | None = None
+    dropship_slug_redirect_ttl_days: int | None = None
+    login_lockout_max_attempts: int = Field(default=10, ge=3, le=100)
+    login_lockout_minutes: int = Field(default=15, ge=1, le=1440)
+    dropship_require_kyc_for_payout: bool = False
+    dropship_fraud_refresh_per_day: int = Field(default=3, ge=1, le=100)
+    dropship_fraud_check_own_phones_only: bool = True
+    dropship_incomplete_notify_cooldown_seconds: int = Field(default=600, ge=0, le=86400)
+    telegram_mask_customer_phones: bool = True
     max_image_bytes: int = 5 * 1024 * 1024
     max_kyc_image_bytes: int = 5 * 1024 * 1024
     max_video_bytes: int = 50 * 1024 * 1024

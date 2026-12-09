@@ -79,13 +79,15 @@ def _slugify(value: str) -> str:
 def _to_external_read(
     row: DropshipperExternalProduct, *, hidden_over_plan_limit: bool = False
 ) -> ExternalProductRead:
+    from app.schemas.dropshipper_hybrid import sanitize_external_variants_for_read, strip_html_tags
+
     return ExternalProductRead(
         id=row.id,
         dropshipper_id=row.dropshipper_id,
         store_id=row.store_id,
         title=row.title,
         slug=row.slug,
-        description=row.description,
+        description=strip_html_tags(row.description or ""),
         price=row.price,
         compare_at_price=row.compare_at_price,
         cost_price=row.cost_price,
@@ -93,7 +95,7 @@ def _to_external_read(
         weight_grams=row.weight_grams,
         sku=row.sku,
         image_urls=list(row.image_urls or []),
-        variants_json=list(row.variants_json or []),
+        variants_json=sanitize_external_variants_for_read(row.variants_json),
         is_featured=row.is_featured,
         is_active=row.is_active,
         hidden_over_plan_limit=hidden_over_plan_limit,
@@ -248,7 +250,7 @@ async def create_external_product(
         weight_grams=payload.weight_grams,
         sku=payload.sku,
         image_urls=payload.image_urls,
-        variants_json=payload.variants_json,
+        variants_json=[v.model_dump() for v in payload.variants_json],
         is_featured=payload.is_featured,
         is_active=payload.is_active,
     )
@@ -302,6 +304,8 @@ async def update_external_product(
     ):
         val = getattr(payload, field)
         if val is not None:
+            if field == "variants_json":
+                val = [v.model_dump() for v in val]
             setattr(row, field, val)
 
     await db.commit()
@@ -789,7 +793,18 @@ async def upsert_public_incomplete_checkout(
     if store is None:
         raise NotFoundError("Storefront not found")
 
-    phone = normalize_bd_phone(payload.phone) or payload.phone.strip()
+    try:
+        phone = normalize_bd_phone(payload.phone)
+    except ValueError as exc:
+        raise UnprocessableError(
+            "Please enter a valid 11-digit Bangladesh mobile number (01XXXXXXXXX).",
+            code="invalid_phone",
+        ) from exc
+    if not re.fullmatch(r"01[3-9]\d{8}", phone):
+        raise UnprocessableError(
+            "Please enter a valid 11-digit Bangladesh mobile number (01XXXXXXXXX).",
+            code="invalid_phone",
+        )
     cutoff = datetime.now(UTC) - timedelta(hours=24)
 
     existing = await db.scalar(
@@ -837,34 +852,67 @@ async def upsert_public_incomplete_checkout(
     await db.commit()
     await db.refresh(row)
 
-    # Task 3: incomplete-checkout alert ONLY if the partner's effective plan allows it.
+    # Task 3 + B-07: alert only if plan allows it, batched max 1 per store per 10 min.
+    from app.core.config import settings as app_settings
+    from app.models.notification import CustomerNotification
     from app.services import dropship_notification_service, dropship_subscription_service
 
     effective = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
     if effective.plan.allow_incomplete_recovery:
-        profile = await db.scalar(
-            select(DropshipperProfile).where(DropshipperProfile.user_id == store.dropshipper_id)
+        cooldown_secs = app_settings.dropship_incomplete_notify_cooldown_seconds
+        cooldown_cutoff = datetime.now(UTC) - timedelta(seconds=cooldown_secs)
+        recent_notif = (
+            await db.scalar(
+                select(CustomerNotification.id)
+                .where(
+                    CustomerNotification.user_id == store.dropshipper_id,
+                    CustomerNotification.type == "dropshipper_incomplete",
+                    CustomerNotification.created_at >= cooldown_cutoff,
+                )
+                .limit(1)
+            )
+            if cooldown_secs > 0
+            else None
         )
-        cust_label = row.customer_name or row.phone
-        await dropship_notification_service.notify_partner_event(
-            db,
-            profile=profile,
-            user_id=store.dropshipper_id,
-            category="incomplete_checkouts",
-            title=f"Incomplete checkout captured: {cust_label}",
-            message=(
-                f"{cust_label} ({row.phone}) started checkout (~৳{int(row.estimated_total)}) "
-                "on your storefront without completing the order."
-            ),
-            title_bn=f"অসম্পূর্ণ চেকআউট: {cust_label}",
-            message_bn=(
-                f"{cust_label} ({row.phone}) আপনার স্টোরফ্রন্টে (~৳{int(row.estimated_total)}) "
-                "চেকআউট শুরু করে অর্ডার সম্পন্ন করেননি।"
-            ),
-            notif_type="dropshipper_incomplete",
-            url="/dropshipper/orders/incomplete",
-            commit=True,
-        )
+        if recent_notif is None:
+            recent_count = int(
+                await db.scalar(
+                    select(func.count(DropshipperIncompleteOrder.id)).where(
+                        DropshipperIncompleteOrder.store_id == store.id,
+                        DropshipperIncompleteOrder.status == IncompleteOrderStatus.OPEN.value,
+                        DropshipperIncompleteOrder.created_at >= cooldown_cutoff,
+                    )
+                )
+                or 1
+            )
+            profile = await db.scalar(
+                select(DropshipperProfile).where(DropshipperProfile.user_id == store.dropshipper_id)
+            )
+            cust_label = row.customer_name or row.phone
+            title = (
+                f"Incomplete checkout captured: {cust_label}"
+                if recent_count <= 1
+                else f"{recent_count} incomplete checkouts captured in your store"
+            )
+            await dropship_notification_service.notify_partner_event(
+                db,
+                profile=profile,
+                user_id=store.dropshipper_id,
+                category="incomplete_checkouts",
+                title=title,
+                message=(
+                    f"{cust_label} ({row.phone}) started checkout (~৳{int(row.estimated_total)}) "
+                    "on your storefront without completing the order."
+                ),
+                title_bn=f"অসম্পূর্ণ চেকআউট: {cust_label}",
+                message_bn=(
+                    f"{cust_label} ({row.phone}) আপনার স্টোরফ্রন্টে (~৳{int(row.estimated_total)}) "
+                    "চেকআউট শুরু করে অর্ডার সম্পন্ন করেননি।"
+                ),
+                notif_type="dropshipper_incomplete",
+                url="/dropshipper/orders/incomplete",
+                commit=True,
+            )
     return PublicIncompleteCheckoutResponse(id=row.id, status=row.status)
 
 

@@ -115,6 +115,168 @@ class StoreThemeConfig(BaseModel):
         return _validate_hex(value)
 
 
+_MAX_STORE_JSON_BYTES = 65_536
+
+
+def is_safe_store_href(raw: str) -> bool:
+    """Allowlist for partner-authored links: #..., /..., https://..., tel:..., mailto:..."""
+    val = (raw or "").strip()
+    if not val:
+        return False
+    low = val.lower()
+    if low.startswith(("javascript:", "data:", "vbscript:", "http://")):
+        return False
+    return low.startswith(("#", "/", "https://", "tel:", "mailto:"))
+
+
+def validate_social_url(raw: str) -> str:
+    """Strict social URL validator: reject non-URLs (e.g. javascript:alert(1))."""
+    from urllib.parse import urlparse
+
+    val = clean_line(raw or "", 300)
+    if not val:
+        return ""
+    low = val.lower()
+    if low.startswith(("javascript:", "data:", "vbscript:")):
+        raise ValueError("Unsafe URL scheme is not allowed")
+    parsed = urlparse(val)
+    if parsed.scheme not in ("https", "http") or not parsed.netloc or " " in val:
+        raise ValueError("Social URL must start with https:// and be a valid URL")
+    return val
+
+
+def sanitize_brand_dict_for_read(raw: dict[str, Any] | None) -> dict[str, Any]:
+    """Read-time sanitizer for legacy brand_config rows (never mutates DB)."""
+    data = dict(raw or {})
+    for key in ("facebook_url", "instagram_url", "youtube_url"):
+        val = data.get(key)
+        if isinstance(val, str) and val.strip():
+            try:
+                data[key] = validate_social_url(val)
+            except ValueError:
+                data[key] = ""
+    return data
+
+
+def sanitize_hero_dict_for_read(raw: dict[str, Any] | None) -> dict[str, Any]:
+    """Read-time sanitizer for legacy hero_config rows (never mutates DB)."""
+    data = dict(raw or {})
+    cta_href = data.get("cta_href")
+    if isinstance(cta_href, str) and cta_href.strip() and not is_safe_store_href(cta_href):
+        data["cta_href"] = "#products"
+    return data
+
+
+def _check_json_size(data: dict[str, Any], field_name: str) -> None:
+    import json
+
+    encoded = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    if len(encoded) > _MAX_STORE_JSON_BYTES:
+        raise ValueError(f"{field_name} exceeds maximum allowed size of 64 KB")
+
+
+class StoreNavLinkConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    label: str = Field(min_length=1, max_length=60)
+    href: str = Field(min_length=1, max_length=200)
+
+    @field_validator("label")
+    @classmethod
+    def _clean_label(cls, value: str) -> str:
+        cleaned = clean_line(value, 60)
+        if not cleaned:
+            raise ValueError("Link label cannot be empty")
+        return cleaned
+
+    @field_validator("href")
+    @classmethod
+    def _clean_href(cls, value: str) -> str:
+        cleaned = clean_line(value, 200)
+        if not is_safe_store_href(cleaned):
+            raise ValueError(
+                "Link href must start with #, /, https://, tel:, or mailto: "
+                "(javascript:, data:, vbscript: are not allowed)"
+            )
+        return cleaned
+
+
+class StoreNavbarConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    links: list[StoreNavLinkConfig] = Field(default_factory=list, max_length=10)
+    show_search: bool = True
+    show_cart: bool = True
+    sticky: bool = True
+
+
+class StoreFooterConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    about_text: str = Field(default="", max_length=5000)
+    quick_links: list[StoreNavLinkConfig] = Field(default_factory=list, max_length=10)
+    show_social: bool = True
+    show_whatsapp: bool = True
+    copyright_text: str = Field(default="", max_length=200)
+
+
+class StorePagesConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    about: str = Field(default="", max_length=5000)
+    faq: str = Field(default="", max_length=5000)
+    return_policy: str = Field(default="", max_length=5000)
+    privacy_policy: str = Field(default="", max_length=5000)
+
+
+def sanitize_navbar_config_for_read(raw: dict[str, Any] | None) -> dict[str, Any] | None:
+    if raw is None or not isinstance(raw, dict):
+        return raw
+    out = dict(raw)
+    links = out.get("links")
+    if isinstance(links, list):
+        safe_links = []
+        for item in links[:10]:
+            if not isinstance(item, dict):
+                continue
+            href = str(item.get("href") or "").strip()
+            label = clean_line(str(item.get("label") or ""), 60)
+            if label and is_safe_store_href(href):
+                safe_links.append({"label": label, "href": href[:200]})
+        out["links"] = safe_links
+    return out
+
+
+def sanitize_footer_config_for_read(raw: dict[str, Any] | None) -> dict[str, Any] | None:
+    if raw is None or not isinstance(raw, dict):
+        return raw
+    out = dict(raw)
+    links = out.get("quick_links")
+    if isinstance(links, list):
+        safe_links = []
+        for item in links[:10]:
+            if not isinstance(item, dict):
+                continue
+            href = str(item.get("href") or "").strip()
+            label = clean_line(str(item.get("label") or ""), 60)
+            if label and is_safe_store_href(href):
+                safe_links.append({"label": label, "href": href[:200]})
+        out["quick_links"] = safe_links
+    if isinstance(out.get("about_text"), str):
+        out["about_text"] = out["about_text"][:5000]
+    return out
+
+
+def sanitize_pages_config_for_read(raw: dict[str, Any] | None) -> dict[str, Any] | None:
+    if raw is None or not isinstance(raw, dict):
+        return raw
+    out = dict(raw)
+    for key in ("about", "faq", "return_policy", "privacy_policy"):
+        if isinstance(out.get(key), str):
+            out[key] = out[key][:5000]
+    return out
+
+
 class StoreBrandConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -145,6 +307,11 @@ class StoreBrandConfig(BaseModel):
     def _clean_text(cls, value: str) -> str:
         return clean_line(value, 400)
 
+    @field_validator("facebook_url", "instagram_url", "youtube_url")
+    @classmethod
+    def _clean_social(cls, value: str) -> str:
+        return validate_social_url(value)
+
     @field_validator("logo_url", "favicon_url")
     @classmethod
     def _clean_media(cls, value: str | None) -> str | None:
@@ -163,10 +330,23 @@ class StoreHeroConfig(BaseModel):
     banner_image_url: str | None = Field(default=None, max_length=500)
     mobile_banner_url: str | None = Field(default=None, max_length=500)
 
-    @field_validator("title", "subtitle", "cta_text", "cta_href")
+    @field_validator("title", "subtitle", "cta_text")
     @classmethod
     def _clean_hero(cls, value: str) -> str:
         return clean_line(value, 320)
+
+    @field_validator("cta_href")
+    @classmethod
+    def _clean_cta_href(cls, value: str) -> str:
+        cleaned = clean_line(value, 200)
+        if not cleaned:
+            return "#products"
+        if not is_safe_store_href(cleaned):
+            raise ValueError(
+                "Hero CTA href must start with #, /, https://, tel:, or mailto: "
+                "(javascript:, data:, vbscript: are not allowed)"
+            )
+        return cleaned
 
     @field_validator("banner_image_url", "mobile_banner_url")
     @classmethod
@@ -278,9 +458,16 @@ class DropshipperStoreUpdate(BaseModel):
     brand_config: StoreBrandConfig | None = None
     hero_config: StoreHeroConfig | None = None
     sections_config: list[StoreSectionConfig] | None = Field(default=None, max_length=20)
-    navbar_config: dict[str, Any] | None = None
-    footer_config: dict[str, Any] | None = None
-    pages_config: dict[str, Any] | None = None
+    navbar_config: StoreNavbarConfig | None = None
+    footer_config: StoreFooterConfig | None = None
+    pages_config: StorePagesConfig | None = None
+
+    @field_validator("navbar_config", "footer_config", "pages_config", mode="before")
+    @classmethod
+    def _check_config_size(cls, value: Any, info: Any) -> Any:
+        if isinstance(value, dict):
+            _check_json_size(value, str(info.field_name or "config"))
+        return value
 
     @field_validator("slug")
     @classmethod
