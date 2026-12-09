@@ -189,16 +189,20 @@ async def run_premium_grace_sweep(
     db: AsyncSession,
     *,
     now: datetime | None = None,
+    batch_size: int = 500,
 ) -> dict[str, int]:
     """Idempotent scheduler job sweeping candidate partner stores for premium grace transitions.
 
     Candidate stores: premium template applied (on store or published/draft version),
     active grace timestamp, downgraded template pointer, or any custom domain row.
+    Uses keyset pagination (DropshipperStore.id > last_id) with a commit per batch (A-12).
     """
     from sqlalchemy import exists, or_
 
     from app.models.storefront_domain import StorefrontCustomDomain
+    from app.services import dropship_subscription_service
 
+    step = max(1, int(batch_size))
     has_domain = exists(
         select(StorefrontCustomDomain.id).where(
             StorefrontCustomDomain.store_id == DropshipperStore.id
@@ -210,33 +214,52 @@ async def run_premium_grace_sweep(
             StoreVersion.template_key.notin_(FREE_TEMPLATE_KEYS),
         )
     )
-    stores = (
-        await db.scalars(
-            select(DropshipperStore).where(
-                or_(
-                    DropshipperStore.template_id.notin_(FREE_TEMPLATE_KEYS),
-                    DropshipperStore.premium_grace_ends_at.is_not(None),
-                    DropshipperStore.downgraded_from_template_key.is_not(None),
-                    has_domain,
-                    has_premium_version,
-                )
-            )
-        )
-    ).all()
+    candidate_cond = or_(
+        DropshipperStore.template_id.notin_(FREE_TEMPLATE_KEYS),
+        DropshipperStore.premium_grace_ends_at.is_not(None),
+        DropshipperStore.downgraded_from_template_key.is_not(None),
+        has_domain,
+        has_premium_version,
+    )
     counts = {
         "scanned": 0,
+        "batches": 0,
         "grace_started": 0,
         "in_grace": 0,
         "downgraded_to_free": 0,
         "restored": 0,
     }
-    for store in stores:
-        counts["scanned"] += 1
-        res = await evaluate_store_premium_grace(db, store, now=now)
-        action = str(res.get("action") or "")
-        if action in counts:
-            counts[action] += 1
-    await db.commit()
+    last_id: uuid.UUID | None = None
+    while True:
+        stmt = (
+            select(DropshipperStore)
+            .where(candidate_cond)
+            .order_by(DropshipperStore.id.asc())
+            .limit(step)
+        )
+        if last_id is not None:
+            stmt = stmt.where(DropshipperStore.id > last_id)
+        batch = list((await db.scalars(stmt)).all())
+        if not batch:
+            break
+        counts["batches"] += 1
+        changed_store_ids: list[uuid.UUID] = []
+        for store in batch:
+            last_id = store.id
+            counts["scanned"] += 1
+            res = await evaluate_store_premium_grace(db, store, now=now)
+            action = str(res.get("action") or "")
+            if action in counts:
+                counts[action] += 1
+            if action in ("grace_started", "downgraded_to_free", "restored"):
+                changed_store_ids.append(store.id)
+        await db.commit()
+        for sid in changed_store_ids:
+            await dropship_subscription_service.invalidate_store_plan_features_cache(
+                db, store_id=sid
+            )
+        if len(batch) < step:
+            break
     return counts
 
 

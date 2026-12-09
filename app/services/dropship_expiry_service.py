@@ -525,36 +525,90 @@ async def run_plan_expiry_reminders_job(
     db: AsyncSession,
     *,
     now: datetime | None = None,
+    batch_size: int = 500,
 ) -> dict[str, int]:
-    """Hourly job: evaluate every paid subscription for 7/3/1d, expired, grace & hold."""
+    """Hourly job: evaluate candidate paid subscriptions for auto-renew, reminders, grace & hold.
+
+    Filters to subscriptions whose period_end / grace_ends_at falls within the active
+    reminder/expiry window (or already in grace/expired) and iterates via keyset pagination
+    in batches of 500 with a commit per batch (A-11, A-12).
+    """
+    from sqlalchemy import or_
+
+    from app.services import dropship_subscription_service
+
+    now_dt = _utc(now) if now is not None else datetime.now(UTC)
+    step = max(1, int(batch_size))
     settings_row = await db.get(DropshippingSettings, 1)
     if settings_row is None:
         settings_row = DropshippingSettings(id=1)
         db.add(settings_row)
         await db.flush()
 
-    subs = list(
-        (
-            await db.scalars(
-                select(DropshipperSubscription)
-                .options(selectinload(DropshipperSubscription.plan))
-                .where(DropshipperSubscription.current_period_end.is_not(None))
-            )
-        ).all()
+    reminder_horizon = now_dt + timedelta(days=8)
+    grace_horizon = now_dt + timedelta(days=2)
+    candidate_cond = or_(
+        DropshipperSubscription.current_period_end <= reminder_horizon,
+        DropshipperSubscription.grace_ends_at <= grace_horizon,
+        DropshipperSubscription.status.in_(
+            (SubscriptionStatus.GRACE.value, SubscriptionStatus.EXPIRED.value)
+        ),
     )
+
     totals = {
-        "checked": len(subs),
+        "checked": 0,
+        "batches": 0,
+        "auto_renewed": 0,
         "reminders_sent": 0,
         "expired_notices": 0,
         "grace_notices": 0,
         "holds_started": 0,
     }
-    for sub in subs:
-        res = await evaluate_subscription_lifecycle(db, sub, settings_row, now=now)
-        for k in ("reminders_sent", "expired_notices", "grace_notices", "holds_started"):
-            totals[k] += res[k]
+    last_id: uuid.UUID | None = None
+    while True:
+        stmt = (
+            select(DropshipperSubscription)
+            .options(selectinload(DropshipperSubscription.plan))
+            .where(
+                DropshipperSubscription.current_period_end.is_not(None),
+                candidate_cond,
+            )
+            .order_by(DropshipperSubscription.id.asc())
+            .limit(step)
+        )
+        if last_id is not None:
+            stmt = stmt.where(DropshipperSubscription.id > last_id)
+        batch = list((await db.scalars(stmt)).all())
+        if not batch:
+            break
+        totals["batches"] += 1
+        changed_partner_ids: list[uuid.UUID] = []
+        for sub in batch:
+            last_id = sub.id
+            totals["checked"] += 1
+            prev_status = sub.status
+            period_end = _utc(sub.current_period_end) if sub.current_period_end else None
+            if period_end is not None and now_dt > period_end and sub.auto_renew:
+                renewed = await dropship_subscription_service.try_auto_renew_subscription(
+                    db, sub, settings_row, now=now_dt
+                )
+                if renewed:
+                    totals["auto_renewed"] += 1
+                    changed_partner_ids.append(sub.dropshipper_id)
+                    continue
+            res = await evaluate_subscription_lifecycle(db, sub, settings_row, now=now_dt)
+            for k in ("reminders_sent", "expired_notices", "grace_notices", "holds_started"):
+                totals[k] += res[k]
+            if sub.status != prev_status or res["expired_notices"] > 0 or res["holds_started"] > 0:
+                changed_partner_ids.append(sub.dropshipper_id)
+        await db.commit()
+        for uid in changed_partner_ids:
+            await dropship_subscription_service.invalidate_store_plan_features_cache(
+                db, dropshipper_id=uid
+            )
+        if len(batch) < step:
+            break
 
-    await db.commit()
     return totals
 
 
