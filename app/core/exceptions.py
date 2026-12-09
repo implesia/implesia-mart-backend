@@ -157,6 +157,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             "unhandled_error",
             path=request.url.path,
             error_type=type(exc).__name__,
+            exc_info=exc,
         )
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
