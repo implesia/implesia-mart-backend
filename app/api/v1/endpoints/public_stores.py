@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.deps import DbSession
 from app.core.config import settings
-from app.rate_limit import limiter
+from app.rate_limit import limiter, store_ip_key
 from app.schemas.dropshipper_hybrid import (
     PublicIncompleteCheckoutRequest,
     PublicIncompleteCheckoutResponse,
@@ -263,7 +263,7 @@ async def create_public_store_order(
     response_model=PublicIncompleteCheckoutResponse,
     status_code=status.HTTP_202_ACCEPTED,
 )
-@limiter.limit("30/minute")
+@limiter.limit(settings.rate_limit_incomplete_checkout, key_func=store_ip_key)
 async def capture_incomplete_checkout(
     slug: str,
     request: Request,

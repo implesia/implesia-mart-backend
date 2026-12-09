@@ -63,12 +63,16 @@ async def issue_customer_ws_ticket(user: CurrentUser) -> WSTicketResponse:
 
 
 @router.post("/auth/register", response_model=TokenPair, status_code=status.HTTP_201_CREATED)
+@limiter.limit(settings.rate_limit_register)
 async def register(
     request: Request,
     background: BackgroundTasks,
     db: DbSession,
     payload: CustomerRegisterRequest,
 ) -> TokenPair:
+    from app.services import turnstile
+
+    await turnstile.verify_checkout(request, payload.turnstile_token)
     user = await customer_auth_service.register_customer(db, payload)
     if user.email:
         await auth_token_service.request_email_verification(

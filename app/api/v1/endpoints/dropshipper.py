@@ -25,11 +25,16 @@ router = APIRouter(dependencies=[Depends(no_store)])
 
 
 @router.post("/apply", response_model=DropshipperProfileRead, status_code=status.HTTP_201_CREATED)
+@limiter.limit(settings.rate_limit_register)
 async def apply_dropshipper(
+    request: Request,
     payload: DropshipperApplyRequest,
     db: DbSession,
     user: CurrentUser,
 ) -> DropshipperProfileRead:
+    from app.services import turnstile
+
+    await turnstile.verify_checkout(request, payload.turnstile_token)
     return await dropshipping_service.apply_dropshipper(db, user, payload)
 
 

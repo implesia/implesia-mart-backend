@@ -993,6 +993,24 @@ async def create_topup_request(
         if existing is not None:
             return _topup_to_read(existing)
 
+    from app.core.config import settings as app_settings
+
+    pending_topups = int(
+        await db.scalar(
+            select(func.count(DropshipperTopupRequest.id)).where(
+                DropshipperTopupRequest.dropshipper_id == user_id,
+                DropshipperTopupRequest.status == TopupRequestStatus.PENDING.value,
+            )
+        )
+        or 0
+    )
+    if pending_topups >= app_settings.dropship_max_pending_topups:
+        raise ConflictError(
+            f"You already have {pending_topups} pending top-up requests. "
+            "Please wait for admin review before submitting another.",
+            code="max_pending_topups",
+        )
+
     norm_trx = await ensure_unique_trx_id(
         db,
         payment_method=payload.payment_method,

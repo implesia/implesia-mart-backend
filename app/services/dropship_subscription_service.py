@@ -954,6 +954,24 @@ async def create_manual_payment_request(
         if existing is not None:
             return _to_payment_read(existing)
 
+    from app.core.config import settings as app_settings
+
+    pending_payments = int(
+        await db.scalar(
+            select(func.count(DropshipperPlanPaymentRequest.id)).where(
+                DropshipperPlanPaymentRequest.dropshipper_id == user_id,
+                DropshipperPlanPaymentRequest.status == PlanPaymentStatus.PENDING.value,
+            )
+        )
+        or 0
+    )
+    if pending_payments >= app_settings.dropship_max_pending_plan_payments:
+        raise ConflictError(
+            f"You already have {pending_payments} pending plan payment requests. "
+            "Please wait for admin review before submitting another.",
+            code="max_pending_plan_payments",
+        )
+
     norm_trx = await dropship_wallet_service.ensure_unique_trx_id(
         db,
         payment_method=payload.payment_method,
