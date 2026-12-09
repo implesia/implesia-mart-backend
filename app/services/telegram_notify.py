@@ -71,6 +71,18 @@ def admin_conversation_url(conversation_id: uuid.UUID) -> str | None:
     return f"{base}/admin/communication?id={conversation_id}"
 
 
+def mask_phone(phone: str | None) -> str:
+    """Mask phone numbers for Telegram/log privacy: 017••••1234 (B-12)."""
+    cleaned = (phone or "").strip()
+    if not cleaned:
+        return ""
+    if not settings.telegram_mask_customer_phones:
+        return cleaned
+    if len(cleaned) <= 7:
+        return f"{cleaned[:2]}••••"
+    return f"{cleaned[:3]}••••{cleaned[-4:]}"
+
+
 def build_unanswered_chat_message(
     *,
     conversation_id: uuid.UUID,
@@ -84,7 +96,7 @@ def build_unanswered_chat_message(
         f"Customer: {escape_html(customer_name)}",
     ]
     if customer_phone:
-        lines.append(f"Phone: {escape_html(customer_phone)}")
+        lines.append(f"Phone: {escape_html(mask_phone(customer_phone))}")
     if order_number:
         lines.append(f"Order: #{escape_html(order_number)}")
     lines.append(f"Message: {escape_html(excerpt[:300])}")
