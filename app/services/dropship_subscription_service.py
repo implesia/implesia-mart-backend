@@ -190,9 +190,25 @@ def is_launch_free_active(settings: DropshippingSettings, now: datetime) -> bool
 async def _get_settings(db: AsyncSession) -> DropshippingSettings:
     settings = await db.get(DropshippingSettings, 1)
     if settings is None:
-        settings = DropshippingSettings(id=1)
-        db.add(settings)
+        if _is_sqlite(db):
+            from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+            await db.execute(
+                sqlite_insert(DropshippingSettings)
+                .values(id=1)
+                .on_conflict_do_nothing(index_elements=["id"])
+            )
+        else:
+            from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+            await db.execute(
+                pg_insert(DropshippingSettings)
+                .values(id=1)
+                .on_conflict_do_nothing(index_elements=["id"])
+            )
         await db.flush()
+        settings = await db.get(DropshippingSettings, 1)
+        assert settings is not None
     return settings
 
 

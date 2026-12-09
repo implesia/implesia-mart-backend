@@ -37,7 +37,6 @@ async def _seed_partner_and_store(
 ) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
     async with pg() as db:
         await dropship_subscription_service.ensure_default_plans(db)
-        await dropship_subscription_service._get_settings(db)
         partner = User(
             email=f"{tag}-{uuid.uuid4().hex[:8]}@example.com",
             full_name=f"Partner {tag}",

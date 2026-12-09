@@ -800,15 +800,14 @@ async def test_a05_hidden_external_product_rejected_in_public_quote_and_order_th
 
 
 async def test_b13_multi_item_external_order_rolls_back_earlier_stock_decrement(
+    client,
     db_session: AsyncSession,
 ) -> None:
     from sqlalchemy import select
 
-    from app.core.exceptions import ConflictError
     from app.models.dropshipper_hybrid import DropshipperExternalProduct
     from app.models.dropshipper_store import DropshipperStore
     from app.models.dropshipping import DropshipperProfile, DropshipperStatus
-    from app.services import dropshipper_hybrid_service
 
     partner = User(
         email="b13-rollback@example.com",
@@ -859,24 +858,30 @@ async def test_b13_multi_item_external_order_rolls_back_earlier_stock_decrement(
     db_session.add_all([item1, item2])
     await db_session.flush()
     item1_id = item1.id
+    item2_id = item2.id
     await db_session.commit()
 
-    with pytest.raises(ConflictError) as exc_info:
-        await dropshipper_hybrid_service.create_partner_external_order(
-            db_session,
-            owner=partner,
-            profile=profile,
-            items=[(item1, 2, None), (item2, 1, None)],
-            customer_name="Buyer Rollback",
-            phone="01700000014",
-            district="Dhaka",
-            area="Dhanmondi",
-            address="Road 4",
-        )
-    assert exc_info.value.code == "out_of_stock"
+    # Exercise the real HTTP request/session dependency path (no manual db_session.rollback()).
+    res = await client.post(
+        "/api/v1/public/stores/b13-rollback-shop/orders",
+        headers={"Idempotency-Key": "b13-rollback-http-1"},
+        json={
+            "items": [
+                {"product_id": str(item1_id), "source_type": "external", "quantity": 2},
+                {"product_id": str(item2_id), "source_type": "external", "quantity": 1},
+            ],
+            "customer_name": "Buyer Rollback",
+            "phone": "01700000014",
+            "district": "Dhaka",
+            "area": "Dhanmondi",
+            "address": "Road 4",
+        },
+    )
+    assert res.status_code == 409, res.text
+    assert res.json()["error"]["code"] == "out_of_stock"
 
-    # FastAPI session dependency rolls back on error; verify rollback restores item1 stock.
-    await db_session.rollback()
+    # Expire session cache so we read committed DB state; item1 stock must still be 3.
+    db_session.expire_all()
     fresh_stock = await db_session.scalar(
         select(DropshipperExternalProduct.stock).where(DropshipperExternalProduct.id == item1_id)
     )
