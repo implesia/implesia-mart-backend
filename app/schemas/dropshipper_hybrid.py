@@ -160,6 +160,8 @@ class ExternalProductRead(BaseModel):
 class ExternalProductListResponse(BaseModel):
     items: list[ExternalProductRead]
     total: int
+    page: int = 1
+    limit: int = 100
 
 
 class ExternalProductImageUploadResponse(BaseModel):

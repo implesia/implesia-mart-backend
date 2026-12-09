@@ -54,9 +54,11 @@ async def list_external_products(
     user: RequireApprovedDropshipper,
     q: str | None = Query(default=None, max_length=120),
     active_only: bool = Query(default=False),
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=100, ge=1, le=200),
 ) -> ExternalProductListResponse:
     return await dropshipper_hybrid_service.list_external_products(
-        db, user, q=q, active_only=active_only
+        db, user, q=q, active_only=active_only, page=page, limit=limit
     )
 
 

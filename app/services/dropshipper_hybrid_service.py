@@ -130,8 +130,13 @@ async def list_external_products(
     *,
     q: str | None = None,
     active_only: bool = False,
+    page: int = 1,
+    limit: int = 100,
 ) -> ExternalProductListResponse:
     from app.services import dropship_subscription_service
+
+    safe_page = max(1, int(page))
+    safe_limit = max(1, min(200, int(limit)))
 
     eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
     max_ext = eff.plan.max_external_products
@@ -153,21 +158,28 @@ async def list_external_products(
         ).all()
         visible_active_ids = set(allowed_rows)
 
-    stmt = select(DropshipperExternalProduct).where(
-        DropshipperExternalProduct.dropshipper_id == user.id
-    )
+    conds = [DropshipperExternalProduct.dropshipper_id == user.id]
     if active_only:
-        stmt = stmt.where(DropshipperExternalProduct.is_active.is_(True))
+        conds.append(DropshipperExternalProduct.is_active.is_(True))
     if q and q.strip():
         term = f"%{q.strip().lower()}%"
-        stmt = stmt.where(func.lower(DropshipperExternalProduct.title).like(term))
+        conds.append(func.lower(DropshipperExternalProduct.title).like(term))
+
+    total = int(
+        await db.scalar(select(func.count(DropshipperExternalProduct.id)).where(*conds)) or 0
+    )
     rows = list(
         (
             await db.scalars(
-                stmt.order_by(
+                select(DropshipperExternalProduct)
+                .where(*conds)
+                .order_by(
                     DropshipperExternalProduct.is_featured.desc(),
                     DropshipperExternalProduct.created_at.desc(),
+                    DropshipperExternalProduct.id.desc(),
                 )
+                .offset((safe_page - 1) * safe_limit)
+                .limit(safe_limit)
             )
         ).all()
     )
@@ -183,7 +195,9 @@ async def list_external_products(
             )
             for r in rows
         ],
-        total=len(rows),
+        total=total,
+        page=safe_page,
+        limit=safe_limit,
     )
 
 
@@ -857,8 +871,10 @@ async def upsert_public_incomplete_checkout(
     from app.models.notification import CustomerNotification
     from app.services import dropship_notification_service, dropship_subscription_service
 
-    effective = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
-    if effective.plan.allow_incomplete_recovery:
+    plan_feats = await dropship_subscription_service.get_cached_store_plan_features(
+        db, store.id, store.dropshipper_id
+    )
+    if plan_feats.allow_incomplete_recovery:
         cooldown_secs = app_settings.dropship_incomplete_notify_cooldown_seconds
         cooldown_cutoff = datetime.now(UTC) - timedelta(seconds=cooldown_secs)
         recent_notif = (
