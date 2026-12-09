@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password
@@ -640,3 +641,243 @@ async def test_plan_limit_403_shape_across_gated_endpoints(
     assert sixth_err["current_plan"] == "starter"
     assert sixth_err["limit"] == 5
     assert sixth_err["message_bn"]
+
+
+async def test_a05_hidden_external_product_rejected_in_public_quote_and_order_then_restored(
+    db_session: AsyncSession,
+) -> None:
+    from sqlalchemy import select
+
+    from app.core.exceptions import UnprocessableError
+    from app.models.dropshipper_hybrid import DropshipperExternalProduct
+    from app.models.dropshipper_store import DropshipperStore
+    from app.models.dropshipper_subscription import DropshipperPlan
+    from app.models.dropshipping import DropshipperProfile, DropshipperStatus
+    from app.schemas.dropshipper_store import (
+        PublicStoreOrderCreateRequest,
+        PublicStoreOrderItemInput,
+        PublicStoreOrderQuoteRequest,
+    )
+    from app.schemas.dropshipper_subscription import AdminGrantSubscriptionRequest
+    from app.services import dropshipper_store_service
+
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    growth = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "growth")
+    )
+    assert growth is not None
+
+    superadmin = User(
+        email="a05-ord-super@example.com",
+        full_name="A05 Order Super",
+        password_hash=hash_password("super-pass-1234"),
+        role=UserRole.SUPERADMIN,
+        is_active=True,
+    )
+    partner = User(
+        email="a05-ord-partner@example.com",
+        full_name="A05 Order Partner",
+        password_hash=hash_password("partner-pass-1234"),
+        role=UserRole.DROPSHIPPER,
+        is_active=True,
+    )
+    db_session.add_all([superadmin, partner])
+    await db_session.flush()
+
+    profile = DropshipperProfile(
+        user_id=partner.id,
+        shop_name="A05 Order Shop",
+        shop_slug="a05-order-shop",
+        shop_phone="01700000009",
+        status=DropshipperStatus.APPROVED.value,
+    )
+    db_session.add(profile)
+    await db_session.flush()
+
+    store = DropshipperStore(
+        dropshipper_id=partner.id,
+        profile_id=profile.id,
+        slug="a05-order-shop",
+        is_published=True,
+        template_id="modern_tech",
+    )
+    db_session.add(store)
+    await db_session.flush()
+
+    base_ts = datetime(2026, 4, 1, 10, 0, tzinfo=UTC)
+    created_products: list[DropshipperExternalProduct] = []
+    for i in range(7):
+        ep = DropshipperExternalProduct(
+            dropshipper_id=partner.id,
+            store_id=store.id,
+            title=f"A05 Order Ext {i + 1}",
+            slug=f"a05-order-ext-{i + 1}",
+            price=600,
+            stock=5,
+            is_active=True,
+            created_at=base_ts + timedelta(minutes=i),
+        )
+        db_session.add(ep)
+        created_products.append(ep)
+    await db_session.flush()
+    # Oldest 2 (index 0, 1) are hidden on Starter (cap=5); newest 5 (index 2..6) are visible.
+    hidden_id = created_products[0].id
+    visible_id = created_products[-1].id
+    profile_id = profile.id
+    growth_id = growth.id
+    await db_session.commit()
+
+    hidden_quote = PublicStoreOrderQuoteRequest(
+        items=[PublicStoreOrderItemInput(product_id=hidden_id, source_type="external", quantity=1)],
+        district="Dhaka",
+    )
+    with pytest.raises(UnprocessableError, match="not available"):
+        await dropshipper_store_service.public_quote_order(
+            db_session, "a05-order-shop", hidden_quote
+        )
+
+    hidden_order = PublicStoreOrderCreateRequest(
+        items=[PublicStoreOrderItemInput(product_id=hidden_id, source_type="external", quantity=1)],
+        customer_name="Hidden Buyer",
+        phone="01700000011",
+        district="Dhaka",
+        area="Mirpur",
+        address="House 1",
+    )
+    with pytest.raises(UnprocessableError, match="not available"):
+        await dropshipper_store_service.public_create_order(
+            db_session, "a05-order-shop", hidden_order, idempotency_key="a05-hidden-1"
+        )
+
+    # Visible product still quotes & orders normally on Starter
+    visible_quote = await dropshipper_store_service.public_quote_order(
+        db_session,
+        "a05-order-shop",
+        PublicStoreOrderQuoteRequest(
+            items=[
+                PublicStoreOrderItemInput(product_id=visible_id, source_type="external", quantity=1)
+            ],
+            district="Dhaka",
+        ),
+    )
+    assert visible_quote.subtotal == 600
+
+    visible_created = await dropshipper_store_service.public_create_order(
+        db_session,
+        "a05-order-shop",
+        PublicStoreOrderCreateRequest(
+            items=[
+                PublicStoreOrderItemInput(product_id=visible_id, source_type="external", quantity=1)
+            ],
+            customer_name="Visible Buyer",
+            phone="01700000012",
+            district="Dhaka",
+            area="Mirpur",
+            address="House 2",
+        ),
+        idempotency_key="a05-visible-1",
+    )
+    assert visible_created.order_number
+
+    # Re-upgrade to Growth -> previously hidden product can now be quoted and ordered
+    await db_session.refresh(superadmin)
+    await dropship_subscription_service.admin_grant_subscription(
+        db_session,
+        profile_id=profile_id,
+        payload=AdminGrantSubscriptionRequest(
+            plan_id=growth_id, duration_days=30, reason="Re-upgrade restores hidden products"
+        ),
+        actor=superadmin,
+    )
+    restored_quote = await dropshipper_store_service.public_quote_order(
+        db_session, "a05-order-shop", hidden_quote
+    )
+    assert restored_quote.subtotal == 600
+    restored_order = await dropshipper_store_service.public_create_order(
+        db_session, "a05-order-shop", hidden_order, idempotency_key="a05-restored-1"
+    )
+    assert restored_order.order_number
+
+
+async def test_b13_multi_item_external_order_rolls_back_earlier_stock_decrement(
+    db_session: AsyncSession,
+) -> None:
+    from sqlalchemy import select
+
+    from app.core.exceptions import ConflictError
+    from app.models.dropshipper_hybrid import DropshipperExternalProduct
+    from app.models.dropshipper_store import DropshipperStore
+    from app.models.dropshipping import DropshipperProfile, DropshipperStatus
+    from app.services import dropshipper_hybrid_service
+
+    partner = User(
+        email="b13-rollback@example.com",
+        full_name="B13 Rollback Partner",
+        password_hash=hash_password("partner-pass-1234"),
+        role=UserRole.DROPSHIPPER,
+        is_active=True,
+    )
+    db_session.add(partner)
+    await db_session.flush()
+    profile = DropshipperProfile(
+        user_id=partner.id,
+        shop_name="B13 Rollback Shop",
+        shop_slug="b13-rollback-shop",
+        shop_phone="01700000013",
+        status=DropshipperStatus.APPROVED.value,
+    )
+    db_session.add(profile)
+    await db_session.flush()
+    store = DropshipperStore(
+        dropshipper_id=partner.id,
+        profile_id=profile.id,
+        slug="b13-rollback-shop",
+        is_published=True,
+        template_id="modern_tech",
+    )
+    db_session.add(store)
+    await db_session.flush()
+
+    item1 = DropshipperExternalProduct(
+        dropshipper_id=partner.id,
+        store_id=store.id,
+        title="Available Item",
+        slug="available-item",
+        price=500,
+        stock=3,
+        is_active=True,
+    )
+    item2 = DropshipperExternalProduct(
+        dropshipper_id=partner.id,
+        store_id=store.id,
+        title="Out Of Stock Item",
+        slug="out-of-stock-item",
+        price=700,
+        stock=0,
+        is_active=True,
+    )
+    db_session.add_all([item1, item2])
+    await db_session.flush()
+    item1_id = item1.id
+    await db_session.commit()
+
+    with pytest.raises(ConflictError) as exc_info:
+        await dropshipper_hybrid_service.create_partner_external_order(
+            db_session,
+            owner=partner,
+            profile=profile,
+            items=[(item1, 2, None), (item2, 1, None)],
+            customer_name="Buyer Rollback",
+            phone="01700000014",
+            district="Dhaka",
+            area="Dhanmondi",
+            address="Road 4",
+        )
+    assert exc_info.value.code == "out_of_stock"
+
+    # FastAPI session dependency rolls back on error; verify rollback restores item1 stock.
+    await db_session.rollback()
+    fresh_stock = await db_session.scalar(
+        select(DropshipperExternalProduct.stock).where(DropshipperExternalProduct.id == item1_id)
+    )
+    assert fresh_stock == 3

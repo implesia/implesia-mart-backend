@@ -2,6 +2,13 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **QA Fix Phase 2 — Review Fixes (2026-12-09). Branch `fix/qa-phase-2-plan-limits-entitlements` → `testing`. No migrations.**
+  - **CI blocker (`tests/test_dropshipping_plans.py`)**: Updated `test_wallet_subscribe_warnings_autorenew_grace_and_soft_downgrade` assertions for the 6th external product and GTM/CAPI gate on Starter from `422` to `403` `plan_limit` with structured payload checks (`message_bn`, `required_plan`, `current_plan`, `limit`).
+  - **A-05**: Applied `_visible_external_product_ids` in `dropshipper_store_service._partition_public_items` so hidden over-limit external products are rejected in `public_quote_order` and `public_create_order` with `"One or more external items are not available"`, and restored immediately on re-upgrade.
+  - **A-04 / A-22**: Re-ordered `create_external_product` and `create_offline_order` so `_lock_profile` (`SELECT ... FOR UPDATE`) is acquired *after* `resolve_effective_plan` (and `_ensure_partner_store` / `_require_approved_profile`) and re-counts inside the locked transaction with no intervening commit before insert. Confirmed `storefront_pages_service.create_custom_page` has no commit between `_lock_profile` and insert.
+  - **B-13 & Postgres Concurrency Tests**: Added `tests/integration/test_qa_phase2_concurrency.py` (`@pytest.mark.postgres`) testing parallel external product creates at Starter cap (5), parallel offline orders at Starter monthly cap (30), and parallel stock=1 external orders (`409 out_of_stock`, final stock 0), plus multi-item stock decrement rollback test in `tests/test_qa_phase2_plan_limits.py`.
+  - Files touched: `app/services/dropshipper_store_service.py`, `app/services/dropshipper_hybrid_service.py`, `tests/test_dropshipping_plans.py`, `tests/test_qa_phase2_plan_limits.py`, `tests/integration/test_qa_phase2_concurrency.py`, `docs/CHANGELOG.md`.
+
 - **QA Fix Phase 2 — Plan Limits, Scheduler & Entitlements (2026-12-09). Branch `fix/qa-phase-2-plan-limits-entitlements` → `testing`. No migrations.**
   - **A-03**: Registered `premium_grace_sweep` (hourly) and `custom_domain_sync` (every 15 min) in `JOB_REGISTRY` and `DEFAULT_JOBS` (`app/services/scheduler_service.py`) under the existing Redis distributed lock, and restricted `run_premium_grace_sweep` to candidate stores only (premium template, grace state, downgraded pointer, or custom domain).
   - **A-04 / A-22**: Serialized external product creation, offline order creation, and custom page creation per partner using `dropship_subscription_service._lock_profile` (`SELECT ... FOR UPDATE`) before counting.

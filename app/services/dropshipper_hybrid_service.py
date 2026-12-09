@@ -193,24 +193,33 @@ async def create_external_product(
     from app.core.exceptions import PlanLimitError
     from app.services import dropship_subscription_service
 
-    # A-04: Serialize concurrent creates per partner on the profile row lock before counting.
-    await dropship_subscription_service._lock_profile(db, user.id)
     eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
-    max_ext = eff.plan.max_external_products
-    if max_ext is not None and eff.usage.external_products_count >= max_ext:
-        raise PlanLimitError(
-            f"Your {eff.plan.name} plan allows up to {max_ext} external products. "
-            "Upgrade your plan to add more.",
-            message_bn=(
-                f"আপনার {eff.plan.name} প্ল্যানে সর্বোচ্চ {max_ext}টি নিজস্ব প্রোডাক্ট যোগ করা যাবে। "
-                "আরও যোগ করতে প্ল্যান আপগ্রেড করুন।"
-            ),
-            required_plan="growth" if eff.plan.slug == "starter" else "business",
-            current_plan=eff.plan.slug,
-            limit=max_ext,
-        )
-
     store = await _ensure_partner_store(db, user)
+    # A-04: Lock profile after plan/store commits so FOR UPDATE holds until insert commits.
+    await dropship_subscription_service._lock_profile(db, user.id)
+    max_ext = eff.plan.max_external_products
+    if max_ext is not None:
+        current_ext_count = int(
+            await db.scalar(
+                select(func.count(DropshipperExternalProduct.id)).where(
+                    DropshipperExternalProduct.dropshipper_id == user.id
+                )
+            )
+            or 0
+        )
+        if current_ext_count >= max_ext:
+            raise PlanLimitError(
+                f"Your {eff.plan.name} plan allows up to {max_ext} external products. "
+                "Upgrade your plan to add more.",
+                message_bn=(
+                    f"আপনার {eff.plan.name} প্ল্যানে সর্বোচ্চ {max_ext}টি নিজস্ব প্রোডাক্ট যোগ করা যাবে। "
+                    "আরও যোগ করতে প্ল্যান আপগ্রেড করুন।"
+                ),
+                required_plan="growth" if eff.plan.slug == "starter" else "business",
+                current_plan=eff.plan.slug,
+                limit=max_ext,
+            )
+
     base_slug = _slugify(payload.slug or payload.title)
     slug = base_slug
     suffix = 1
@@ -590,24 +599,35 @@ async def create_offline_order(
             code="partner_orders_on_hold",
         )
 
-    # A-04: Serialize concurrent offline orders per partner on the profile row lock before counting.
-    await dropship_subscription_service._lock_profile(db, user.id)
     eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
-    max_off = eff.plan.max_monthly_offline_orders
-    if max_off is not None and eff.usage.monthly_offline_orders_count >= max_off:
-        raise PlanLimitError(
-            f"Your {eff.plan.name} plan allows up to {max_off} offline orders per month. "
-            "Upgrade your plan for unlimited offline orders.",
-            message_bn=(
-                f"আপনার {eff.plan.name} প্ল্যানে মাসে সর্বোচ্চ {max_off}টি অফলাইন অর্ডার করা যাবে। "
-                "আনলিমিটেড অফলাইন অর্ডারের জন্য প্ল্যান আপগ্রেড করুন।"
-            ),
-            required_plan="growth",
-            current_plan=eff.plan.slug,
-            limit=max_off,
-        )
-
     profile = await _require_approved_profile(db, user)
+    # A-04: Lock profile after plan resolution so FOR UPDATE holds until insert commits.
+    await dropship_subscription_service._lock_profile(db, user.id)
+    max_off = eff.plan.max_monthly_offline_orders
+    if max_off is not None:
+        month_start = dropship_subscription_service._dhaka_month_start_utc()
+        current_off_count = int(
+            await db.scalar(
+                select(func.count(Order.id)).where(
+                    Order.dropshipper_id == user.id,
+                    Order.origin == OrderOrigin.OFFLINE.value,
+                    Order.created_at >= month_start,
+                )
+            )
+            or 0
+        )
+        if current_off_count >= max_off:
+            raise PlanLimitError(
+                f"Your {eff.plan.name} plan allows up to {max_off} offline orders per month. "
+                "Upgrade your plan for unlimited offline orders.",
+                message_bn=(
+                    f"আপনার {eff.plan.name} প্ল্যানে মাসে সর্বোচ্চ {max_off}টি অফলাইন অর্ডার করা যাবে। "
+                    "আনলিমিটেড অফলাইন অর্ডারের জন্য প্ল্যান আপগ্রেড করুন।"
+                ),
+                required_plan="growth",
+                current_plan=eff.plan.slug,
+                limit=max_off,
+            )
     implesia_items = [it for it in payload.items if it.source_type == "implesia"]
     external_items = [it for it in payload.items if it.source_type == "external"]
 
