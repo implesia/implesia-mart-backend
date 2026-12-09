@@ -85,7 +85,8 @@ DEFAULT_JOBS: tuple[dict[str, Any], ...] = (
         "run_hour_dhaka": None,
         "run_minute_dhaka": None,
         "description": (
-            "Hourly sweep of candidate partner stores for premium template grace expiry & domain suspension."
+            "Hourly sweep of candidate partner stores for premium template grace expiry "
+            "& domain suspension."
         ),
     },
     {

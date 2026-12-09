@@ -2,6 +2,18 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **QA Fix Phase 2 — Plan Limits, Scheduler & Entitlements (2026-12-09). Branch `fix/qa-phase-2-plan-limits-entitlements` → `testing`. No migrations.**
+  - **A-03**: Registered `premium_grace_sweep` (hourly) and `custom_domain_sync` (every 15 min) in `JOB_REGISTRY` and `DEFAULT_JOBS` (`app/services/scheduler_service.py`) under the existing Redis distributed lock, and restricted `run_premium_grace_sweep` to candidate stores only (premium template, grace state, downgraded pointer, or custom domain).
+  - **A-04 / A-22**: Serialized external product creation, offline order creation, and custom page creation per partner using `dropship_subscription_service._lock_profile` (`SELECT ... FOR UPDATE`) before counting.
+  - **A-05**: Added read-time plan gating (zero data deletion) so downgraded/expired stores suppress public `gtm_id`, skip Meta CAPI purchase sends, and cap publicly visible external products to the newest `N` allowed by the effective plan; added additive `hidden_over_plan_limit: bool` on `ExternalProductRead` for partner dashboards.
+  - **A-17**: Added server-gated `GET /api/v1/public/stores/{slug}/lp/{product_slug}` returning `404` when `allow_landing_funnel` is false on the effective plan.
+  - **B-05**: Added `PLAN_GRANT_MAX_DAYS_EDITOR=90` and `PLAN_GRANT_MAX_DAYS_SUPERADMIN=365` in `app/core/config.py` and enforced role-based free plan grant caps + non-empty reason + audit logging in both billing and console grant endpoints.
+  - **B-13**: Replaced non-atomic external product stock decrement with atomic `UPDATE ... WHERE stock >= qty` returning `409 out_of_stock` (bilingual) on shortage/race.
+  - **A-20**: Computed monthly offline order quota start in `Asia/Dhaka` converted to UTC.
+  - **Consistent `plan_limit` (403)**: Added `PlanLimitError` (`status_code=403`, `code="plan_limit"`, `message_bn`, `required_plan`, `current_plan`, `limit`) across external product cap, offline order cap, incomplete orders, GTM/CAPI, custom domains, multi-page templates, and custom pages.
+  - **Frontend (`implesia-mart`)**: Paired with `fix/qa-phase-2-plan-limits-entitlements` (`PlanLimitApiError` parser, Upgrade CTA on plan_limit, `Hidden: over plan limit` badge, LP metadata gate).
+  - Files touched: `app/core/exceptions.py`, `app/core/config.py`, `app/services/scheduler_service.py`, `app/services/storefront_grace_service.py`, `app/services/dropshipper_hybrid_service.py`, `app/services/storefront_pages_service.py`, `app/services/storefront_engine_service.py`, `app/services/storefront_domain_service.py`, `app/services/dropshipper_store_service.py`, `app/services/dropship_subscription_service.py`, `app/services/admin_dropshipper_console_service.py`, `app/schemas/dropshipper_hybrid.py`, `app/api/v1/endpoints/public_stores.py`, `tests/test_qa_phase2_plan_limits.py`, `docs/CHANGELOG.md`.
+
 - **QA-FMT — Ruff Format Cleanup (2026-12-08). Branch `fix/qa-fmt-ruff-format-v2` → `testing`.**
   - Ran `uv run ruff format .` across the backend repo (78 `.py` files reformatted, `0` AST diffs, zero behaviour change) so `uv run ruff format --check .` passes cleanly (`903 files already formatted`).
   - Added `.git-blame-ignore-revs` referencing commit `4365cdfad724fb10ac265639e4b4f489a501f564` to keep `git blame` history clean.

@@ -750,9 +750,18 @@ async def update_my_store_seo_tracking(
     if wants_capi_or_gtm:
         eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
         if not eff.plan.allow_capi_and_gtm:
-            raise UnprocessableError(
+            from app.core.exceptions import PlanLimitError
+
+            raise PlanLimitError(
                 "Meta Conversions API (CAPI) and Google Tag Manager (GTM) require the Growth "
-                "or Business plan. Basic Meta Pixel & GA4 remain free on Starter."
+                "or Business plan. Basic Meta Pixel & GA4 remain free on Starter.",
+                message_bn=(
+                    "Meta CAPI এবং Google Tag Manager (GTM) ব্যবহার করতে Growth বা Business প্ল্যানে "
+                    "আপগ্রেড করুন। বেসিক Meta Pixel ও GA4 Starter প্ল্যানে ফ্রি।"
+                ),
+                required_plan="growth",
+                current_plan=eff.plan.slug,
+                limit=None,
             )
 
     for field_name in (
@@ -1491,7 +1500,7 @@ async def _list_products_for_store(
         for sp, prod, cat in rows
     ]
 
-    # Also include active partner external products (`source_type="external"`), capped by effective plan.
+    # Include active partner external products (`source_type="external"`), capped by plan.
     from app.services import dropship_subscription_service
 
     eff_plan = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
@@ -1691,6 +1700,19 @@ async def _get_product_for_store(
         media=[PublicStoreMediaItem(kind="image", url=u, alt=ext.title) for u in imgs if u],
         variants=[],
     )
+
+
+async def public_get_landing_funnel_product(
+    db: AsyncSession, slug: str, product_slug: str
+) -> PublicStoreProductRead:
+    """A-17: Server-side landing funnel gate — 404 when effective plan disallows landing funnels."""
+    from app.services import dropship_subscription_service
+
+    store, _profile, _owner = await _get_published_store_by_slug(db, slug)
+    eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
+    if not eff.plan.allow_landing_funnel:
+        raise NotFoundError("Landing funnel is not available for this store")
+    return await public_get_product(db, slug, product_slug)
 
 
 async def public_get_product(

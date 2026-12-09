@@ -194,10 +194,16 @@ def _to_read(row: StorefrontCustomDomain) -> CustomDomainRead:
 
 
 async def _require_business_custom_domain(db: AsyncSession, user: User) -> DropshipperStore:
+    from app.core.exceptions import PlanLimitError
+
     eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
     if not eff.plan.allow_custom_domain:
-        raise PermissionDeniedError(
-            "কাস্টম ডোমেইন শুধু Business প্ল্যানে চালু আছে। অনুগ্রহ করে Business প্ল্যানে আপগ্রেড করুন।"
+        raise PlanLimitError(
+            "Custom domain requires the Business plan. Please upgrade to Business.",
+            message_bn="কাস্টম ডোমেইন শুধু Business প্ল্যানে চালু আছে। অনুগ্রহ করে Business প্ল্যানে আপগ্রেড করুন।",
+            required_plan="business",
+            current_plan=eff.plan.slug,
+            limit=None,
         )
     return await engine_svc._get_partner_store(db, user)
 

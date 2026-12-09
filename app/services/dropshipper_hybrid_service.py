@@ -190,6 +190,7 @@ async def create_external_product(
     user: User,
     payload: ExternalProductCreate,
 ) -> ExternalProductRead:
+    from app.core.exceptions import PlanLimitError
     from app.services import dropship_subscription_service
 
     # A-04: Serialize concurrent creates per partner on the profile row lock before counting.
@@ -197,9 +198,16 @@ async def create_external_product(
     eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
     max_ext = eff.plan.max_external_products
     if max_ext is not None and eff.usage.external_products_count >= max_ext:
-        raise UnprocessableError(
+        raise PlanLimitError(
             f"Your {eff.plan.name} plan allows up to {max_ext} external products. "
-            "Upgrade your plan to add more."
+            "Upgrade your plan to add more.",
+            message_bn=(
+                f"আপনার {eff.plan.name} প্ল্যানে সর্বোচ্চ {max_ext}টি নিজস্ব প্রোডাক্ট যোগ করা যাবে। "
+                "আরও যোগ করতে প্ল্যান আপগ্রেড করুন।"
+            ),
+            required_plan="growth" if eff.plan.slug == "starter" else "business",
+            current_plan=eff.plan.slug,
+            limit=max_ext,
         )
 
     store = await _ensure_partner_store(db, user)
@@ -571,7 +579,7 @@ async def create_offline_order(
     idempotency_key: str,
     background: BackgroundTasks | None = None,
 ) -> DropshipOrderDetail:
-    from app.core.exceptions import PermissionDeniedError
+    from app.core.exceptions import PermissionDeniedError, PlanLimitError
     from app.services import dropship_expiry_service, dropship_subscription_service
 
     on_hold, _ = await dropship_expiry_service.is_partner_on_order_hold(db, user.id)
@@ -587,9 +595,16 @@ async def create_offline_order(
     eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
     max_off = eff.plan.max_monthly_offline_orders
     if max_off is not None and eff.usage.monthly_offline_orders_count >= max_off:
-        raise UnprocessableError(
+        raise PlanLimitError(
             f"Your {eff.plan.name} plan allows up to {max_off} offline orders per month. "
-            "Upgrade your plan for unlimited offline orders."
+            "Upgrade your plan for unlimited offline orders.",
+            message_bn=(
+                f"আপনার {eff.plan.name} প্ল্যানে মাসে সর্বোচ্চ {max_off}টি অফলাইন অর্ডার করা যাবে। "
+                "আনলিমিটেড অফলাইন অর্ডারের জন্য প্ল্যান আপগ্রেড করুন।"
+            ),
+            required_plan="growth",
+            current_plan=eff.plan.slug,
+            limit=max_off,
         )
 
     profile = await _require_approved_profile(db, user)
@@ -866,13 +881,18 @@ async def list_incomplete_orders(
     *,
     status_filter: str | None = None,
 ) -> DropshipperIncompleteOrderListResponse:
+    from app.core.exceptions import PlanLimitError
     from app.services import dropship_subscription_service
 
     eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
     if not eff.plan.allow_incomplete_recovery:
-        raise UnprocessableError(
+        raise PlanLimitError(
             f"Incomplete Checkout Recovery requires the Growth or Business plan "
-            f"(current plan: {eff.plan.name})."
+            f"(current plan: {eff.plan.name}).",
+            message_bn=("অসম্পূর্ণ চেকআউট রিকভারি ব্যবহার করতে Growth বা Business প্ল্যানে আপগ্রেড করুন।"),
+            required_plan="growth",
+            current_plan=eff.plan.slug,
+            limit=None,
         )
 
     stmt = select(DropshipperIncompleteOrder).where(

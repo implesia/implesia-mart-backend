@@ -192,6 +192,27 @@ async def get_public_store_product(
     return data
 
 
+@router.get("/{slug}/lp/{product_slug}", response_model=PublicStoreProductRead)
+@limiter.limit(settings.rate_limit_default)
+async def get_public_store_landing_product(
+    slug: str,
+    product_slug: str,
+    request: Request,
+    response: Response,
+    db: DbSession,
+) -> PublicStoreProductRead | Response:
+    """A-17: Server-gated landing funnel product endpoint (404 on Starter)."""
+    del request
+    try:
+        data = await dropshipper_store_service.public_get_landing_funnel_product(
+            db, slug, product_slug
+        )
+    except StoreSlugRedirectError as exc:
+        return _slug_redirect_response(exc.target_slug, f"/lp/{product_slug}")
+    response.headers["Cache-Control"] = _PUBLIC_STORE_CACHE
+    return data
+
+
 @router.post("/{slug}/orders/quote", response_model=PublicStoreOrderQuoteResponse)
 @limiter.limit(settings.rate_limit_default)
 async def quote_public_store_order(

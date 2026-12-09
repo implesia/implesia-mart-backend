@@ -1,4 +1,4 @@
-"""Phase 2 QA tests: plan limits, scheduler, entitlements, stock atomicity, and plan_limit errors."""
+"""Phase 2 QA tests: plan limits, scheduler, entitlements, stock atomicity, plan_limit 403."""
 
 from __future__ import annotations
 
@@ -60,9 +60,7 @@ async def test_a20_offline_monthly_quota_uses_asia_dhaka_boundary(
 
     # Check at 2026-05-01 01:00 Asia/Dhaka (2026-04-30 19:00 UTC)
     check_now = datetime(2026, 5, 1, 1, 0, tzinfo=dhaka).astimezone(UTC)
-    usage = await dropship_subscription_service._usage_counts(
-        db_session, partner.id, now=check_now
-    )
+    usage = await dropship_subscription_service._usage_counts(db_session, partner.id, now=check_now)
     assert usage.monthly_offline_orders_count == 1
 
 
@@ -464,9 +462,7 @@ async def test_a05_read_time_gating_gtm_and_over_limit_external_products(
     # On Starter (effective plan), GTM is suppressed and only newest 5 external products are public
     pub_starter = await dropshipper_store_service.public_get_store(db_session, "a05-shop")
     assert pub_starter.gtm_id is None
-    pub_products = await dropshipper_store_service.public_list_products(
-        db_session, "a05-shop"
-    )
+    pub_products = await dropshipper_store_service.public_list_products(db_session, "a05-shop")
     ext_public = [p for p in pub_products.items if p.source_type == "external"]
     assert len(ext_public) == 5
 
@@ -494,6 +490,153 @@ async def test_a05_read_time_gating_gtm_and_over_limit_external_products(
     assert sum(1 for item in dash_growth.items if item.hidden_over_plan_limit) == 0
 
 
+async def test_a17_public_landing_funnel_endpoint_gated_on_server(
+    client,
+    db_session: AsyncSession,
+) -> None:
+    from sqlalchemy import select
+
+    from app.models.dropshipper_hybrid import DropshipperExternalProduct
+    from app.models.dropshipper_store import DropshipperStore
+    from app.models.dropshipper_subscription import DropshipperPlan
+    from app.models.dropshipping import DropshipperProfile, DropshipperStatus
+    from app.schemas.dropshipper_subscription import AdminGrantSubscriptionRequest
+
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    growth = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "growth")
+    )
+    assert growth is not None
+
+    superadmin = User(
+        email="a17-super@example.com",
+        full_name="A17 Super",
+        password_hash=hash_password("super-pass-1234"),
+        role=UserRole.SUPERADMIN,
+        is_active=True,
+    )
+    partner = User(
+        email="a17-partner@example.com",
+        full_name="A17 Partner",
+        password_hash=hash_password("partner-pass-1234"),
+        role=UserRole.DROPSHIPPER,
+        is_active=True,
+    )
+    db_session.add_all([superadmin, partner])
+    await db_session.flush()
+    profile = DropshipperProfile(
+        user_id=partner.id,
+        shop_name="A17 Shop",
+        shop_slug="a17-shop",
+        shop_phone="01700000007",
+        status=DropshipperStatus.APPROVED.value,
+    )
+    db_session.add(profile)
+    await db_session.flush()
+    store = DropshipperStore(
+        dropshipper_id=partner.id,
+        profile_id=profile.id,
+        slug="a17-shop",
+        is_published=True,
+        template_id="modern_tech",
+    )
+    db_session.add(store)
+    await db_session.flush()
+    db_session.add(
+        DropshipperExternalProduct(
+            dropshipper_id=partner.id,
+            store_id=store.id,
+            title="Funnel Item",
+            slug="funnel-item",
+            price=890,
+            stock=10,
+            is_active=True,
+        )
+    )
+    growth_id = growth.id
+    profile_id = profile.id
+    await db_session.commit()
+
+    # Starter -> 404 on server
+    res_starter = await client.get("/api/v1/public/stores/a17-shop/lp/funnel-item")
+    assert res_starter.status_code == 404
+
+    # Growth -> 200
+    await db_session.refresh(superadmin)
+    await dropship_subscription_service.admin_grant_subscription(
+        db_session,
+        profile_id=profile_id,
+        payload=AdminGrantSubscriptionRequest(
+            plan_id=growth_id, duration_days=30, reason="Enable funnel"
+        ),
+        actor=superadmin,
+    )
+    res_growth = await client.get("/api/v1/public/stores/a17-shop/lp/funnel-item")
+    assert res_growth.status_code == 200
+    assert res_growth.json()["slug"] == "funnel-item"
 
 
+async def test_plan_limit_403_shape_across_gated_endpoints(
+    client,
+    db_session: AsyncSession,
+) -> None:
+    from app.models.dropshipping import DropshipperProfile, DropshipperStatus
 
+    password = "partner-pass-1234"
+    partner = User(
+        email="planlimit@example.com",
+        full_name="Plan Limit Partner",
+        password_hash=hash_password(password),
+        role=UserRole.DROPSHIPPER,
+        is_active=True,
+    )
+    db_session.add(partner)
+    await db_session.flush()
+    db_session.add(
+        DropshipperProfile(
+            user_id=partner.id,
+            shop_name="Plan Limit Shop",
+            shop_slug="plan-limit-shop",
+            shop_phone="01700000008",
+            status=DropshipperStatus.APPROVED.value,
+        )
+    )
+    await db_session.commit()
+
+    login = await client.post(
+        "/api/v1/customer/auth/login",
+        json={"identifier": "planlimit@example.com", "password": password},
+    )
+    assert login.status_code == 200, login.text
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    # 1. Incomplete orders on Starter -> 403 plan_limit
+    inc = await client.get("/api/v1/dropshipper/incomplete-orders", headers=headers)
+    assert inc.status_code == 403
+    inc_err = inc.json()["error"]
+    assert inc_err["code"] == "plan_limit"
+    assert inc_err["required_plan"] == "growth"
+    assert inc_err["current_plan"] == "starter"
+    assert inc_err["message_bn"]
+
+    # 2. Create 5 external products -> 6th returns 403 plan_limit with limit=5
+    for i in range(5):
+        r = await client.post(
+            "/api/v1/dropshipper/external-products",
+            headers=headers,
+            json={"title": f"Limit Item {i + 1}", "price": 450, "stock": 3},
+        )
+        assert r.status_code == 201, r.text
+
+    sixth = await client.post(
+        "/api/v1/dropshipper/external-products",
+        headers=headers,
+        json={"title": "Limit Item 6", "price": 450, "stock": 3},
+    )
+    assert sixth.status_code == 403
+    sixth_err = sixth.json()["error"]
+    assert sixth_err["code"] == "plan_limit"
+    assert sixth_err["required_plan"] == "growth"
+    assert sixth_err["current_plan"] == "starter"
+    assert sixth_err["limit"] == 5
+    assert sixth_err["message_bn"]
