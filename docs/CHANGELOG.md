@@ -2,6 +2,14 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **QA Fix Phase 3 — Review Fixes (2026-12-09). Branch `fix/qa-phase-3-security-abuse` → `testing`. No new migrations (head remains `0150`).**
+  - **B-02**: Restored setting `user.email` (unverified, with uniqueness check) when a phone-only user (`user.email` is empty/NULL) supplies an email during `apply_dropshipper`, so email verification and password reset keep working; accounts that already have a login email still never mutate `user.email` and save differing emails to `profile.contact_email`.
+  - **B-06**: Applied `_enforce_partner_phone_ownership` (`DROPSHIP_FRAUD_CHECK_OWN_PHONES_ONLY`) on both refresh and non-refresh `GET /dropshipper/risk-check` reads, and shared `_consume_fraud_refresh_quota` (`3/day`) between `/dropshipper/fraud-check` and `/dropshipper/risk-check` so the two endpoints cannot exceed the combined daily refresh cap.
+  - **B-12**: Restored traceback logging (`exc_info=exc`) in `app/core/exceptions.py` `_unhandled` while keeping raw exception text and PII out of structured log fields.
+  - **CI (Alembic single-head test)**: Updated `tests/test_dropship_order_routing.py::test_alembic_0126_single_head_and_upgrade_downgrade` to expect single head `["0150"]`.
+  - **Frontend (`implesia-mart`)**: Paired with `fix/qa-phase-3-security-abuse` (wired `StoreTurnstile` + `turnstile_token` into customer registration and partner application).
+  - Files touched: `app/services/dropshipping_service.py`, `app/services/dropship_order_service.py`, `app/services/order_risk_service.py`, `app/core/exceptions.py`, `tests/test_dropship_order_routing.py`, `tests/test_qa_phase3_security.py`, `docs/CHANGELOG.md`.
+
 - **QA Fix Phase 3 — Security & Abuse Hardening (2026-12-09). Branch `fix/qa-phase-3-security-abuse` → `testing`. Additive migration `0150`.**
   - **A-06 / A-07 / A-21**: Added strict Pydantic models (`StoreNavbarConfig`, `StoreFooterConfig`, `StorePagesConfig` with 64 KB cap, max 10 links, `extra="ignore"`), href scheme allowlist (`#`, `/`, `https://`, `tel:`, `mailto:`), strict social URL validation (rejects `javascript:` / bare non-URLs), HTML-tag stripping for external product descriptions + strict `variants_json` schema, and read-time sanitization for legacy DB rows without rewriting existing data.
   - **A-08 / A-09 / A-10**: Added `RATE_LIMIT_REGISTER="5/hour"` + Turnstile verification on `/customer/auth/register` and `/dropshipper/apply`; per-account upload limit (`10/minute`), max 3 pending top-ups (`409 max_pending_topups`), max 3 pending plan payments (`409 max_pending_plan_payments`), and 30-day slug change limit (`3/30d`, `409 slug_change_rate_limited`).

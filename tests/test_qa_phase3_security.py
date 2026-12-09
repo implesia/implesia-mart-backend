@@ -718,3 +718,141 @@ async def test_support_chat_conversation_creation_is_idempotent(db_session: Asyn
         db_session, partner, ConversationCreateRequest(subject="Partner Support")
     )
     assert c1.id == c2.id
+
+
+async def test_b02_phone_only_user_sets_login_email_on_apply(db_session: AsyncSession) -> None:
+    phone_only = User(
+        email=None,
+        phone="01700000188",
+        full_name="Phone Only User",
+        password_hash=hash_password("pass-1234"),
+        role=UserRole.CUSTOMER,
+        is_active=True,
+    )
+    db_session.add(phone_only)
+    await db_session.commit()
+
+    prof = await dropshipping_service.apply_dropshipper(
+        db_session,
+        phone_only,
+        DropshipperApplyRequest(
+            shop_name="Phone Only Shop",
+            shop_phone="01700000188",
+            email="phone-only-new@example.com",
+            payout_method=PayoutMethod.BKASH,
+            payout_account_number="01700000188",
+        ),
+    )
+    await db_session.refresh(phone_only)
+    assert phone_only.email == "phone-only-new@example.com"
+    assert phone_only.email_verified_at is None
+    assert prof.contact_email is None
+
+
+async def test_b06_risk_check_enforces_own_phone_guard_and_shares_refresh_quota(
+    db_session: AsyncSession,
+) -> None:
+    from app.services import order_risk_service
+
+    dropship_order_service._reset_fraud_refresh_mem_for_tests()
+    partner = User(
+        email="b06-risk-partner@example.com",
+        full_name="B06 Risk Partner",
+        password_hash=hash_password("partner-pass-1234"),
+        role=UserRole.DROPSHIPPER,
+        is_active=True,
+    )
+    db_session.add(partner)
+    await db_session.flush()
+    db_session.add(
+        DropshipperProfile(
+            user_id=partner.id,
+            shop_name="B06 Risk Shop",
+            shop_slug="b06-risk-shop",
+            shop_phone="01700000189",
+            status=DropshipperStatus.APPROVED.value,
+        )
+    )
+    db_session.add(
+        Order(
+            number=f"IM-RISK-{uuid.uuid4().hex[:6].upper()}",
+            source=OrderSource.DIRECT.value,
+            origin=OrderOrigin.ONLINE.value,
+            channel="website",
+            customer_name="Risk Buyer",
+            phone="01733334444",
+            district="Dhaka",
+            area="Mirpur",
+            address="Road 1",
+            delivery_zone="inside",
+            subtotal=500,
+            shipping=80,
+            total=580,
+            due_amount=580,
+            dropshipper_id=partner.id,
+        )
+    )
+    await db_session.commit()
+
+    # Non-refresh AND refresh risk-check on unowned phone -> 403 fraud_check_phone_not_owned
+    for do_refresh in (False, True):
+        with pytest.raises(PermissionDeniedError) as exc_unowned:
+            await order_risk_service.assess_phone_risk_for_partner(
+                db_session, "01877776666", refresh_courier=do_refresh, actor=partner
+            )
+        assert exc_unowned.value.code == "fraud_check_phone_not_owned"
+
+    # Shared daily refresh quota across fraud-check (2) + risk-check (1) = 3; 4th -> 429
+    with (
+        patch(
+            "app.services.dropship_order_service.courier_service.refresh_courier_check",
+            new=AsyncMock(return_value=AsyncMock()),
+        ),
+        patch(
+            "app.services.order_risk_service.refresh_courier_check",
+            new=AsyncMock(return_value=None),
+        ),
+    ):
+        await dropship_order_service.fraud_check(
+            db_session, "01733334444", refresh=True, actor=partner
+        )
+        await dropship_order_service.fraud_check(
+            db_session, "01733334444", refresh=True, actor=partner
+        )
+        await order_risk_service.assess_phone_risk_for_partner(
+            db_session, "01733334444", refresh_courier=True, actor=partner
+        )
+        with pytest.raises(AppError) as exc_cap:
+            await order_risk_service.assess_phone_risk_for_partner(
+                db_session, "01733334444", refresh_courier=True, actor=partner
+            )
+        assert exc_cap.value.status_code == 429
+        assert exc_cap.value.code == "fraud_refresh_limit_exceeded"
+
+
+async def test_b12_unhandled_error_logs_traceback_without_raw_message_or_pii() -> None:
+    from fastapi import FastAPI
+    from starlette.requests import Request
+
+    from app.core.exceptions import register_exception_handlers
+
+    app = FastAPI()
+    register_exception_handlers(app)
+    handler = app.exception_handlers[Exception]
+    req = Request({"type": "http", "method": "GET", "path": "/api/v1/test", "headers": []})
+    boom = RuntimeError("sensitive user@example.com 01700000999 secret_token_xyz")
+
+    with patch("app.core.exceptions.logger.error") as mock_log:
+        resp = await handler(req, boom)
+
+    assert resp.status_code == 500
+    mock_log.assert_called_once()
+    args, kwargs = mock_log.call_args
+    assert args == ("unhandled_error",)
+    assert kwargs.get("error_type") == "RuntimeError"
+    assert kwargs.get("exc_info") is boom
+    assert "error" not in kwargs
+    structured = str({k: v for k, v in kwargs.items() if k != "exc_info"})
+    assert "user@example.com" not in structured
+    assert "01700000999" not in structured
+    assert "secret_token_xyz" not in structured
