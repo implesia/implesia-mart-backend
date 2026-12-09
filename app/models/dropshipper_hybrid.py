@@ -108,6 +108,7 @@ class DropshipperIncompleteOrder(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Index("ix_dropshipper_incomplete_orders_store_id", "store_id"),
         Index("ix_dropshipper_incomplete_orders_dropshipper_id", "dropshipper_id"),
         Index("ix_dropshipper_incomplete_orders_phone", "phone"),
+        Index("ix_dropshipper_incomplete_orders_store_id_phone", "store_id", "phone"),
     )
 
     store_id: Mapped[uuid.UUID] = mapped_column(

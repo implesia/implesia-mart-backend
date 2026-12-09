@@ -168,6 +168,17 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Index("ix_orders_call_status", "call_status"),
         Index("ix_orders_ordered_at", "ordered_at"),
         Index("ix_orders_dropshipper_id", "dropshipper_id"),
+        Index(
+            "ix_orders_dropshipper_id_created_at_desc",
+            "dropshipper_id",
+            text("created_at DESC"),
+        ),
+        Index(
+            "ix_orders_dropshipper_id_origin_created_at",
+            "dropshipper_id",
+            "origin",
+            "created_at",
+        ),
         # Public lookup compares lower(tracking_number). A plain index would not serve that.
         Index("ix_orders_tracking_number_lower", text("lower(tracking_number)")),
     )
