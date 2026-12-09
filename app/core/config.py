@@ -80,6 +80,8 @@ class Settings(BaseSettings):
     db_max_overflow: int = Field(default=10, ge=0, le=100)
     db_pool_timeout: int = Field(default=15, ge=1, le=120)
     db_pool_recycle: int = Field(default=1800, ge=60, le=86400)
+    public_storefront_statement_timeout_ms: int = Field(default=5000, ge=500, le=60000)
+    store_plan_features_cache_ttl_seconds: int = Field(default=60, ge=0, le=60)
     database_url_override: str | None = Field(
         default=None,
         validation_alias=AliasChoices("DATABASE_URL_OVERRIDE", "DATABASE_URL"),

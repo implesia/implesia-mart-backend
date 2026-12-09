@@ -63,6 +63,7 @@ from app.schemas.dropshipper_store import (
     StoreSectionConfig,
     StoreThemeConfig,
 )
+from app.schemas.dropshipper_subscription import PublicStorePlanFeatures
 from app.schemas.dropshipping import (
     DropshipOrderCreateRequest,
     DropshipOrderItemInput,
@@ -1088,7 +1089,6 @@ async def _visible_external_product_ids(
 
 async def public_get_store(db: AsyncSession, slug: str) -> PublicStorefrontRead:
     from app.services import (
-        dropship_expiry_service,
         dropship_subscription_service,
         storefront_domain_service,
         storefront_engine_service,
@@ -1096,14 +1096,16 @@ async def public_get_store(db: AsyncSession, slug: str) -> PublicStorefrontRead:
 
     store, _profile, _owner = await _get_published_store_by_slug(db, slug)
     res = _store_to_public(store)
-    eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
-    if not eff.plan.allow_capi_and_gtm:
-        res.gtm_id = None
-    res.plan_features = await dropship_subscription_service.get_public_store_plan_features(
-        db, store.dropshipper_id
+    plan_feats = await dropship_subscription_service.get_cached_store_plan_features(
+        db, store.id, store.dropshipper_id
     )
-    on_hold, _ = await dropship_expiry_service.is_partner_on_order_hold(db, store.dropshipper_id)
-    res.orders_on_hold = on_hold
+    if not plan_feats.allow_capi_and_gtm:
+        res.gtm_id = None
+    res.plan_features = PublicStorePlanFeatures(
+        allow_landing_funnel=plan_feats.allow_landing_funnel,
+        hide_powered_by=plan_feats.hide_powered_by,
+    )
+    res.orders_on_hold = plan_feats.order_hold_active
     pub_ver = await storefront_engine_service.get_public_published_version(db, store)
     res.published_version = pub_ver.model_dump() if pub_ver is not None else None
     res.primary_custom_domain = await storefront_domain_service.get_primary_active_domain_for_store(
@@ -1130,8 +1132,9 @@ async def preview_my_store(db: AsyncSession, user: User) -> PublicStorefrontRead
     eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
     if not eff.plan.allow_capi_and_gtm:
         res.gtm_id = None
-    res.plan_features = await dropship_subscription_service.get_public_store_plan_features(
-        db, store.dropshipper_id
+    res.plan_features = PublicStorePlanFeatures(
+        allow_landing_funnel=eff.plan.allow_landing_funnel,
+        hide_powered_by=eff.plan.hide_powered_by,
     )
     return res
 
@@ -1148,11 +1151,14 @@ async def public_get_draft_preview(
         db, slug, token
     )
     res = _store_to_public(store)
-    eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
-    if not eff.plan.allow_capi_and_gtm:
+    plan_feats = await dropship_subscription_service.get_cached_store_plan_features(
+        db, store.id, store.dropshipper_id
+    )
+    if not plan_feats.allow_capi_and_gtm:
         res.gtm_id = None
-    res.plan_features = await dropship_subscription_service.get_public_store_plan_features(
-        db, store.dropshipper_id
+    res.plan_features = PublicStorePlanFeatures(
+        allow_landing_funnel=plan_feats.allow_landing_funnel,
+        hide_powered_by=plan_feats.hide_powered_by,
     )
     res.published_version = draft_ver.model_dump()
     return res
@@ -1543,9 +1549,11 @@ async def _list_products_for_store(
     # Include active partner external products (`source_type="external"`), capped by plan.
     from app.services import dropship_subscription_service
 
-    eff_plan = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
+    plan_feats = await dropship_subscription_service.get_cached_store_plan_features(
+        db, store.id, store.dropshipper_id
+    )
     visible_ext_ids = await _visible_external_product_ids(
-        db, store.id, eff_plan.plan.max_external_products
+        db, store.id, plan_feats.max_external_products
     )
     ext_conds: list[Any] = [
         DropshipperExternalProduct.store_id == store.id,
@@ -1712,9 +1720,11 @@ async def _get_product_for_store(
         raise NotFoundError("Product not found")
     from app.services import dropship_subscription_service
 
-    eff_plan = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
+    plan_feats = await dropship_subscription_service.get_cached_store_plan_features(
+        db, store.id, store.dropshipper_id
+    )
     visible_ext_ids = await _visible_external_product_ids(
-        db, store.id, eff_plan.plan.max_external_products
+        db, store.id, plan_feats.max_external_products
     )
     if visible_ext_ids is not None and ext.id not in visible_ext_ids:
         raise NotFoundError("Product not found")
@@ -1749,8 +1759,10 @@ async def public_get_landing_funnel_product(
     from app.services import dropship_subscription_service
 
     store, _profile, _owner = await _get_published_store_by_slug(db, slug)
-    eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
-    if not eff.plan.allow_landing_funnel:
+    plan_feats = await dropship_subscription_service.get_cached_store_plan_features(
+        db, store.id, store.dropshipper_id
+    )
+    if not plan_feats.allow_landing_funnel:
         raise NotFoundError("Landing funnel is not available for this store")
     return await public_get_product(db, slug, product_slug)
 
@@ -1788,9 +1800,11 @@ async def _partition_public_items(
 
     from app.services import dropship_subscription_service
 
-    eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
+    plan_feats = await dropship_subscription_service.get_cached_store_plan_features(
+        db, store.id, store.dropshipper_id
+    )
     visible_ext_ids = await _visible_external_product_ids(
-        db, store.id, eff.plan.max_external_products
+        db, store.id, plan_feats.max_external_products
     )
     ext_conds = [
         DropshipperExternalProduct.store_id == store.id,
@@ -2284,8 +2298,10 @@ async def public_create_order(
     ):
         from app.services import dropship_subscription_service
 
-        capi_eff = await dropship_subscription_service.resolve_effective_plan(db, owner_id)
-        if capi_eff.plan.allow_capi_and_gtm:
+        capi_feats = await dropship_subscription_service.get_cached_store_plan_features(
+            db, store_id, owner_id
+        )
+        if capi_feats.allow_capi_and_gtm:
             loaded_order = (
                 await db.execute(
                     select(Order)
