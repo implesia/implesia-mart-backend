@@ -7,7 +7,7 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 
 from fastapi import BackgroundTasks, UploadFile
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -319,14 +319,25 @@ async def create_partner_external_order(
     order_items: list[OrderItem] = []
 
     for ext, qty, price_override in items:
-        if ext.stock < qty:
-            raise UnprocessableError(f"Insufficient stock for {ext.title} (available: {ext.stock})")
+        # B-13: Atomic conditional stock decrement prevents oversell under concurrent orders.
+        dec_res = await db.execute(
+            update(DropshipperExternalProduct)
+            .where(
+                DropshipperExternalProduct.id == ext.id,
+                DropshipperExternalProduct.stock >= qty,
+            )
+            .values(stock=DropshipperExternalProduct.stock - qty)
+        )
+        if getattr(dec_res, "rowcount", 0) != 1:
+            raise ConflictError(
+                f"'{ext.title}' পর্যাপ্ত স্টকে নেই / Insufficient stock for {ext.title}.",
+                code="out_of_stock",
+            )
         unit_price = price_override if price_override is not None else ext.price
         line_total = unit_price * qty
         subtotal += line_total
         total_cost += (ext.cost_price or 0) * qty
         total_weight += (ext.weight_grams or 500) * qty
-        ext.stock -= qty
 
         first_image = (ext.image_urls or [""])[0] if ext.image_urls else ""
         order_items.append(

@@ -217,3 +217,77 @@ async def test_a04_a22_profile_lock_and_external_product_cap(
     assert len(lock_calls) == 6
 
 
+async def test_b13_atomic_external_product_stock_decrement_prevents_oversell(
+    db_session: AsyncSession,
+) -> None:
+    import pytest
+
+    from app.core.exceptions import ConflictError
+    from app.models.dropshipper_hybrid import DropshipperExternalProduct
+    from app.models.dropshipping import DropshipperProfile, DropshipperStatus
+    from app.schemas.dropshipper_hybrid import ExternalProductCreate
+    from app.services import dropshipper_hybrid_service
+
+    partner = User(
+        email="stock-race@example.com",
+        full_name="Stock Race Partner",
+        password_hash=hash_password("partner-pass-1234"),
+        role=UserRole.DROPSHIPPER,
+        is_active=True,
+    )
+    db_session.add(partner)
+    await db_session.flush()
+    profile = DropshipperProfile(
+        user_id=partner.id,
+        shop_name="Stock Race Shop",
+        shop_slug="stock-race-shop",
+        shop_phone="01700000004",
+        status=DropshipperStatus.APPROVED.value,
+    )
+    db_session.add(profile)
+    await db_session.commit()
+
+    created = await dropshipper_hybrid_service.create_external_product(
+        db_session,
+        partner,
+        ExternalProductCreate(title="Limited Stock Watch", price=1200, stock=1),
+    )
+    ext_row = await db_session.get(DropshipperExternalProduct, created.id)
+    assert ext_row is not None
+
+    # First order takes the last unit
+    await dropshipper_hybrid_service.create_partner_external_order(
+        db_session,
+        owner=partner,
+        profile=profile,
+        items=[(ext_row, 1, None)],
+        customer_name="Buyer One",
+        phone="01700000011",
+        district="Dhaka",
+        area="Mirpur",
+        address="House 1",
+    )
+    await db_session.commit()
+    await db_session.refresh(ext_row)
+    assert ext_row.stock == 0
+
+    # Second order must fail with 409 out_of_stock and never make stock negative
+    with pytest.raises(ConflictError) as exc_info:
+        await dropshipper_hybrid_service.create_partner_external_order(
+            db_session,
+            owner=partner,
+            profile=profile,
+            items=[(ext_row, 1, None)],
+            customer_name="Buyer Two",
+            phone="01700000012",
+            district="Dhaka",
+            area="Mirpur",
+            address="House 2",
+        )
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.code == "out_of_stock"
+    await db_session.refresh(ext_row)
+    assert ext_row.stock == 0
+
+
+
