@@ -235,7 +235,7 @@ async def test_wallet_subscribe_warnings_autorenew_grace_and_soft_downgrade(
     sub_row.grace_ends_at = datetime.now(UTC) - timedelta(days=2)
     await db_session.commit()
 
-    # On Starter: 5 external products succeed, 6th is gated with 422!
+    # On Starter: 5 external products succeed, 6th is gated with 403 plan_limit
     for i in range(5):
         r_ext = await client.post(
             "/api/v1/dropshipper/external-products",
@@ -248,15 +248,26 @@ async def test_wallet_subscribe_warnings_autorenew_grace_and_soft_downgrade(
         headers=headers,
         json={"title": "Ext Item 6", "price": 500, "stock": 5},
     )
-    assert r_ext_6.status_code == 422
+    assert r_ext_6.status_code == 403
+    ext_err = r_ext_6.json()["error"]
+    assert ext_err["code"] == "plan_limit"
+    assert ext_err["current_plan"] == "starter"
+    assert ext_err["required_plan"] == "growth"
+    assert ext_err["limit"] == 5
+    assert ext_err["message_bn"]
 
-    # CAPI/GTM gated on Starter, but basic Meta Pixel stays free!
+    # CAPI/GTM gated on Starter with 403 plan_limit, while basic Meta Pixel stays free!
     r_capi_block = await client.patch(
         "/api/v1/dropshipper/store/seo-tracking",
         headers=headers,
         json={"gtm_id": "GTM-TEST123"},
     )
-    assert r_capi_block.status_code == 422
+    assert r_capi_block.status_code == 403
+    capi_err = r_capi_block.json()["error"]
+    assert capi_err["code"] == "plan_limit"
+    assert capi_err["current_plan"] == "starter"
+    assert capi_err["required_plan"] == "growth"
+    assert capi_err["message_bn"]
     r_pixel_free = await client.patch(
         "/api/v1/dropshipper/store/seo-tracking",
         headers=headers,
