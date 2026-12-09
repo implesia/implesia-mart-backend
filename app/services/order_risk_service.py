@@ -462,7 +462,19 @@ async def assess_phone_risk_for_partner(
     refresh_courier: bool = False,
     actor: User | None = None,
 ) -> PartnerOrderRiskRead:
-    """Partner-safe risk view: never includes raw courier provider payloads or cross-store PII."""
+    """Partner-safe risk view: enforces B-06 own-phone guard & shared daily refresh quota."""
+    if actor is not None and phone_raw and phone_raw.strip():
+        from app.core.config import settings as app_settings
+        from app.services import dropship_order_service
+
+        canonical, _ = normalize_bd_phone_candidates(phone_raw)
+        if canonical:
+            await dropship_order_service._enforce_partner_phone_ownership(db, actor, canonical)
+        if refresh_courier:
+            dropship_order_service._consume_fraud_refresh_quota(
+                actor.id, app_settings.dropship_fraud_refresh_per_day
+            )
+
     full = await assess_phone_risk(
         db,
         phone_raw,

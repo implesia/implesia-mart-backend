@@ -812,6 +812,41 @@ def _consume_fraud_refresh_quota(actor_id: uuid.UUID, max_per_day: int) -> None:
         )
 
 
+async def _enforce_partner_phone_ownership(
+    db: AsyncSession,
+    actor: User,
+    normalized_phone: str,
+) -> None:
+    """Enforce B-06 own-phone guard when dropship_fraud_check_own_phones_only is enabled."""
+    from app.core.config import settings as app_settings
+    from app.models.dropshipper_hybrid import DropshipperIncompleteOrder
+
+    if not app_settings.dropship_fraud_check_own_phones_only:
+        return
+    has_order = await db.scalar(
+        select(Order.id)
+        .where(Order.dropshipper_id == actor.id, Order.phone == normalized_phone)
+        .limit(1)
+    )
+    has_incomplete = (
+        None
+        if has_order is not None
+        else await db.scalar(
+            select(DropshipperIncompleteOrder.id)
+            .where(
+                DropshipperIncompleteOrder.dropshipper_id == actor.id,
+                DropshipperIncompleteOrder.phone == normalized_phone,
+            )
+            .limit(1)
+        )
+    )
+    if has_order is None and has_incomplete is None:
+        raise PermissionDeniedError(
+            "You can only run fraud checks for phones from your own orders or checkouts.",
+            code="fraud_check_phone_not_owned",
+        )
+
+
 async def fraud_check(
     db: AsyncSession,
     phone: str,
@@ -820,7 +855,6 @@ async def fraud_check(
     actor: User | None = None,
 ) -> CourierCheck:
     from app.core.config import settings as app_settings
-    from app.models.dropshipper_hybrid import DropshipperIncompleteOrder
 
     normalized = phone.strip()
     try:
@@ -828,29 +862,8 @@ async def fraud_check(
     except ValueError as exc:
         raise UnprocessableError(str(exc)) from exc
 
-    if actor is not None and app_settings.dropship_fraud_check_own_phones_only:
-        has_order = await db.scalar(
-            select(Order.id)
-            .where(Order.dropshipper_id == actor.id, Order.phone == normalized)
-            .limit(1)
-        )
-        has_incomplete = (
-            None
-            if has_order is not None
-            else await db.scalar(
-                select(DropshipperIncompleteOrder.id)
-                .where(
-                    DropshipperIncompleteOrder.dropshipper_id == actor.id,
-                    DropshipperIncompleteOrder.phone == normalized,
-                )
-                .limit(1)
-            )
-        )
-        if has_order is None and has_incomplete is None:
-            raise PermissionDeniedError(
-                "You can only run fraud checks for phones from your own orders or checkouts.",
-                code="fraud_check_phone_not_owned",
-            )
+    if actor is not None:
+        await _enforce_partner_phone_ownership(db, actor, normalized)
 
     if refresh and actor is not None:
         _consume_fraud_refresh_quota(actor.id, app_settings.dropship_fraud_refresh_per_day)
