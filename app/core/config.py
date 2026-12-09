@@ -152,6 +152,9 @@ class Settings(BaseSettings):
     dropship_profit_clawback_enabled: bool = False
     # B-01: soft low-profit warning threshold (BDT) on partner quotes/orders (0 <= profit < thr).
     dropship_low_profit_warning_threshold: int = Field(default=20, ge=0)
+    # B-05: role-based free plan grant duration caps (days).
+    plan_grant_max_days_editor: int = Field(default=90, ge=1, le=3650)
+    plan_grant_max_days_superadmin: int = Field(default=365, ge=1, le=3650)
     # Partner RTO alert threshold (% of returned / (delivered + returned)) once
     # a partner reaches at least partner_rto_alert_min_orders resolved orders.
     partner_rto_alert_threshold_pct: int = Field(default=35, ge=5, le=100)

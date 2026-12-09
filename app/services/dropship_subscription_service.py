@@ -1315,6 +1315,27 @@ async def admin_reject_plan_payment(
     return _to_payment_read(loaded)
 
 
+def enforce_plan_grant_policy(actor: User, duration_days: int, reason: str) -> None:
+    """B-05: Require a non-empty reason and enforce role-based free plan grant day caps."""
+    from app.core.config import settings as app_settings
+    from app.models.user import UserRole
+
+    if not reason or len(reason.strip()) < 3:
+        raise UnprocessableError("A reason of at least 3 characters is required for plan grants.")
+    is_super = actor.role == UserRole.SUPERADMIN
+    max_days = (
+        app_settings.plan_grant_max_days_superadmin
+        if is_super
+        else app_settings.plan_grant_max_days_editor
+    )
+    if duration_days > max_days:
+        role_label = "Superadmin" if is_super else "Editor/Admin"
+        raise UnprocessableError(
+            f"{role_label} can grant at most {max_days} days per free plan grant "
+            f"(requested {duration_days} days)."
+        )
+
+
 async def admin_grant_subscription(
     db: AsyncSession,
     *,
@@ -1323,6 +1344,7 @@ async def admin_grant_subscription(
     actor: User,
 ) -> EffectivePlanResponse:
     """Admin manually grants, extends, or changes a partner's subscription with audited reason."""
+    enforce_plan_grant_policy(actor, payload.duration_days, payload.reason)
     await ensure_default_plans(db)
     profile = await db.get(DropshipperProfile, profile_id)
     if profile is None:

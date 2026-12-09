@@ -290,4 +290,102 @@ async def test_b13_atomic_external_product_stock_decrement_prevents_oversell(
     assert ext_row.stock == 0
 
 
+async def test_b05_admin_free_plan_grant_caps_and_audit(
+    db_session: AsyncSession,
+) -> None:
+    import pytest
+    from sqlalchemy import select
+
+    from app.core.exceptions import UnprocessableError
+    from app.models.audit_event import AuditAction, AuditEvent
+    from app.models.dropshipper_subscription import DropshipperPlan
+    from app.models.dropshipping import DropshipperProfile, DropshipperStatus
+    from app.schemas.dropshipper_subscription import AdminGrantSubscriptionRequest
+
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    growth = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "growth")
+    )
+    assert growth is not None
+
+    editor = User(
+        email="grant-editor@example.com",
+        full_name="Editor Admin",
+        password_hash=hash_password("editor-pass-1234"),
+        role=UserRole.EDITOR,
+        is_active=True,
+    )
+    superadmin = User(
+        email="grant-super@example.com",
+        full_name="Super Admin",
+        password_hash=hash_password("super-pass-1234"),
+        role=UserRole.SUPERADMIN,
+        is_active=True,
+    )
+    partner = User(
+        email="grant-partner@example.com",
+        full_name="Grant Partner",
+        password_hash=hash_password("partner-pass-1234"),
+        role=UserRole.DROPSHIPPER,
+        is_active=True,
+    )
+    db_session.add_all([editor, superadmin, partner])
+    await db_session.flush()
+    profile = DropshipperProfile(
+        user_id=partner.id,
+        shop_name="Grant Shop",
+        shop_slug="grant-shop",
+        shop_phone="01700000005",
+        status=DropshipperStatus.APPROVED.value,
+    )
+    db_session.add(profile)
+    await db_session.commit()
+
+    # Editor granting 3650 days -> 422
+    with pytest.raises(UnprocessableError) as exc_ed:
+        await dropship_subscription_service.admin_grant_subscription(
+            db_session,
+            profile_id=profile.id,
+            payload=AdminGrantSubscriptionRequest(
+                plan_id=growth.id, duration_days=3650, reason="Promo grant"
+            ),
+            actor=editor,
+        )
+    assert exc_ed.value.status_code == 422
+    assert "90" in exc_ed.value.message
+
+    # Superadmin granting 365 days -> OK + audit row recorded
+    res = await dropship_subscription_service.admin_grant_subscription(
+        db_session,
+        profile_id=profile.id,
+        payload=AdminGrantSubscriptionRequest(
+            plan_id=growth.id, duration_days=365, reason="Annual partner agreement"
+        ),
+        actor=superadmin,
+    )
+    assert res.plan.slug == "growth"
+
+    audit_row = await db_session.scalar(
+        select(AuditEvent).where(
+            AuditEvent.actor_user_id == superadmin.id,
+            AuditEvent.action == AuditAction.DROPSHIPPER_PLAN_GRANTED.value,
+        )
+    )
+    assert audit_row is not None
+
+    # Superadmin granting 366 days -> 422
+    with pytest.raises(UnprocessableError) as exc_sup:
+        await dropship_subscription_service.admin_grant_subscription(
+            db_session,
+            profile_id=profile.id,
+            payload=AdminGrantSubscriptionRequest(
+                plan_id=growth.id, duration_days=366, reason="Too long"
+            ),
+            actor=superadmin,
+        )
+    assert exc_sup.value.status_code == 422
+    assert "365" in exc_sup.value.message
+
+
+
 
