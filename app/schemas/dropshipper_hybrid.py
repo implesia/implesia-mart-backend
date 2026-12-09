@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+# ---------------------------------------------------------------------------
+# External Products
+# ---------------------------------------------------------------------------
+import re
 import uuid
 from datetime import date, datetime
 from typing import Any, Literal
@@ -10,9 +14,60 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.product import clean_line, clean_media_ref
 
-# ---------------------------------------------------------------------------
-# External Products
-# ---------------------------------------------------------------------------
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def strip_html_tags(raw: str, max_len: int = 8000) -> str:
+    """Strip HTML tags to plain text (A-21)."""
+    if not raw:
+        return ""
+    return _HTML_TAG_RE.sub("", raw).strip()[:max_len]
+
+
+class ExternalProductVariantSchema(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(min_length=1, max_length=60)
+    values: list[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("name")
+    @classmethod
+    def _clean_name(cls, value: str) -> str:
+        cleaned = strip_html_tags(clean_line(value, 60), 60)
+        if not cleaned:
+            raise ValueError("Variant name cannot be empty")
+        return cleaned
+
+    @field_validator("values")
+    @classmethod
+    def _clean_values(cls, items: list[str]) -> list[str]:
+        out: list[str] = []
+        for item in items:
+            cleaned = strip_html_tags(clean_line(str(item), 40), 40)
+            if cleaned:
+                out.append(cleaned)
+        return out
+
+
+def sanitize_external_variants_for_read(raw: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Read-time sanitizer for legacy variants_json rows (never mutates DB)."""
+    if not raw or not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw[:50]:
+        if not isinstance(item, dict):
+            continue
+        name = strip_html_tags(clean_line(str(item.get("name") or ""), 60), 60)
+        vals_raw = item.get("values")
+        vals: list[str] = []
+        if isinstance(vals_raw, list):
+            for v in vals_raw[:20]:
+                cv = strip_html_tags(clean_line(str(v), 40), 40)
+                if cv:
+                    vals.append(cv)
+        if name:
+            out.append({"name": name, "values": vals})
+    return out
 
 
 class ExternalProductCreate(BaseModel):
@@ -28,7 +83,7 @@ class ExternalProductCreate(BaseModel):
     weight_grams: int = Field(default=500, ge=0, le=100_000)
     sku: str = Field(default="", max_length=64)
     image_urls: list[str] = Field(default_factory=list, max_length=12)
-    variants_json: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
+    variants_json: list[ExternalProductVariantSchema] = Field(default_factory=list, max_length=50)
     is_featured: bool = False
     is_active: bool = True
 
@@ -36,6 +91,11 @@ class ExternalProductCreate(BaseModel):
     @classmethod
     def _clean_text(cls, value: str) -> str:
         return clean_line(value, 200)
+
+    @field_validator("description")
+    @classmethod
+    def _clean_desc(cls, value: str) -> str:
+        return strip_html_tags(value, 8000)
 
     @field_validator("image_urls")
     @classmethod
@@ -56,9 +116,16 @@ class ExternalProductUpdate(BaseModel):
     weight_grams: int | None = Field(default=None, ge=0, le=100_000)
     sku: str | None = Field(default=None, max_length=64)
     image_urls: list[str] | None = Field(default=None, max_length=12)
-    variants_json: list[dict[str, Any]] | None = Field(default=None, max_length=50)
+    variants_json: list[ExternalProductVariantSchema] | None = Field(default=None, max_length=50)
     is_featured: bool | None = None
     is_active: bool | None = None
+
+    @field_validator("description")
+    @classmethod
+    def _clean_desc(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return strip_html_tags(value, 8000)
 
     @field_validator("image_urls")
     @classmethod
