@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -403,8 +404,23 @@ async def admin_update_plan(
     return _to_plan_read(plan)
 
 
+_DHAKA_TZ = ZoneInfo("Asia/Dhaka")
+
+
+def _dhaka_month_start_utc(now: datetime | None = None) -> datetime:
+    current = now if now is not None else datetime.now(UTC)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC)
+    dhaka_now = current.astimezone(_DHAKA_TZ)
+    dhaka_start = dhaka_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return dhaka_start.astimezone(UTC)
+
+
 async def _usage_counts(
-    db: AsyncSession, dropshipper_id: uuid.UUID
+    db: AsyncSession,
+    dropshipper_id: uuid.UUID,
+    *,
+    now: datetime | None = None,
 ) -> DropshipperSubscriptionUsage:
     ext_count = int(
         await db.scalar(
@@ -414,8 +430,7 @@ async def _usage_counts(
         )
         or 0
     )
-    now = datetime.now(UTC)
-    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    month_start = _dhaka_month_start_utc(now)
     offline_count = int(
         await db.scalar(
             select(func.count(Order.id)).where(
@@ -451,8 +466,8 @@ async def resolve_effective_plan(
 
     starter = await _get_starter_plan(db)
     settings = await _get_settings(db)
-    usage = await _usage_counts(db, dropshipper_id)
     now_dt = _utc(now) if now is not None else datetime.now(UTC)
+    usage = await _usage_counts(db, dropshipper_id, now=now_dt)
     grace_days = max(0, settings.subscription_grace_days)
     launch_active = is_launch_free_active(settings, now_dt)
 
