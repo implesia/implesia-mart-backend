@@ -52,6 +52,36 @@ class PermissionDeniedError(AppError):
     code = "forbidden"
 
 
+class PlanLimitError(PermissionDeniedError):
+    """HTTP 403 machine-distinguishable plan entitlement / quota limit error."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    code = "plan_limit"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        message_bn: str = "",
+        required_plan: str | None = None,
+        current_plan: str | None = None,
+        limit: int | None = None,
+        details: Any = None,
+    ) -> None:
+        meta: dict[str, Any] = {
+            "message_bn": message_bn or message,
+            "required_plan": required_plan,
+            "current_plan": current_plan,
+            "limit": limit,
+        }
+        merged = {**meta, **details} if isinstance(details, dict) else meta
+        super().__init__(message, details=merged, code="plan_limit")
+        self.message_bn = message_bn or message
+        self.required_plan = required_plan
+        self.current_plan = current_plan
+        self.limit = limit
+
+
 class TooManyRequestsError(AppError):
     status_code = 429
     code = "rate_limited"
@@ -91,9 +121,15 @@ def _jsonable(value: Any) -> Any:
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(_: Request, exc: AppError) -> JSONResponse:
+        payload = _envelope(exc.code, exc.message, exc.details)
+        if isinstance(exc, PlanLimitError):
+            payload["error"]["message_bn"] = exc.message_bn
+            payload["error"]["required_plan"] = exc.required_plan
+            payload["error"]["current_plan"] = exc.current_plan
+            payload["error"]["limit"] = exc.limit
         return JSONResponse(
             status_code=exc.status_code,
-            content=_envelope(exc.code, exc.message, exc.details),
+            content=payload,
         )
 
     @app.exception_handler(RequestValidationError)

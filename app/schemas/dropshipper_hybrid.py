@@ -85,6 +85,7 @@ class ExternalProductRead(BaseModel):
     variants_json: list[dict[str, Any]]
     is_featured: bool
     is_active: bool
+    hidden_over_plan_limit: bool = False
     created_at: datetime
     updated_at: datetime
 

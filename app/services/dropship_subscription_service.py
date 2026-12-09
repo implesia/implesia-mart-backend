@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -189,9 +190,25 @@ def is_launch_free_active(settings: DropshippingSettings, now: datetime) -> bool
 async def _get_settings(db: AsyncSession) -> DropshippingSettings:
     settings = await db.get(DropshippingSettings, 1)
     if settings is None:
-        settings = DropshippingSettings(id=1)
-        db.add(settings)
+        if _is_sqlite(db):
+            from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+            await db.execute(
+                sqlite_insert(DropshippingSettings)
+                .values(id=1)
+                .on_conflict_do_nothing(index_elements=["id"])
+            )
+        else:
+            from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+            await db.execute(
+                pg_insert(DropshippingSettings)
+                .values(id=1)
+                .on_conflict_do_nothing(index_elements=["id"])
+            )
         await db.flush()
+        settings = await db.get(DropshippingSettings, 1)
+        assert settings is not None
     return settings
 
 
@@ -403,8 +420,23 @@ async def admin_update_plan(
     return _to_plan_read(plan)
 
 
+_DHAKA_TZ = ZoneInfo("Asia/Dhaka")
+
+
+def _dhaka_month_start_utc(now: datetime | None = None) -> datetime:
+    current = now if now is not None else datetime.now(UTC)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC)
+    dhaka_now = current.astimezone(_DHAKA_TZ)
+    dhaka_start = dhaka_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return dhaka_start.astimezone(UTC)
+
+
 async def _usage_counts(
-    db: AsyncSession, dropshipper_id: uuid.UUID
+    db: AsyncSession,
+    dropshipper_id: uuid.UUID,
+    *,
+    now: datetime | None = None,
 ) -> DropshipperSubscriptionUsage:
     ext_count = int(
         await db.scalar(
@@ -414,8 +446,7 @@ async def _usage_counts(
         )
         or 0
     )
-    now = datetime.now(UTC)
-    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    month_start = _dhaka_month_start_utc(now)
     offline_count = int(
         await db.scalar(
             select(func.count(Order.id)).where(
@@ -451,8 +482,8 @@ async def resolve_effective_plan(
 
     starter = await _get_starter_plan(db)
     settings = await _get_settings(db)
-    usage = await _usage_counts(db, dropshipper_id)
     now_dt = _utc(now) if now is not None else datetime.now(UTC)
+    usage = await _usage_counts(db, dropshipper_id, now=now_dt)
     grace_days = max(0, settings.subscription_grace_days)
     launch_active = is_launch_free_active(settings, now_dt)
 
@@ -1300,6 +1331,27 @@ async def admin_reject_plan_payment(
     return _to_payment_read(loaded)
 
 
+def enforce_plan_grant_policy(actor: User, duration_days: int, reason: str) -> None:
+    """B-05: Require a non-empty reason and enforce role-based free plan grant day caps."""
+    from app.core.config import settings as app_settings
+    from app.models.user import UserRole
+
+    if not reason or len(reason.strip()) < 3:
+        raise UnprocessableError("A reason of at least 3 characters is required for plan grants.")
+    is_super = actor.role == UserRole.SUPERADMIN
+    max_days = (
+        app_settings.plan_grant_max_days_superadmin
+        if is_super
+        else app_settings.plan_grant_max_days_editor
+    )
+    if duration_days > max_days:
+        role_label = "Superadmin" if is_super else "Editor/Admin"
+        raise UnprocessableError(
+            f"{role_label} can grant at most {max_days} days per free plan grant "
+            f"(requested {duration_days} days)."
+        )
+
+
 async def admin_grant_subscription(
     db: AsyncSession,
     *,
@@ -1308,6 +1360,7 @@ async def admin_grant_subscription(
     actor: User,
 ) -> EffectivePlanResponse:
     """Admin manually grants, extends, or changes a partner's subscription with audited reason."""
+    enforce_plan_grant_policy(actor, payload.duration_days, payload.reason)
     await ensure_default_plans(db)
     profile = await db.get(DropshipperProfile, profile_id)
     if profile is None:

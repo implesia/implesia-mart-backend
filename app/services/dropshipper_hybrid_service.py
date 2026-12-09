@@ -7,7 +7,7 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 
 from fastapi import BackgroundTasks, UploadFile
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -76,7 +76,9 @@ def _slugify(value: str) -> str:
     return slug[:200] or f"item-{uuid.uuid4().hex[:8]}"
 
 
-def _to_external_read(row: DropshipperExternalProduct) -> ExternalProductRead:
+def _to_external_read(
+    row: DropshipperExternalProduct, *, hidden_over_plan_limit: bool = False
+) -> ExternalProductRead:
     return ExternalProductRead(
         id=row.id,
         dropshipper_id=row.dropshipper_id,
@@ -94,6 +96,7 @@ def _to_external_read(row: DropshipperExternalProduct) -> ExternalProductRead:
         variants_json=list(row.variants_json or []),
         is_featured=row.is_featured,
         is_active=row.is_active,
+        hidden_over_plan_limit=hidden_over_plan_limit,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -126,6 +129,28 @@ async def list_external_products(
     q: str | None = None,
     active_only: bool = False,
 ) -> ExternalProductListResponse:
+    from app.services import dropship_subscription_service
+
+    eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
+    max_ext = eff.plan.max_external_products
+    visible_active_ids: set[uuid.UUID] | None = None
+    if max_ext is not None:
+        allowed_rows = (
+            await db.scalars(
+                select(DropshipperExternalProduct.id)
+                .where(
+                    DropshipperExternalProduct.dropshipper_id == user.id,
+                    DropshipperExternalProduct.is_active.is_(True),
+                )
+                .order_by(
+                    DropshipperExternalProduct.created_at.desc(),
+                    DropshipperExternalProduct.id.desc(),
+                )
+                .limit(max(0, max_ext))
+            )
+        ).all()
+        visible_active_ids = set(allowed_rows)
+
     stmt = select(DropshipperExternalProduct).where(
         DropshipperExternalProduct.dropshipper_id == user.id
     )
@@ -145,7 +170,17 @@ async def list_external_products(
         ).all()
     )
     return ExternalProductListResponse(
-        items=[_to_external_read(r) for r in rows],
+        items=[
+            _to_external_read(
+                r,
+                hidden_over_plan_limit=(
+                    visible_active_ids is not None
+                    and r.is_active
+                    and r.id not in visible_active_ids
+                ),
+            )
+            for r in rows
+        ],
         total=len(rows),
     )
 
@@ -155,17 +190,36 @@ async def create_external_product(
     user: User,
     payload: ExternalProductCreate,
 ) -> ExternalProductRead:
+    from app.core.exceptions import PlanLimitError
     from app.services import dropship_subscription_service
 
     eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
-    max_ext = eff.plan.max_external_products
-    if max_ext is not None and eff.usage.external_products_count >= max_ext:
-        raise UnprocessableError(
-            f"Your {eff.plan.name} plan allows up to {max_ext} external products. "
-            "Upgrade your plan to add more."
-        )
-
     store = await _ensure_partner_store(db, user)
+    # A-04: Lock profile after plan/store commits so FOR UPDATE holds until insert commits.
+    await dropship_subscription_service._lock_profile(db, user.id)
+    max_ext = eff.plan.max_external_products
+    if max_ext is not None:
+        current_ext_count = int(
+            await db.scalar(
+                select(func.count(DropshipperExternalProduct.id)).where(
+                    DropshipperExternalProduct.dropshipper_id == user.id
+                )
+            )
+            or 0
+        )
+        if current_ext_count >= max_ext:
+            raise PlanLimitError(
+                f"Your {eff.plan.name} plan allows up to {max_ext} external products. "
+                "Upgrade your plan to add more.",
+                message_bn=(
+                    f"আপনার {eff.plan.name} প্ল্যানে সর্বোচ্চ {max_ext}টি নিজস্ব প্রোডাক্ট যোগ করা যাবে। "
+                    "আরও যোগ করতে প্ল্যান আপগ্রেড করুন।"
+                ),
+                required_plan="growth" if eff.plan.slug == "starter" else "business",
+                current_plan=eff.plan.slug,
+                limit=max_ext,
+            )
+
     base_slug = _slugify(payload.slug or payload.title)
     slug = base_slug
     suffix = 1
@@ -317,14 +371,25 @@ async def create_partner_external_order(
     order_items: list[OrderItem] = []
 
     for ext, qty, price_override in items:
-        if ext.stock < qty:
-            raise UnprocessableError(f"Insufficient stock for {ext.title} (available: {ext.stock})")
+        # B-13: Atomic conditional stock decrement prevents oversell under concurrent orders.
+        dec_res = await db.execute(
+            update(DropshipperExternalProduct)
+            .where(
+                DropshipperExternalProduct.id == ext.id,
+                DropshipperExternalProduct.stock >= qty,
+            )
+            .values(stock=DropshipperExternalProduct.stock - qty)
+        )
+        if getattr(dec_res, "rowcount", 0) != 1:
+            raise ConflictError(
+                f"'{ext.title}' পর্যাপ্ত স্টকে নেই / Insufficient stock for {ext.title}.",
+                code="out_of_stock",
+            )
         unit_price = price_override if price_override is not None else ext.price
         line_total = unit_price * qty
         subtotal += line_total
         total_cost += (ext.cost_price or 0) * qty
         total_weight += (ext.weight_grams or 500) * qty
-        ext.stock -= qty
 
         first_image = (ext.image_urls or [""])[0] if ext.image_urls else ""
         order_items.append(
@@ -523,7 +588,7 @@ async def create_offline_order(
     idempotency_key: str,
     background: BackgroundTasks | None = None,
 ) -> DropshipOrderDetail:
-    from app.core.exceptions import PermissionDeniedError
+    from app.core.exceptions import PermissionDeniedError, PlanLimitError
     from app.services import dropship_expiry_service, dropship_subscription_service
 
     on_hold, _ = await dropship_expiry_service.is_partner_on_order_hold(db, user.id)
@@ -535,14 +600,34 @@ async def create_offline_order(
         )
 
     eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
-    max_off = eff.plan.max_monthly_offline_orders
-    if max_off is not None and eff.usage.monthly_offline_orders_count >= max_off:
-        raise UnprocessableError(
-            f"Your {eff.plan.name} plan allows up to {max_off} offline orders per month. "
-            "Upgrade your plan for unlimited offline orders."
-        )
-
     profile = await _require_approved_profile(db, user)
+    # A-04: Lock profile after plan resolution so FOR UPDATE holds until insert commits.
+    await dropship_subscription_service._lock_profile(db, user.id)
+    max_off = eff.plan.max_monthly_offline_orders
+    if max_off is not None:
+        month_start = dropship_subscription_service._dhaka_month_start_utc()
+        current_off_count = int(
+            await db.scalar(
+                select(func.count(Order.id)).where(
+                    Order.dropshipper_id == user.id,
+                    Order.origin == OrderOrigin.OFFLINE.value,
+                    Order.created_at >= month_start,
+                )
+            )
+            or 0
+        )
+        if current_off_count >= max_off:
+            raise PlanLimitError(
+                f"Your {eff.plan.name} plan allows up to {max_off} offline orders per month. "
+                "Upgrade your plan for unlimited offline orders.",
+                message_bn=(
+                    f"আপনার {eff.plan.name} প্ল্যানে মাসে সর্বোচ্চ {max_off}টি অফলাইন অর্ডার করা যাবে। "
+                    "আনলিমিটেড অফলাইন অর্ডারের জন্য প্ল্যান আপগ্রেড করুন।"
+                ),
+                required_plan="growth",
+                current_plan=eff.plan.slug,
+                limit=max_off,
+            )
     implesia_items = [it for it in payload.items if it.source_type == "implesia"]
     external_items = [it for it in payload.items if it.source_type == "external"]
 
@@ -816,13 +901,18 @@ async def list_incomplete_orders(
     *,
     status_filter: str | None = None,
 ) -> DropshipperIncompleteOrderListResponse:
+    from app.core.exceptions import PlanLimitError
     from app.services import dropship_subscription_service
 
     eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
     if not eff.plan.allow_incomplete_recovery:
-        raise UnprocessableError(
+        raise PlanLimitError(
             f"Incomplete Checkout Recovery requires the Growth or Business plan "
-            f"(current plan: {eff.plan.name})."
+            f"(current plan: {eff.plan.name}).",
+            message_bn=("অসম্পূর্ণ চেকআউট রিকভারি ব্যবহার করতে Growth বা Business প্ল্যানে আপগ্রেড করুন।"),
+            required_plan="growth",
+            current_plan=eff.plan.slug,
+            limit=None,
         )
 
     stmt = select(DropshipperIncompleteOrder).where(

@@ -951,6 +951,9 @@ async def grant_partner_plan(
     *,
     actor: User,
 ) -> PartnerSubscriptionTabResponse:
+    from app.services.dropship_subscription_service import enforce_plan_grant_policy
+
+    enforce_plan_grant_policy(actor, payload.duration_days, payload.reason)
     profile = await _get_profile_or_404(db, profile_id)
     plan = await db.scalar(
         select(DropshipperPlan).where(DropshipperPlan.slug == payload.plan_slug.strip().lower())

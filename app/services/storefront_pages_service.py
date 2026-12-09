@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import (
     ConflictError,
     NotFoundError,
-    PermissionDeniedError,
     UnprocessableError,
 )
 from app.models.dropshipper_store import DropshipperStore
@@ -96,11 +95,16 @@ async def create_custom_page(
     payload: CustomPageCreateRequest,
 ) -> engine_svc.StoreVersionDetailRead:
     """Create a custom page in the partner's draft (Business plan only, backend-enforced)."""
+    from app.core.exceptions import PlanLimitError
+
     ent = await engine_svc.resolve_storefront_entitlements(db, user.id)
     if not ent.allow_multi_page_templates and ent.max_custom_pages <= 0:
-        raise PermissionDeniedError(
+        raise PlanLimitError(
             "Custom pages require the Business plan.",
-            code="business_plan_required",
+            message_bn="কাস্টম পেজ তৈরি করতে Business প্ল্যানে আপগ্রেড করুন।",
+            required_plan="business",
+            current_plan=ent.plan_slug,
+            limit=0,
         )
 
     slug = payload.slug.strip().lower()
@@ -121,6 +125,10 @@ async def create_custom_page(
     if existing is not None:
         raise ConflictError(f"A page with slug '{slug}' already exists.")
 
+    from app.services import dropship_subscription_service
+
+    # A-22: Serialize concurrent custom page creates per partner on the profile row lock.
+    await dropship_subscription_service._lock_profile(db, user.id)
     current_custom_count = len(
         (
             await db.scalars(
@@ -132,9 +140,12 @@ async def create_custom_page(
         ).all()
     )
     if ent.max_custom_pages is not None and current_custom_count >= ent.max_custom_pages:
-        raise PermissionDeniedError(
+        raise PlanLimitError(
             f"Your plan allows up to {ent.max_custom_pages} custom pages.",
-            code="custom_page_limit_reached",
+            message_bn=f"আপনার প্ল্যানে সর্বোচ্চ {ent.max_custom_pages}টি কাস্টম পেজ তৈরি করা যাবে।",
+            required_plan="business",
+            current_plan=ent.plan_slug,
+            limit=ent.max_custom_pages,
         )
 
     db.add(

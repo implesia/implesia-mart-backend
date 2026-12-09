@@ -210,24 +210,37 @@ def can_use_template(ent: StorefrontEntitlements, template: StoreTemplate) -> bo
 def assert_can_use_template(ent: StorefrontEntitlements, template: StoreTemplate) -> None:
     if not template.is_active:
         raise UnprocessableError(f"Template '{template.key}' is not active.")
+    from app.core.exceptions import PlanLimitError
+
     if not can_use_template(ent, template):
-        raise PermissionDeniedError(
+        raise PlanLimitError(
             "This storefront template requires the Business plan. Upgrade on the Billing page.",
-            code="plan_feature_locked",
+            message_bn="এই প্রিমিয়াম টেমপ্লেটটি ব্যবহার করতে Business প্ল্যানে আপগ্রেড করুন।",
+            required_plan="business",
+            current_plan=ent.plan_slug,
+            limit=None,
         )
     if template.is_multi_page and not ent.allow_multi_page_templates:
-        raise PermissionDeniedError(
+        raise PlanLimitError(
             "Multi-page templates require the Business plan.",
-            code="plan_feature_locked",
+            message_bn="মাল্টি-পেজ টেমপ্লেট ব্যবহার করতে Business প্ল্যানে আপগ্রেড করুন।",
+            required_plan="business",
+            current_plan=ent.plan_slug,
+            limit=None,
         )
 
 
 def assert_page_limits(ent: StorefrontEntitlements, pages: list[StorePageInput]) -> None:
+    from app.core.exceptions import PlanLimitError
+
     custom_count = sum(1 for p in pages if p.page_type == StorePageType.CUSTOM.value)
     if custom_count > ent.max_custom_pages:
-        raise PermissionDeniedError(
+        raise PlanLimitError(
             f"Your plan allows at most {ent.max_custom_pages} custom pages.",
-            code="plan_feature_locked",
+            message_bn=f"আপনার প্ল্যানে সর্বোচ্চ {ent.max_custom_pages}টি কাস্টম পেজ তৈরি করা যাবে।",
+            required_plan="business",
+            current_plan=ent.plan_slug,
+            limit=ent.max_custom_pages,
         )
 
 

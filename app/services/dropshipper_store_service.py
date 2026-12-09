@@ -750,9 +750,18 @@ async def update_my_store_seo_tracking(
     if wants_capi_or_gtm:
         eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
         if not eff.plan.allow_capi_and_gtm:
-            raise UnprocessableError(
+            from app.core.exceptions import PlanLimitError
+
+            raise PlanLimitError(
                 "Meta Conversions API (CAPI) and Google Tag Manager (GTM) require the Growth "
-                "or Business plan. Basic Meta Pixel & GA4 remain free on Starter."
+                "or Business plan. Basic Meta Pixel & GA4 remain free on Starter.",
+                message_bn=(
+                    "Meta CAPI এবং Google Tag Manager (GTM) ব্যবহার করতে Growth বা Business প্ল্যানে "
+                    "আপগ্রেড করুন। বেসিক Meta Pixel ও GA4 Starter প্ল্যানে ফ্রি।"
+                ),
+                required_plan="growth",
+                current_plan=eff.plan.slug,
+                limit=None,
             )
 
     for field_name in (
@@ -1010,6 +1019,33 @@ async def _get_published_store_by_slug(
     raise NotFoundError("Store not found")
 
 
+async def _visible_external_product_ids(
+    db: AsyncSession,
+    store_id: uuid.UUID,
+    max_external_products: int | None,
+) -> set[uuid.UUID] | None:
+    """Return allowed external product IDs (newest N active) or None when unlimited."""
+    if max_external_products is None:
+        return None
+    if max_external_products <= 0:
+        return set()
+    ids = (
+        await db.scalars(
+            select(DropshipperExternalProduct.id)
+            .where(
+                DropshipperExternalProduct.store_id == store_id,
+                DropshipperExternalProduct.is_active.is_(True),
+            )
+            .order_by(
+                DropshipperExternalProduct.created_at.desc(),
+                DropshipperExternalProduct.id.desc(),
+            )
+            .limit(max_external_products)
+        )
+    ).all()
+    return set(ids)
+
+
 async def public_get_store(db: AsyncSession, slug: str) -> PublicStorefrontRead:
     from app.services import (
         dropship_expiry_service,
@@ -1020,6 +1056,9 @@ async def public_get_store(db: AsyncSession, slug: str) -> PublicStorefrontRead:
 
     store, _profile, _owner = await _get_published_store_by_slug(db, slug)
     res = _store_to_public(store)
+    eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
+    if not eff.plan.allow_capi_and_gtm:
+        res.gtm_id = None
     res.plan_features = await dropship_subscription_service.get_public_store_plan_features(
         db, store.dropshipper_id
     )
@@ -1048,6 +1087,9 @@ async def preview_my_store(db: AsyncSession, user: User) -> PublicStorefrontRead
 
     store = await _get_owner_store_for_preview(db, user)
     res = _store_to_public(store)
+    eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
+    if not eff.plan.allow_capi_and_gtm:
+        res.gtm_id = None
     res.plan_features = await dropship_subscription_service.get_public_store_plan_features(
         db, store.dropshipper_id
     )
@@ -1066,6 +1108,9 @@ async def public_get_draft_preview(
         db, slug, token
     )
     res = _store_to_public(store)
+    eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
+    if not eff.plan.allow_capi_and_gtm:
+        res.gtm_id = None
     res.plan_features = await dropship_subscription_service.get_public_store_plan_features(
         db, store.dropshipper_id
     )
@@ -1455,30 +1500,59 @@ async def _list_products_for_store(
         for sp, prod, cat in rows
     ]
 
-    # Also include active partner external products (`source_type="external"`)
+    # Include active partner external products (`source_type="external"`), capped by plan.
+    from app.services import dropship_subscription_service
+
+    eff_plan = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
+    visible_ext_ids = await _visible_external_product_ids(
+        db, store.id, eff_plan.plan.max_external_products
+    )
     ext_conds: list[Any] = [
         DropshipperExternalProduct.store_id == store.id,
         DropshipperExternalProduct.is_active.is_(True),
     ]
-    if featured is not None:
-        ext_conds.append(DropshipperExternalProduct.is_featured.is_(featured))
-    if q and q.strip():
-        ext_conds.append(
-            func.lower(DropshipperExternalProduct.title).like(f"%{q.strip().lower()}%")
-        )
-
-    ext_rows = list(
-        (
-            await db.scalars(
-                select(DropshipperExternalProduct)
-                .where(*ext_conds)
-                .order_by(
-                    DropshipperExternalProduct.is_featured.desc(),
-                    DropshipperExternalProduct.created_at.desc(),
+    if visible_ext_ids is not None:
+        if not visible_ext_ids:
+            ext_rows: list[DropshipperExternalProduct] = []
+        else:
+            ext_conds.append(DropshipperExternalProduct.id.in_(visible_ext_ids))
+            if featured is not None:
+                ext_conds.append(DropshipperExternalProduct.is_featured.is_(featured))
+            if q and q.strip():
+                ext_conds.append(
+                    func.lower(DropshipperExternalProduct.title).like(f"%{q.strip().lower()}%")
                 )
+            ext_rows = list(
+                (
+                    await db.scalars(
+                        select(DropshipperExternalProduct)
+                        .where(*ext_conds)
+                        .order_by(
+                            DropshipperExternalProduct.is_featured.desc(),
+                            DropshipperExternalProduct.created_at.desc(),
+                        )
+                    )
+                ).all()
             )
-        ).all()
-    )
+    else:
+        if featured is not None:
+            ext_conds.append(DropshipperExternalProduct.is_featured.is_(featured))
+        if q and q.strip():
+            ext_conds.append(
+                func.lower(DropshipperExternalProduct.title).like(f"%{q.strip().lower()}%")
+            )
+        ext_rows = list(
+            (
+                await db.scalars(
+                    select(DropshipperExternalProduct)
+                    .where(*ext_conds)
+                    .order_by(
+                        DropshipperExternalProduct.is_featured.desc(),
+                        DropshipperExternalProduct.created_at.desc(),
+                    )
+                )
+            ).all()
+        )
     for ext in ext_rows:
         imgs = list(ext.image_urls or [])
         items.append(
@@ -1596,6 +1670,14 @@ async def _get_product_for_store(
     )
     if ext is None:
         raise NotFoundError("Product not found")
+    from app.services import dropship_subscription_service
+
+    eff_plan = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
+    visible_ext_ids = await _visible_external_product_ids(
+        db, store.id, eff_plan.plan.max_external_products
+    )
+    if visible_ext_ids is not None and ext.id not in visible_ext_ids:
+        raise NotFoundError("Product not found")
     imgs = list(ext.image_urls or [])
     return PublicStoreProductRead(
         id=ext.id,
@@ -1618,6 +1700,19 @@ async def _get_product_for_store(
         media=[PublicStoreMediaItem(kind="image", url=u, alt=ext.title) for u in imgs if u],
         variants=[],
     )
+
+
+async def public_get_landing_funnel_product(
+    db: AsyncSession, slug: str, product_slug: str
+) -> PublicStoreProductRead:
+    """A-17: Server-side landing funnel gate — 404 when effective plan disallows landing funnels."""
+    from app.services import dropship_subscription_service
+
+    store, _profile, _owner = await _get_published_store_by_slug(db, slug)
+    eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
+    if not eff.plan.allow_landing_funnel:
+        raise NotFoundError("Landing funnel is not available for this store")
+    return await public_get_product(db, slug, product_slug)
 
 
 async def public_get_product(
@@ -1651,15 +1746,23 @@ async def _partition_public_items(
     ).all()
     by_implesia = {sp.product_id: sp for sp in store_products}
 
-    ext_products = (
-        await db.scalars(
-            select(DropshipperExternalProduct).where(
-                DropshipperExternalProduct.store_id == store.id,
-                DropshipperExternalProduct.id.in_(pids),
-                DropshipperExternalProduct.is_active.is_(True),
-            )
-        )
-    ).all()
+    from app.services import dropship_subscription_service
+
+    eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
+    visible_ext_ids = await _visible_external_product_ids(
+        db, store.id, eff.plan.max_external_products
+    )
+    ext_conds = [
+        DropshipperExternalProduct.store_id == store.id,
+        DropshipperExternalProduct.id.in_(pids),
+        DropshipperExternalProduct.is_active.is_(True),
+    ]
+    if visible_ext_ids is not None:
+        if visible_ext_ids:
+            ext_conds.append(DropshipperExternalProduct.id.in_(visible_ext_ids))
+        else:
+            ext_conds.append(DropshipperExternalProduct.id.is_(None))
+    ext_products = (await db.scalars(select(DropshipperExternalProduct).where(*ext_conds))).all()
     by_external = {ep.id: ep for ep in ext_products}
 
     implesia_items: list[DropshipOrderItemInput] = []
@@ -2111,22 +2214,28 @@ async def public_create_order(
         and capi_token
         and capi_token.strip()
     ):
-        loaded_order = (
-            await db.execute(
-                select(Order).options(selectinload(Order.items)).where(Order.id == primary_order_id)
-            )
-        ).scalar_one_or_none()
-        if loaded_order is not None:
-            meta_capi.schedule_custom_purchase(
-                background,
-                loaded_order,
-                payload.tracking,
-                pixel_id=pixel_id,
-                access_token=capi_token,
-                test_event_code=test_event_code,
-                client_ip=client_ip,
-                user_agent=user_agent,
-            )
+        from app.services import dropship_subscription_service
+
+        capi_eff = await dropship_subscription_service.resolve_effective_plan(db, owner_id)
+        if capi_eff.plan.allow_capi_and_gtm:
+            loaded_order = (
+                await db.execute(
+                    select(Order)
+                    .options(selectinload(Order.items))
+                    .where(Order.id == primary_order_id)
+                )
+            ).scalar_one_or_none()
+            if loaded_order is not None:
+                meta_capi.schedule_custom_purchase(
+                    background,
+                    loaded_order,
+                    payload.tracking,
+                    pixel_id=pixel_id,
+                    access_token=capi_token,
+                    test_event_code=test_event_code,
+                    client_ip=client_ip,
+                    user_agent=user_agent,
+                )
 
     return PublicStoreOrderCreateResponse(
         order_number=primary_number,
