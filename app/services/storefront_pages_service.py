@@ -121,6 +121,10 @@ async def create_custom_page(
     if existing is not None:
         raise ConflictError(f"A page with slug '{slug}' already exists.")
 
+    from app.services import dropship_subscription_service
+
+    # A-22: Serialize concurrent custom page creates per partner on the profile row lock.
+    await dropship_subscription_service._lock_profile(db, user.id)
     current_custom_count = len(
         (
             await db.scalars(

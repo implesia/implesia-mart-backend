@@ -157,6 +157,8 @@ async def create_external_product(
 ) -> ExternalProductRead:
     from app.services import dropship_subscription_service
 
+    # A-04: Serialize concurrent creates per partner on the profile row lock before counting.
+    await dropship_subscription_service._lock_profile(db, user.id)
     eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
     max_ext = eff.plan.max_external_products
     if max_ext is not None and eff.usage.external_products_count >= max_ext:
@@ -534,6 +536,8 @@ async def create_offline_order(
             code="partner_orders_on_hold",
         )
 
+    # A-04: Serialize concurrent offline orders per partner on the profile row lock before counting.
+    await dropship_subscription_service._lock_profile(db, user.id)
     eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
     max_off = eff.plan.max_monthly_offline_orders
     if max_off is not None and eff.usage.monthly_offline_orders_count >= max_off:

@@ -158,3 +158,62 @@ async def test_a03_scheduler_registers_grace_sweep_and_domain_sync(
     sync_counts = await scheduler_service.JOB_REGISTRY["custom_domain_sync"](db_session, now)
     assert sync_counts["scanned"] == 0
 
+
+async def test_a04_a22_profile_lock_and_external_product_cap(
+    db_session: AsyncSession,
+    monkeypatch,
+) -> None:
+    import pytest
+
+    from app.core.exceptions import AppError
+    from app.models.dropshipping import DropshipperProfile, DropshipperStatus
+    from app.schemas.dropshipper_hybrid import ExternalProductCreate
+    from app.services import dropshipper_hybrid_service
+
+    partner = User(
+        email="limit-lock@example.com",
+        full_name="Limit Lock Partner",
+        password_hash=hash_password("partner-pass-1234"),
+        role=UserRole.DROPSHIPPER,
+        is_active=True,
+    )
+    db_session.add(partner)
+    await db_session.flush()
+    profile = DropshipperProfile(
+        user_id=partner.id,
+        shop_name="Limit Lock Shop",
+        shop_slug="limit-lock-shop",
+        shop_phone="01700000003",
+        status=DropshipperStatus.APPROVED.value,
+    )
+    db_session.add(profile)
+    await db_session.commit()
+
+    lock_calls: list[object] = []
+    orig_lock = dropship_subscription_service._lock_profile
+
+    async def spy_lock(db, dropshipper_id):
+        lock_calls.append(dropshipper_id)
+        return await orig_lock(db, dropshipper_id)
+
+    monkeypatch.setattr(dropship_subscription_service, "_lock_profile", spy_lock)
+
+    for idx in range(5):
+        await dropshipper_hybrid_service.create_external_product(
+            db_session,
+            partner,
+            ExternalProductCreate(title=f"Ext Item {idx + 1}", price=500, stock=5),
+        )
+
+    assert len(lock_calls) == 5
+
+    # 6th external product on Starter must fail
+    with pytest.raises(AppError):
+        await dropshipper_hybrid_service.create_external_product(
+            db_session,
+            partner,
+            ExternalProductCreate(title="Ext Item 6", price=500, stock=5),
+        )
+    assert len(lock_calls) == 6
+
+
