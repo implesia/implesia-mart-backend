@@ -337,6 +337,7 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     shop_slug: Mapped[str] = mapped_column(String(80), nullable=False)
     shop_name: Mapped[str] = mapped_column(String(160), nullable=False)
     shop_phone: Mapped[str] = mapped_column(String(32), nullable=False)
+    contact_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     shop_logo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     shop_address: Mapped[str] = mapped_column(
         String(400), nullable=False, default="", server_default=""
@@ -347,6 +348,7 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     nid_number: Mapped[str] = mapped_column(
         String(40), nullable=False, default="", server_default=""
     )
+    nid_number_normalized: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
     nid_front_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     nid_back_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     nid_front_key: Mapped[str | None] = mapped_column(String(500), nullable=True)

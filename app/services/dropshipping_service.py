@@ -115,7 +115,13 @@ def _has_legacy_unmigrated_nid(profile: DropshipperProfile) -> bool:
     )
 
 
-def _profile_read(profile: DropshipperProfile) -> DropshipperProfileRead:
+def _profile_read(
+    profile: DropshipperProfile,
+    *,
+    duplicate_nid_warning: bool = False,
+) -> DropshipperProfileRead:
+    has_front = bool(profile.nid_front_key)
+    has_back = bool(profile.nid_back_key)
     return DropshipperProfileRead(
         id=profile.id,
         user_id=profile.user_id,
@@ -124,13 +130,16 @@ def _profile_read(profile: DropshipperProfile) -> DropshipperProfileRead:
         shop_slug=profile.shop_slug,
         shop_name=profile.shop_name,
         shop_phone=profile.shop_phone,
+        contact_email=profile.contact_email,
         shop_logo_url=profile.shop_logo_url,
         shop_address=profile.shop_address,
         business_url=profile.business_url,
         nid_number=profile.nid_number,
-        has_nid_front=bool(profile.nid_front_key),
-        has_nid_back=bool(profile.nid_back_key),
+        has_nid_front=has_front,
+        has_nid_back=has_back,
         has_legacy_unmigrated_nid=_has_legacy_unmigrated_nid(profile),
+        duplicate_nid_warning=duplicate_nid_warning,
+        nid_images_missing_warning=(not has_front or not has_back),
         payout_method=PayoutMethod(profile.payout_method),
         payout_account_number=profile.payout_account_number,
         payout_account_name=profile.payout_account_name,
@@ -162,8 +171,9 @@ def _partner_read(
     *,
     cancelled_count: int = 0,
     settings_row: DropshippingSettings | None = None,
+    duplicate_nid_warning: bool = False,
 ) -> AdminDropshipperPartnerRead:
-    base = _profile_read(profile)
+    base = _profile_read(profile, duplicate_nid_warning=duplicate_nid_warning)
     denom = (
         max(0, profile.delivered_count) + max(0, profile.returned_count) + max(0, cancelled_count)
     )
@@ -472,28 +482,19 @@ async def apply_dropshipper(
             code="dropshipping_paused",
         )
 
-    # Task 4 (P2): email is required for new dropshipper applications.
-    # Applicants who already have an email on their account keep it; applicants
-    # without one may supply it in the application form.
-    if payload.email:
-        cleaned_email = str(payload.email).strip().lower()
-        if cleaned_email != (user.email or "").lower():
-            taken = await db.scalar(
-                select(User.id).where(User.email == cleaned_email, User.id != user.id)
-            )
-            if taken is not None:
-                raise ConflictError(
-                    "This email is already registered to another account.",
-                    code="email_already_registered",
-                )
-            user.email = cleaned_email
-            user.email_verified_at = None
+    # B-02: Never mutate user.email during dropshipper apply (prevents account-takeover /
+    # unverified login email swaps). Store any differing or business email as profile.contact_email.
+    from app.schemas.dropshipping import normalize_bd_nid
 
-    if not user.email or not user.email.strip():
+    provided_email = str(payload.contact_email or payload.email or "").strip().lower() or None
+    login_email = (user.email or "").strip().lower() or None
+    if not login_email and not provided_email:
         raise UnprocessableError(
             "An email address is required to apply as a dropshipping partner.",
             code="email_required_for_dropshipper",
         )
+    contact_email = provided_email if provided_email and provided_email != login_email else None
+    nid_norm = normalize_bd_nid(payload.nid_number)
 
     existing = await db.scalar(
         select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
@@ -543,10 +544,12 @@ async def apply_dropshipper(
         existing.shop_slug = slug
         existing.shop_name = payload.shop_name
         existing.shop_phone = payload.shop_phone
+        existing.contact_email = contact_email
         existing.shop_logo_url = payload.shop_logo_url
         existing.shop_address = payload.shop_address
         existing.business_url = payload.business_url
         existing.nid_number = payload.nid_number
+        existing.nid_number_normalized = nid_norm
         # Never write public nid_front_url / nid_back_url; only store private keys.
         existing.nid_front_key = nid_front_key
         existing.nid_back_key = nid_back_key
@@ -596,10 +599,12 @@ async def apply_dropshipper(
         shop_slug=slug,
         shop_name=payload.shop_name,
         shop_phone=payload.shop_phone,
+        contact_email=contact_email,
         shop_logo_url=payload.shop_logo_url,
         shop_address=payload.shop_address,
         business_url=payload.business_url,
         nid_number=payload.nid_number,
+        nid_number_normalized=nid_norm,
         nid_front_key=nid_front_key,
         nid_back_key=nid_back_key,
         payout_method=payload.payout_method.value,
@@ -792,11 +797,24 @@ async def admin_get_partner_nid_signed_urls(
     *,
     api_base_url: str = "",
 ) -> DropshipperNidSignedUrlsRead:
-    """Admin-only (dropshipping:read) short-lived signed URLs for a partner's NIDs."""
+    """Admin-only (dropshipping:write) short-lived signed URLs for a partner's NIDs (audited)."""
     profile = await db.get(DropshipperProfile, profile_id)
     if profile is None:
         raise NotFoundError("Dropshipper partner not found")
     result = _build_nid_signed_urls(profile, api_base_url=api_base_url)
+    await audit_service.record(
+        db,
+        actor_id=actor.id,
+        action=AuditAction.DROPSHIPPER_NID_URLS_VIEWED,
+        target_type="dropshipper_profile",
+        target_id=profile.id,
+        metadata={
+            "shop_slug": profile.shop_slug,
+            "has_front": bool(result.nid_front_url),
+            "has_back": bool(result.nid_back_url),
+        },
+    )
+    await db.commit()
     logger.info(
         "admin_nid_urls_issued",
         actor_id=str(actor.id),
@@ -1375,12 +1393,24 @@ async def admin_get_partner(db: AsyncSession, profile_id: uuid.UUID) -> AdminDro
         )
         or 0
     )
+    dup_nid = False
+    if profile.nid_number_normalized:
+        dup_id = await db.scalar(
+            select(DropshipperProfile.id)
+            .where(
+                DropshipperProfile.nid_number_normalized == profile.nid_number_normalized,
+                DropshipperProfile.id != profile.id,
+            )
+            .limit(1)
+        )
+        dup_nid = dup_id is not None
     return _partner_read(
         profile,
         user,
         store,
         cancelled_count=cancelled_count,
         settings_row=settings_row,
+        duplicate_nid_warning=dup_nid,
     )
 
 

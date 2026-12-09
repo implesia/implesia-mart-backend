@@ -134,9 +134,9 @@ async def get_dropshipping_partner_nid_urls(
     profile_id: uuid.UUID,
     request: Request,
     db: DbSession,
-    actor: RequireDropshippingRead,
+    actor: RequireDropshippingWrite,
 ) -> DropshipperNidSignedUrlsRead:
-    """Short-lived signed URLs (max 10 min) for a partner's private NID documents."""
+    """Short-lived signed URLs (max 10 min) for partner NID docs (write-gated + audited)."""
     return await dropshipping_service.admin_get_partner_nid_signed_urls(
         db,
         profile_id,
