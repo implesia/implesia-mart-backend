@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Header, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 
-from app.api.deps import DbSession
+from app.api.deps import DbSession, PublicDbSession
 from app.core.config import settings
 from app.rate_limit import limiter, store_ip_key
 from app.schemas.dropshipper_hybrid import (
@@ -62,7 +62,7 @@ def _slug_redirect_response(target_slug: str, suffix: str = "") -> JSONResponse:
 async def resolve_public_store_host(
     request: Request,
     response: Response,
-    db: DbSession,
+    db: PublicDbSession,
     host: str = Query(min_length=3, max_length=253),
 ) -> PublicHostResolveResponse:
     del request
@@ -76,7 +76,7 @@ async def resolve_public_store_host(
 async def list_public_store_sitemap_slugs(
     request: Request,
     response: Response,
-    db: DbSession,
+    db: PublicDbSession,
 ) -> dict[str, list[dict[str, str]]]:
     """List published partner store slugs (without primary custom domains) for sitemap.xml."""
     del request
@@ -128,7 +128,7 @@ async def get_public_store(
     slug: str,
     request: Request,
     response: Response,
-    db: DbSession,
+    db: PublicDbSession,
 ) -> PublicStorefrontRead | Response:
     del request
     try:
@@ -150,7 +150,7 @@ async def list_public_store_products(
     slug: str,
     request: Request,
     response: Response,
-    db: DbSession,
+    db: PublicDbSession,
     q: str | None = Query(default=None, max_length=120),
     category: str | None = Query(default=None, max_length=80),
     featured: bool | None = Query(default=None),
@@ -181,7 +181,7 @@ async def get_public_store_product(
     product_slug: str,
     request: Request,
     response: Response,
-    db: DbSession,
+    db: PublicDbSession,
 ) -> PublicStoreProductRead | Response:
     del request
     try:
@@ -199,7 +199,7 @@ async def get_public_store_landing_product(
     product_slug: str,
     request: Request,
     response: Response,
-    db: DbSession,
+    db: PublicDbSession,
 ) -> PublicStoreProductRead | Response:
     """A-17: Server-gated landing funnel product endpoint (404 on Starter)."""
     del request

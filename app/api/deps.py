@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.exceptions import AuthenticationError, PermissionDeniedError
 from app.core.security import InvalidTokenError, decode_token
-from app.db.session import get_db
+from app.db.session import apply_public_statement_timeout, get_db
 from app.models.user import STAFF_ROLES, User, UserRole
 from app.services import refresh_token_service
 
@@ -21,6 +21,14 @@ oauth2_scheme_optional = OAuth2PasswordBearer(
 )
 
 DbSession = Annotated[AsyncSession, Depends(get_db)]
+
+
+async def get_public_db(db: DbSession) -> AsyncIterator[AsyncSession]:
+    await apply_public_statement_timeout(db)
+    yield db
+
+
+PublicDbSession = Annotated[AsyncSession, Depends(get_public_db)]
 
 
 async def get_current_user(

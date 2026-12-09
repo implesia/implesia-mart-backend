@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import settings
@@ -26,6 +27,15 @@ SessionLocal = async_sessionmaker(
     expire_on_commit=False,
     autoflush=False,
 )
+
+
+async def apply_public_statement_timeout(session: AsyncSession) -> None:
+    """Enforce per-statement timeout on public storefront read sessions (PostgreSQL only)."""
+    bind = session.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        return
+    timeout_ms = max(500, min(60000, int(settings.public_storefront_statement_timeout_ms)))
+    await session.execute(text(f"SET LOCAL statement_timeout = '{timeout_ms}ms'"))
 
 
 async def get_db() -> AsyncIterator[AsyncSession]:
