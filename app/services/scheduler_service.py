@@ -77,6 +77,28 @@ DEFAULT_JOBS: tuple[dict[str, Any], ...] = (
             "Daily wallet ledger reconciliation against stored partner balances (alerts on drift)."
         ),
     },
+    {
+        "job_name": "premium_grace_sweep",
+        "enabled": True,
+        "schedule_type": "interval",
+        "interval_minutes": 60,
+        "run_hour_dhaka": None,
+        "run_minute_dhaka": None,
+        "description": (
+            "Hourly sweep of candidate partner stores for premium template grace expiry & domain suspension."
+        ),
+    },
+    {
+        "job_name": "custom_domain_sync",
+        "enabled": True,
+        "schedule_type": "interval",
+        "interval_minutes": 15,
+        "run_hour_dhaka": None,
+        "run_minute_dhaka": None,
+        "description": (
+            "Every 15 min: poll pending/verifying custom domains & clean up abandoned hostnames."
+        ),
+    },
 )
 
 
@@ -111,12 +133,26 @@ async def _run_wallet_reconciliation(db: AsyncSession, now: datetime | None) -> 
     }
 
 
+async def _run_premium_grace_sweep(db: AsyncSession, now: datetime | None) -> dict[str, int]:
+    from app.services import storefront_grace_service
+
+    return await storefront_grace_service.run_premium_grace_sweep(db, now=now)
+
+
+async def _run_custom_domain_sync(db: AsyncSession, now: datetime | None) -> dict[str, int]:
+    from app.services import storefront_domain_service
+
+    return await storefront_domain_service.run_custom_domain_sync(db, now=now)
+
+
 JOB_REGISTRY: dict[str, JobHandler] = {
     "plan_expiry_reminders": _run_plan_expiry,
     "admin_expiry_digest": _run_admin_digest,
     "pending_partner_orders": _run_pending_partner,
     "nightly_telegram_summary": _run_nightly_summary,
     "wallet_ledger_reconciliation": _run_wallet_reconciliation,
+    "premium_grace_sweep": _run_premium_grace_sweep,
+    "custom_domain_sync": _run_custom_domain_sync,
 }
 
 

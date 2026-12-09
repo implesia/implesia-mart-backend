@@ -64,3 +64,97 @@ async def test_a20_offline_monthly_quota_uses_asia_dhaka_boundary(
         db_session, partner.id, now=check_now
     )
     assert usage.monthly_offline_orders_count == 1
+
+
+async def test_a03_scheduler_registers_grace_sweep_and_domain_sync(
+    db_session: AsyncSession,
+) -> None:
+    from datetime import timedelta
+
+    from app.models.dropshipper_store import DropshipperStore
+    from app.models.storefront_domain import CustomDomainStatus, StorefrontCustomDomain
+    from app.services import scheduler_service
+
+    assert "premium_grace_sweep" in scheduler_service.JOB_REGISTRY
+    assert "custom_domain_sync" in scheduler_service.JOB_REGISTRY
+
+    configs = await scheduler_service.ensure_default_job_configs(db_session)
+    by_name = {c.job_name: c for c in configs}
+    assert by_name["premium_grace_sweep"].interval_minutes == 60
+    assert by_name["custom_domain_sync"].interval_minutes == 15
+
+    # Expired Business partner past grace with premium template + active custom domain
+    partner = User(
+        email="grace-sweep@example.com",
+        full_name="Grace Sweep Partner",
+        password_hash=hash_password("partner-pass-1234"),
+        role=UserRole.DROPSHIPPER,
+        is_active=True,
+    )
+    db_session.add(partner)
+    await db_session.flush()
+
+    from app.models.dropshipping import DropshipperProfile, DropshipperStatus
+
+    profile = DropshipperProfile(
+        user_id=partner.id,
+        shop_name="Grace Sweep Shop",
+        shop_slug="grace-sweep-shop",
+        shop_phone="01700000002",
+        status=DropshipperStatus.APPROVED.value,
+    )
+    db_session.add(profile)
+    await db_session.flush()
+
+    from app.models.storefront_engine import StoreVersion
+
+    now = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
+    store = DropshipperStore(
+        dropshipper_id=partner.id,
+        profile_id=profile.id,
+        slug="grace-sweep-shop",
+        template_id="modern_tech",
+        last_free_template_key="modern_tech",
+        premium_grace_ends_at=now - timedelta(hours=2),
+    )
+    db_session.add(store)
+    await db_session.flush()
+
+    pub_ver = StoreVersion(
+        store_id=store.id,
+        version_number=1,
+        status="published",
+        template_key="mega_store",
+    )
+    db_session.add(pub_ver)
+    await db_session.flush()
+    store.published_version_id = pub_ver.id
+
+    domain = StorefrontCustomDomain(
+        store_id=store.id,
+        hostname="shop.gracesweep.example.com",
+        status=CustomDomainStatus.ACTIVE.value,
+        is_primary=True,
+    )
+    db_session.add(domain)
+    await db_session.commit()
+
+    # First run downgrades template & suspends domain (keeps record)
+    counts1 = await scheduler_service.JOB_REGISTRY["premium_grace_sweep"](db_session, now)
+    assert counts1["scanned"] >= 1
+    assert counts1["downgraded_to_free"] == 1
+    await db_session.refresh(store)
+    await db_session.refresh(pub_ver)
+    await db_session.refresh(domain)
+    assert pub_ver.template_key == "modern_tech"
+    assert store.downgraded_from_template_key == "mega_store"
+    assert domain.status == CustomDomainStatus.SUSPENDED.value
+
+    # Second run is idempotent (no further downgrade)
+    counts2 = await scheduler_service.JOB_REGISTRY["premium_grace_sweep"](db_session, now)
+    assert counts2["downgraded_to_free"] == 0
+
+    # custom_domain_sync handler is callable and idempotent
+    sync_counts = await scheduler_service.JOB_REGISTRY["custom_domain_sync"](db_session, now)
+    assert sync_counts["scanned"] == 0
+

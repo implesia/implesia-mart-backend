@@ -190,8 +190,39 @@ async def run_premium_grace_sweep(
     *,
     now: datetime | None = None,
 ) -> dict[str, int]:
-    """Idempotent scheduler job sweeping all partner stores for premium grace transitions."""
-    stores = (await db.scalars(select(DropshipperStore))).all()
+    """Idempotent scheduler job sweeping candidate partner stores for premium grace transitions.
+
+    Candidate stores: premium template applied (on store or published/draft version),
+    active grace timestamp, downgraded template pointer, or any custom domain row.
+    """
+    from sqlalchemy import exists, or_
+
+    from app.models.storefront_domain import StorefrontCustomDomain
+
+    has_domain = exists(
+        select(StorefrontCustomDomain.id).where(
+            StorefrontCustomDomain.store_id == DropshipperStore.id
+        )
+    )
+    has_premium_version = exists(
+        select(StoreVersion.id).where(
+            StoreVersion.store_id == DropshipperStore.id,
+            StoreVersion.template_key.notin_(FREE_TEMPLATE_KEYS),
+        )
+    )
+    stores = (
+        await db.scalars(
+            select(DropshipperStore).where(
+                or_(
+                    DropshipperStore.template_id.notin_(FREE_TEMPLATE_KEYS),
+                    DropshipperStore.premium_grace_ends_at.is_not(None),
+                    DropshipperStore.downgraded_from_template_key.is_not(None),
+                    has_domain,
+                    has_premium_version,
+                )
+            )
+        )
+    ).all()
     counts = {
         "scanned": 0,
         "grace_started": 0,
