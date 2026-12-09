@@ -482,18 +482,33 @@ async def apply_dropshipper(
             code="dropshipping_paused",
         )
 
-    # B-02: Never mutate user.email during dropshipper apply (prevents account-takeover /
-    # unverified login email swaps). Store any differing or business email as profile.contact_email.
+    # B-02: If the user already has a login email, NEVER mutate user.email (store differing
+    # email in profile.contact_email). If a phone-only user has no login email yet and
+    # supplies one on apply, set user.email (unverified) subject to uniqueness check so
+    # email verification and password reset continue to work.
     from app.schemas.dropshipping import normalize_bd_nid
 
     provided_email = str(payload.contact_email or payload.email or "").strip().lower() or None
     login_email = (user.email or "").strip().lower() or None
-    if not login_email and not provided_email:
-        raise UnprocessableError(
-            "An email address is required to apply as a dropshipping partner.",
-            code="email_required_for_dropshipper",
+    if not login_email:
+        if not provided_email:
+            raise UnprocessableError(
+                "An email address is required to apply as a dropshipping partner.",
+                code="email_required_for_dropshipper",
+            )
+        taken = await db.scalar(
+            select(User.id).where(User.email == provided_email, User.id != user.id)
         )
-    contact_email = provided_email if provided_email and provided_email != login_email else None
+        if taken is not None:
+            raise ConflictError(
+                "This email is already registered to another account.",
+                code="email_already_registered",
+            )
+        user.email = provided_email
+        user.email_verified_at = None
+        contact_email = None
+    else:
+        contact_email = provided_email if provided_email and provided_email != login_email else None
     nid_norm = normalize_bd_nid(payload.nid_number)
 
     existing = await db.scalar(
