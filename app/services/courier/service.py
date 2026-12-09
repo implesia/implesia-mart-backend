@@ -26,6 +26,7 @@ from app.services.courier.provider import (
     ProviderStatus,
     as_count,
     as_dict,
+    as_percentage,
     failed,
     not_configured,
     success_ratio,
@@ -194,6 +195,18 @@ def _assemble(rows: dict[str, CourierCheckResult]) -> CourierCheck:
     )
 
 
+def _str_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item.strip() for item in value if isinstance(item, str) and item.strip()]
+
+
+def _clean_text(value: object, max_len: int = 64) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()[:max_len]
+    return None
+
+
 def _from_row(name: str, payload: object) -> CourierProviderResult:
     body = as_dict(payload)
     status = body.get("status") if body else None
@@ -213,11 +226,28 @@ def _from_row(name: str, payload: object) -> CourierProviderResult:
     delivered = as_count(body.get("delivered"))
     failed_count = as_count(body.get("returned_or_cancelled"))
     total = as_count(body.get("total_parcels"))
+    delivery_ratio = as_percentage(body.get("delivery_ratio"))
+    cancellation_ratio = as_percentage(body.get("cancellation_ratio"))
+    volume_band = _clean_text(body.get("volume_band"), 32)
+    volume_range = _clean_text(body.get("volume_range"), 32)
+    fraud_reports_count = as_count(body.get("fraud_reports_count"))
+    if fraud_reports_count is None and isinstance(body.get("merchant_reports"), list):
+        fraud_reports_count = len(body["merchant_reports"])
+    fraud_categories = _str_list(body.get("fraud_categories"))
+    fraud_keywords = _str_list(body.get("fraud_keywords"))
+    reported_by_you = body.get("reported_by_you") is True
     message = body.get("error_message")
     error_message = message[:200] if isinstance(message, str) and message.strip() else None
     rate = None
     if delivered is not None and failed_count is not None:
         rate = success_ratio(delivered, failed_count)
+    else:
+        raw_rate = body.get("success_rate")
+        if isinstance(raw_rate, (int, float)) and not isinstance(raw_rate, bool):
+            if 0.0 <= float(raw_rate) <= 1.0:
+                rate = round(float(raw_rate), 4)
+        elif delivery_ratio is not None and (delivery_ratio > 0 or (cancellation_ratio or 0.0) > 0):
+            rate = round(delivery_ratio / 100.0, 4)
     return CourierProviderResult(
         provider=name,
         status=stored,
@@ -226,6 +256,14 @@ def _from_row(name: str, payload: object) -> CourierProviderResult:
         returned_or_cancelled=failed_count,
         success_rate=rate,
         error_message=error_message,
+        delivery_ratio=delivery_ratio,
+        cancellation_ratio=cancellation_ratio,
+        volume_band=volume_band,
+        volume_range=volume_range,
+        fraud_reports_count=fraud_reports_count,
+        fraud_categories=fraud_categories,
+        fraud_keywords=fraud_keywords,
+        reported_by_you=reported_by_you,
     )
 
 
@@ -234,20 +272,25 @@ def _totals(items: list[CourierProviderResult]) -> CourierTotals:
     delivered = 0
     failed_count = 0
     used = False
+    ratio_rates: list[float] = []
     for item in items:
         if item.status not in {"ok", "unverified"}:
             continue
         if (
-            item.total_parcels is None
-            or item.delivered is None
-            or item.returned_or_cancelled is None
+            item.total_parcels is not None
+            and item.delivered is not None
+            and item.returned_or_cancelled is not None
         ):
-            continue
-        used = True
-        total += item.total_parcels
-        delivered += item.delivered
-        failed_count += item.returned_or_cancelled
+            used = True
+            total += item.total_parcels
+            delivered += item.delivered
+            failed_count += item.returned_or_cancelled
+        elif item.success_rate is not None:
+            ratio_rates.append(item.success_rate)
     if not used:
+        if ratio_rates:
+            avg_rate = round(sum(ratio_rates) / len(ratio_rates), 4)
+            return CourierTotals(success_rate=avg_rate)
         return CourierTotals()
     return CourierTotals(
         total_parcels=total,

@@ -293,27 +293,36 @@ async def _load_courier_risk_summaries(
         for item in parsed:
             if item.status not in {"ok", "unverified"}:
                 continue
-            if item.delivered is None or item.returned_or_cancelled is None:
-                continue
-            total_p = (
-                item.total_parcels
-                if item.total_parcels is not None
-                else item.delivered + item.returned_or_cancelled
-            )
-            provider_stats.append(
-                OrderCourierProviderStat(
-                    name=_PROVIDER_DISPLAY.get(item.provider.lower(), item.provider.title()),
-                    total=total_p,
-                    delivered=item.delivered,
-                    cancelled=item.returned_or_cancelled,
-                    success_rate=_pct(item.success_rate),
+            if item.delivered is not None and item.returned_or_cancelled is not None:
+                total_p = (
+                    item.total_parcels
+                    if item.total_parcels is not None
+                    else item.delivered + item.returned_or_cancelled
                 )
-            )
+                provider_stats.append(
+                    OrderCourierProviderStat(
+                        name=_PROVIDER_DISPLAY.get(item.provider.lower(), item.provider.title()),
+                        total=total_p,
+                        delivered=item.delivered,
+                        cancelled=item.returned_or_cancelled,
+                        success_rate=_pct(item.success_rate),
+                    )
+                )
+            elif item.success_rate is not None:
+                provider_stats.append(
+                    OrderCourierProviderStat(
+                        name=_PROVIDER_DISPLAY.get(item.provider.lower(), item.provider.title()),
+                        total=0,
+                        delivered=0,
+                        cancelled=0,
+                        success_rate=_pct(item.success_rate),
+                    )
+                )
         provider_stats.sort(key=lambda s: s.total, reverse=True)
 
         checked_at = max(checked_times) if checked_times else None
         stale = checked_at is None or (now - checked_at) > cache_limit
-        if totals.total_parcels is None and not provider_stats:
+        if totals.total_parcels == 0 and totals.success_rate is None and not provider_stats:
             continue
 
         summary_by_phone[phone] = OrderCourierRiskSummary(

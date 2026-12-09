@@ -56,6 +56,14 @@ class CourierProviderResult(BaseModel):
     returned_or_cancelled: int | None = None
     success_rate: float | None = None
     error_message: str | None = None
+    delivery_ratio: float | None = None
+    cancellation_ratio: float | None = None
+    volume_band: str | None = None
+    volume_range: str | None = None
+    fraud_reports_count: int | None = None
+    fraud_categories: list[str] = Field(default_factory=list)
+    fraud_keywords: list[str] = Field(default_factory=list)
+    reported_by_you: bool = False
 
 
 class CourierTotals(BaseModel):
