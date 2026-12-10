@@ -21,6 +21,7 @@ from app.schemas.dropshipper_store import (
     PublicStoreProductListResponse,
     PublicStoreProductRead,
     PublicStoreReviewListResponse,
+    PublicStoreRoutingRead,
 )
 from app.services import (
     dropship_marketing_kit_service,
@@ -141,6 +142,21 @@ async def get_public_store(
     etag_src = f"{data.slug}:{ver_id}:{data.primary_custom_domain or ''}:{int(data.orders_on_hold)}"
     response.headers["ETag"] = f'W/"{etag_src}"'
     response.headers["Cache-Control"] = _PUBLIC_STORE_CACHE
+    return data
+
+
+@router.get("/{slug}/routing", response_model=PublicStoreRoutingRead)
+@limiter.limit(settings.rate_limit_default)
+async def get_public_store_routing(
+    slug: str,
+    request: Request,
+    response: Response,
+    db: PublicDbSession,
+) -> PublicStoreRoutingRead:
+    """Lightweight read-only routing lookup for proxy.ts (S3)."""
+    del request
+    data = await dropshipper_store_service.public_get_store_routing(db, slug)
+    response.headers["Cache-Control"] = "public, max-age=60, s-maxage=60"
     return data
 
 

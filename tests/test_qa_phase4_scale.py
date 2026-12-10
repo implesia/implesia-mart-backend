@@ -608,7 +608,7 @@ async def test_b3_flusher_batching_signing_retry_and_lock(monkeypatch: pytest.Mo
     )
     monkeypatch.setattr(settings, "frontend_revalidate_secret", SecretStr(secret))
 
-    # 125 tags -> must batch into 100 + 25
+    # 125 tags with default cap 100 -> cycle 1 sends 100 (leaves 25 pending), cycle 2 sends 25 (S2)
     tags_125 = [f"store:shop-{i:03d}" for i in range(125)]
     await redis_client.sadd_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY, tags_125)
 
@@ -623,13 +623,24 @@ async def test_b3_flusher_batching_signing_retry_and_lock(monkeypatch: pytest.Mo
         return httpx.Response(200, json={"ok": True, "revalidated": body["tags"]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(_ok_handler)) as client:
-        res = await storefront_revalidation.flush_pending_edge_revalidations(
+        res1 = await storefront_revalidation.flush_pending_edge_revalidations(
+            http_client=client, max_retries=0
+        )
+        assert res1["sent"] == 100
+        assert res1["batches"] == 1
+        assert res1["remaining"] == 25
+        still_pending = await redis_client.smembers_strings(
+            storefront_revalidation.PENDING_EDGE_TAGS_KEY
+        )
+        assert len(still_pending) == 25
+
+        res2 = await storefront_revalidation.flush_pending_edge_revalidations(
             http_client=client, max_retries=0
         )
 
-    assert res["sent"] == 125
-    assert res["batches"] == 2
-    assert res["failed"] == 0
+    assert res2["sent"] == 25
+    assert res2["batches"] == 1
+    assert res2["remaining"] == 0
     assert [len(c[0]) for c in captured] == [100, 25]
     for _batch_tags, raw, ts, sig in captured:
         assert sig == storefront_revalidation.sign_revalidate_payload(secret, ts, raw)
@@ -637,19 +648,41 @@ async def test_b3_flusher_batching_signing_retry_and_lock(monkeypatch: pytest.Mo
         await redis_client.smembers_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY) == set()
     )
 
-    # On failure, tags remain in Redis set for retry
+    # On 502 partial failure (S1/S2), succeeded tags are removed and failed tags stay pending
     await redis_client.sadd_strings(
-        storefront_revalidation.PENDING_EDGE_TAGS_KEY, ["store:retry-me"]
+        storefront_revalidation.PENDING_EDGE_TAGS_KEY, ["store:ok-tag", "store:retry-me"]
     )
 
-    def _fail_handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(503, json={"detail": "down"})
+    def _partial_fail_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            502,
+            json={
+                "error": "revalidation_failed",
+                "revalidated": 1,
+                "failed": ["store:retry-me"],
+                "tags": ["store:ok-tag"],
+            },
+        )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(_fail_handler)) as client:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_partial_fail_handler)) as client:
         fail_res = await storefront_revalidation.flush_pending_edge_revalidations(
             http_client=client, max_retries=0
         )
+    assert fail_res["sent"] == 1
     assert fail_res["failed"] == 1
+    assert await redis_client.smembers_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY) == {
+        "store:retry-me"
+    }
+
+    # On request timeout (S2), tags stay pending
+    def _timeout_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_timeout_handler)) as client:
+        to_res = await storefront_revalidation.flush_pending_edge_revalidations(
+            http_client=client, max_retries=0, request_timeout=2.0
+        )
+    assert to_res["failed"] == 1
     assert await redis_client.smembers_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY) == {
         "store:retry-me"
     }
@@ -889,3 +922,216 @@ async def test_d1_readonly_order_hold_aligned_with_expiry_policy(
         db_session, partner.id, now=now
     )
     assert eff_soft.order_hold_active is False
+
+
+async def test_b3_visibility_changes_enqueue_after_commit_purge(
+    db_session: AsyncSession,
+) -> None:
+    from app.models.dropshipper_store import DropshipperStoreProduct
+    from app.models.product import Product
+    from app.models.review import ProductReview
+    from app.schemas.review import AdminReviewUpdate
+    from app.services import (
+        dropship_admin_automation_service,
+        dropshipping_service,
+        review_service,
+        storefront_revalidation,
+    )
+
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    partner, profile, store = await _seed_partner_and_store(
+        db_session,
+        slug="b3-vis-shop",
+        email="b3-vis@example.com",
+    )
+    store.brand_config = {"shop_name": "B3 Vis Shop", "phone": "01700000101"}
+    admin = User(
+        email="b3-vis-admin@example.com",
+        full_name="B3 Admin",
+        password_hash=hash_password("admin-pass-1234"),
+        role=UserRole.SUPERADMIN,
+        is_active=True,
+    )
+    db_session.add(admin)
+    prod = Product(
+        title="B3 Reviewable Jacket",
+        slug="b3-reviewable-jacket",
+        price=1200,
+        dropship_price=900,
+        status="available",
+        content={},
+        allow_dropshipping=True,
+        published=True,
+    )
+    db_session.add(prod)
+    await db_session.flush()
+    db_session.add(
+        DropshipperStoreProduct(
+            store_id=store.id,
+            product_id=prod.id,
+            selling_price=1200,
+            is_active=True,
+        )
+    )
+    rev = ProductReview(
+        product_id=prod.id,
+        user_id=partner.id,
+        rating=5,
+        headline="Great",
+        comment="Nice quality",
+        is_published=True,
+    )
+    db_session.add(rev)
+    await db_session.commit()
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+
+    # 1) unpublish_my_store -> enqueues store:<slug>
+    redis_client.reset_memory_state()
+    await dropshipper_store_service.unpublish_my_store(db_session, partner)
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    assert "store:b3-vis-shop" in await redis_client.smembers_strings(
+        storefront_revalidation.PENDING_EDGE_TAGS_KEY
+    )
+
+    # 2) publish_my_store -> enqueues store:<slug>
+    redis_client.reset_memory_state()
+    await dropshipper_store_service.publish_my_store(db_session, partner)
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    assert "store:b3-vis-shop" in await redis_client.smembers_strings(
+        storefront_revalidation.PENDING_EDGE_TAGS_KEY
+    )
+
+    # 3) admin_suspend_partner -> enqueues store:<slug> + clears plan cache
+    redis_client.reset_memory_state()
+    await dropship_subscription_service.get_cached_store_plan_features(
+        db_session, store.id, partner.id
+    )
+    await dropshipping_service.admin_suspend_partner(db_session, profile.id, "Policy test", admin)
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    assert "store:b3-vis-shop" in await redis_client.smembers_strings(
+        storefront_revalidation.PENDING_EDGE_TAGS_KEY
+    )
+    assert await redis_client.get_json(f"store_plan_features:{store.id}") is None
+
+    # 4) admin_reactivate_partner -> enqueues store:<slug>
+    redis_client.reset_memory_state()
+    await dropshipping_service.admin_reactivate_partner(db_session, profile.id, admin)
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    assert "store:b3-vis-shop" in await redis_client.smembers_strings(
+        storefront_revalidation.PENDING_EDGE_TAGS_KEY
+    )
+
+    # 5) admin_approve_partner -> enqueues store:<slug>
+    redis_client.reset_memory_state()
+    await dropshipping_service.admin_approve_partner(db_session, profile.id, admin)
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    assert "store:b3-vis-shop" in await redis_client.smembers_strings(
+        storefront_revalidation.PENDING_EDGE_TAGS_KEY
+    )
+
+    # 6) update_admin_review -> enqueues store:<slug> and product:<slug>:<product_slug>
+    redis_client.reset_memory_state()
+    await review_service.update_admin_review(
+        db_session, rev.id, AdminReviewUpdate(is_published=False), actor=admin
+    )
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    tags = await redis_client.smembers_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY)
+    assert "store:b3-vis-shop" in tags
+    assert "product:b3-vis-shop:b3-reviewable-jacket" in tags
+
+    # 7) evaluate_auto_suspend_risk -> enqueues store:<slug>
+    srow = await db_session.get(DropshippingSettings, 1)
+    if srow is None:
+        srow = DropshippingSettings(
+            id=1,
+            auto_suspend_enabled=True,
+            auto_suspend_min_orders=5,
+            auto_suspend_max_rto_percent=50,
+        )
+        db_session.add(srow)
+    else:
+        srow.auto_suspend_enabled = True
+        srow.auto_suspend_min_orders = 5
+        srow.auto_suspend_max_rto_percent = 50
+    profile.delivered_count = 1
+    profile.returned_count = 9
+    await db_session.commit()
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+
+    redis_client.reset_memory_state()
+    auto_res = await dropship_admin_automation_service.evaluate_auto_suspend_risk(
+        db_session, actor=admin, dry_run=False
+    )
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    assert profile.id in auto_res.suspended_partner_ids
+    assert "store:b3-vis-shop" in await redis_client.smembers_strings(
+        storefront_revalidation.PENDING_EDGE_TAGS_KEY
+    )
+
+
+async def test_s3_public_store_routing_lightweight_zero_writes(
+    db_session: AsyncSession,
+) -> None:
+    from app.models.dropshipper_store import DropshipperStoreSlugRedirect
+    from app.models.storefront_domain import CustomDomainStatus, StorefrontCustomDomain
+
+    partner, _profile, store = await _seed_partner_and_store(
+        db_session,
+        slug="s3-routing-canonical",
+        email="s3-routing@example.com",
+    )
+    db_session.add(
+        DropshipperStoreSlugRedirect(
+            store_id=store.id,
+            slug="s3-routing-old",
+        )
+    )
+    db_session.add(
+        StorefrontCustomDomain(
+            store_id=store.id,
+            hostname="shop.s3example.com",
+            status=CustomDomainStatus.ACTIVE.value,
+            ssl_status="active",
+            is_primary=True,
+        )
+    )
+    await db_session.commit()
+
+    statements: list[str] = []
+    commits: list[bool] = []
+    sync_engine = db_session.get_bind()
+
+    def _on_sql(_conn, _cursor, statement, _params, _ctx, _many):
+        statements.append(statement.strip())
+
+    orig_commit = db_session.commit
+
+    async def _spy_commit():
+        commits.append(True)
+        return await orig_commit()
+
+    db_session.commit = _spy_commit  # type: ignore[method-assign]
+    event.listen(sync_engine, "before_cursor_execute", _on_sql)
+    try:
+        r_cur = await dropshipper_store_service.public_get_store_routing(
+            db_session, "s3-routing-canonical"
+        )
+        r_old = await dropshipper_store_service.public_get_store_routing(
+            db_session, "s3-routing-old"
+        )
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", _on_sql)
+        db_session.commit = orig_commit  # type: ignore[method-assign]
+
+    write_prefixes = ("INSERT", "UPDATE", "DELETE")
+    writes = [s for s in statements if s.upper().startswith(write_prefixes)]
+    assert writes == [], f"Unexpected writes on routing GET: {writes}"
+    assert commits == [], "Routing GET must never commit"
+    assert r_cur.canonical_slug == "s3-routing-canonical"
+    assert r_cur.redirect_slug is None
+    assert r_cur.primary_custom_domain == "shop.s3example.com"
+    assert r_cur.is_published is True
+    assert r_old.canonical_slug == "s3-routing-canonical"
+    assert r_old.redirect_slug == "s3-routing-canonical"
+    assert r_old.primary_custom_domain == "shop.s3example.com"
+    assert partner.id is not None
