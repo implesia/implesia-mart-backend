@@ -103,6 +103,7 @@ async def evaluate_store_premium_grace(
     )
 
     from app.services import storefront_domain_service as domain_svc
+    from app.services import storefront_revalidation
 
     if has_premium:
         restored = False
@@ -119,6 +120,8 @@ async def evaluate_store_premium_grace(
             restored = True
         store.premium_grace_ends_at = None
         store.premium_grace_reminded_day = None
+        if restored:
+            storefront_revalidation.mark_plan_changed(db, store_id=store.id, slug=store.slug)
         await db.flush()
         return {
             "action": "restored" if restored else "entitled",
@@ -135,6 +138,7 @@ async def evaluate_store_premium_grace(
     if grace_end is None:
         store.premium_grace_ends_at = ts + timedelta(days=GRACE_DAYS)
         store.premium_grace_reminded_day = 7
+        storefront_revalidation.mark_plan_changed(db, store_id=store.id, slug=store.slug)
         await db.flush()
         return {
             "action": "grace_started",
@@ -176,6 +180,7 @@ async def evaluate_store_premium_grace(
     suspended_domains = await domain_svc.suspend_store_custom_domains(db, store.id, now=ts)
     store.premium_grace_ends_at = None
     store.premium_grace_reminded_day = None
+    storefront_revalidation.mark_plan_changed(db, store_id=store.id, slug=store.slug)
     await db.flush()
     return {
         "action": "downgraded_to_free",
@@ -200,7 +205,6 @@ async def run_premium_grace_sweep(
     from sqlalchemy import exists, or_
 
     from app.models.storefront_domain import StorefrontCustomDomain
-    from app.services import dropship_subscription_service
 
     step = max(1, int(batch_size))
     has_domain = exists(
@@ -253,11 +257,12 @@ async def run_premium_grace_sweep(
                 counts[action] += 1
             if action in ("grace_started", "downgraded_to_free", "restored"):
                 changed_store_ids.append(store.id)
+        if changed_store_ids:
+            from app.services import storefront_revalidation
+
+            for sid in changed_store_ids:
+                storefront_revalidation.mark_plan_changed(db, store_id=sid)
         await db.commit()
-        for sid in changed_store_ids:
-            await dropship_subscription_service.invalidate_store_plan_features_cache(
-                db, store_id=sid
-            )
         if len(batch) < step:
             break
     return counts

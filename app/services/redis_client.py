@@ -64,6 +64,7 @@ class AsyncRedisClient:
         self._mem_chat_rate: dict[str, deque[float]] = {}
         self._mem_notify_throttle: dict[str, float] = {}
         self._mem_kv: dict[str, tuple[float, str]] = {}
+        self._mem_sets: dict[str, set[str]] = {}
 
     @property
     def is_redis_available(self) -> bool:
@@ -137,6 +138,7 @@ class AsyncRedisClient:
         self._mem_chat_rate.clear()
         self._mem_notify_throttle.clear()
         self._mem_kv.clear()
+        self._mem_sets.clear()
 
     def _prune_mem_tickets(self, now: float) -> None:
         expired = [k for k, (exp, _) in self._mem_tickets.items() if exp <= now]
@@ -475,6 +477,43 @@ class AsyncRedisClient:
     async def set_json(self, key: str, value: Any, *, ttl_seconds: int) -> None:
         serialized = json.dumps(value, separators=(",", ":"), default=str)
         await self.set_str(key, serialized, ttl_seconds=ttl_seconds)
+
+    async def sadd_strings(self, key: str, members: set[str] | list[str]) -> None:
+        clean = [m for m in members if m]
+        if not clean:
+            return
+        if self._connected and self._client is not None:
+            try:
+                await self._client.sadd(key, *clean)
+                return
+            except (RedisError, OSError) as exc:
+                self._warn_once(f"set_add_failed: {exc}")
+        self._mem_sets.setdefault(key, set()).update(clean)
+
+    async def smembers_strings(self, key: str) -> set[str]:
+        if self._connected and self._client is not None:
+            try:
+                raw = await self._client.smembers(key)
+                return {str(x) for x in raw}
+            except (RedisError, OSError) as exc:
+                self._warn_once(f"set_members_failed: {exc}")
+        return set(self._mem_sets.get(key, set()))
+
+    async def srem_strings(self, key: str, members: set[str] | list[str]) -> None:
+        clean = [m for m in members if m]
+        if not clean:
+            return
+        if self._connected and self._client is not None:
+            try:
+                await self._client.srem(key, *clean)
+                return
+            except (RedisError, OSError) as exc:
+                self._warn_once(f"set_rem_failed: {exc}")
+        bucket = self._mem_sets.get(key)
+        if bucket is not None:
+            bucket.difference_update(clean)
+            if not bucket:
+                self._mem_sets.pop(key, None)
 
     async def incr_with_ttl(self, key: str, *, ttl_seconds: int) -> int:
         if self._connected and self._client is not None:

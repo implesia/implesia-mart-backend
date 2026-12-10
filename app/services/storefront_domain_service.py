@@ -332,6 +332,9 @@ async def add_partner_domain(
         target_id=str(row.id),
         metadata={"store_id": str(store.id), "hostname": hostname, "is_apex": is_apex},
     )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
     await db.refresh(row)
     return _to_read(row)
@@ -372,6 +375,9 @@ async def check_partner_domain_now(
         target_id=str(row.id),
         metadata={"hostname": row.hostname, "status": row.status, "ssl_status": row.ssl_status},
     )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
     await db.refresh(row)
     return _to_read(row)
@@ -408,6 +414,9 @@ async def set_partner_primary_domain(
         target_id=str(row.id),
         metadata={"store_id": str(store.id), "hostname": row.hostname},
     )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
     await db.refresh(row)
     return _to_read(row)
@@ -455,6 +464,9 @@ async def remove_partner_domain(
         target_id=str(row.id),
         metadata={"store_id": str(store.id), "hostname": row.hostname},
     )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
     return {"removed": True}
 

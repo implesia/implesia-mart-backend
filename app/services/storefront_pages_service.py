@@ -176,6 +176,9 @@ async def create_custom_page(
             ],
         )
     )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
     await db.refresh(draft)
     return await engine_svc._load_version_detail(db, draft)
@@ -200,6 +203,9 @@ async def delete_custom_page(
         raise UnprocessableError("Built-in store pages cannot be deleted; disable them instead.")
 
     await db.delete(page)
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
     await db.refresh(draft)
     return await engine_svc._load_version_detail(db, draft)

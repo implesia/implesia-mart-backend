@@ -415,6 +415,9 @@ async def admin_update_plan(
         target_id=plan.id,
         metadata={"plan_slug": plan.slug, **data},
     )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_all_stores_plan_changed(db)
     await db.commit()
     await db.refresh(plan)
     await public_cache.invalidate_dropshipping_plans()
@@ -614,9 +617,11 @@ async def resolve_effective_plan(
                     notif_type="dropshipper_subscription",
                     url="/dropshipper/billing",
                 )
+                from app.services import storefront_revalidation
+
+                storefront_revalidation.mark_plan_changed(db, dropshipper_id=dropshipper_id)
                 await db.commit()
                 await db.refresh(sub)
-                await invalidate_store_plan_features_cache(db, dropshipper_id=dropshipper_id)
                 new_days = max(1, int(((new_end - now_dt).total_seconds() + 86399) // 86400))
                 return _finish(_to_plan_read(plan), _to_sub_read(sub), False, new_days)
             except IntegrityError:
@@ -670,15 +675,21 @@ async def resolve_effective_plan(
                 reason="Soft downgrade to Starter after grace period",
                 metadata={"from_plan_slug": plan.slug, "to_plan_slug": starter.slug},
             )
+    if prev_status != sub.status:
+        from app.services import storefront_revalidation
+
+        storefront_revalidation.mark_plan_changed(db, dropshipper_id=dropshipper_id)
     await db.commit()
     await db.refresh(sub)
-    if prev_status != sub.status:
-        await invalidate_store_plan_features_cache(db, dropshipper_id=dropshipper_id)
 
     if in_grace:
         return _finish(_to_plan_read(plan), _to_sub_read(sub), True, 0)
 
-    hold_active = bool(sub.order_hold_active) and not settings.launch_free_mode
+    hold_active = (
+        bool(sub.order_hold_active)
+        and not settings.launch_free_mode
+        and settings.subscription_expiry_policy == "hold_new_orders"
+    )
     return _finish(
         _to_plan_read(starter),
         _to_sub_read(sub),
@@ -698,6 +709,8 @@ class CachedStorePlanFeatures(BaseModel):
     allow_capi_and_gtm: bool
     allow_custom_domain: bool
     allow_incomplete_recovery: bool
+    allow_multi_page_templates: bool = False
+    max_custom_pages: int = 0
     max_external_products: int | None
     order_hold_active: bool
     in_grace_period: bool
@@ -924,7 +937,11 @@ async def resolve_effective_plan_readonly(
         return _finish(await _starter_read(), None, False, None)
 
     plan = sub.plan
-    hold_active = bool(sub.order_hold_active) and not bool(settings_row.launch_free_mode)
+    hold_active = (
+        bool(sub.order_hold_active)
+        and not bool(settings_row.launch_free_mode)
+        and settings_row.subscription_expiry_policy == "hold_new_orders"
+    )
     renewal_price = _plan_price(plan, sub.billing_cycle)
     if (renewal_price <= 0 and plan.slug == "starter") or sub.current_period_end is None:
         return _finish(
@@ -994,6 +1011,7 @@ async def get_cached_store_plan_features(
                 pass
 
     eff = await resolve_effective_plan_readonly(db, dropshipper_id, now=now)
+    is_business = eff.launch_free_active or (eff.plan.slug or "").lower() == "business"
     features = CachedStorePlanFeatures(
         plan_slug=eff.plan.slug,
         allow_landing_funnel=eff.plan.allow_landing_funnel,
@@ -1001,6 +1019,8 @@ async def get_cached_store_plan_features(
         allow_capi_and_gtm=eff.plan.allow_capi_and_gtm,
         allow_custom_domain=eff.plan.allow_custom_domain,
         allow_incomplete_recovery=eff.plan.allow_incomplete_recovery,
+        allow_multi_page_templates=bool(eff.plan.allow_multi_page_templates or is_business),
+        max_custom_pages=max(0, int(eff.plan.max_custom_pages or (10 if is_business else 0))),
         max_external_products=eff.plan.max_external_products,
         order_hold_active=eff.order_hold_active,
         in_grace_period=eff.in_grace_period,
@@ -1116,7 +1136,9 @@ async def _activate_subscription(
             reason="Subscription renewed or payment approved",
         )
     await db.flush()
-    await invalidate_store_plan_features_cache(db, dropshipper_id=dropshipper_id)
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_plan_changed(db, dropshipper_id=dropshipper_id)
     return sub, event_type, period_start, period_end
 
 

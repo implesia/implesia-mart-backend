@@ -636,6 +636,7 @@ async def update_my_store(
 ) -> DropshipperStoreRead:
     store = await _get_or_provision_store_row(db, user)
     profile = await _load_profile_for_user(db, user)
+    old_slug_for_reval: str | None = None
 
     if payload.slug is not None and payload.slug != store.slug:
         from datetime import timedelta
@@ -664,6 +665,7 @@ async def update_my_store(
                 code="slug_already_taken",
             )
         old_slug = store.slug
+        old_slug_for_reval = old_slug
         # Remove any prior redirect for the new slug owned by this store to prevent loops.
         await db.execute(
             delete(DropshipperStoreSlugRedirect).where(
@@ -768,6 +770,14 @@ async def update_my_store(
                 metadata={"store_id": str(store.id), "slug": store.slug},
             )
 
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(
+        db,
+        store_id=store.id,
+        slug=store.slug,
+        old_slugs=(old_slug_for_reval,) if old_slug_for_reval else (),
+    )
     await db.commit()
     await db.refresh(store)
     readiness = await evaluate_publish_readiness(db, store, profile)
@@ -824,6 +834,9 @@ async def update_my_store_seo_tracking(
         token_val = data["meta_capi_token"]
         store.meta_capi_token = token_val if token_val else None
 
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
     await db.refresh(store)
     return _store_to_read(store)
@@ -950,6 +963,9 @@ async def import_my_store_products(
                 )
             )
 
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
     return await list_my_store_products(db, user)
 
@@ -990,6 +1006,11 @@ async def update_my_store_product(
     if "sort_order" in data and data["sort_order"] is not None:
         sp.sort_order = int(data["sort_order"])
 
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(
+        db, store_id=store.id, slug=store.slug, product_slugs=(product.slug,)
+    )
     await db.commit()
     await db.refresh(sp)
     return _store_product_to_read(sp, product)
@@ -1012,6 +1033,9 @@ async def delete_my_store_product(
     if sp is None:
         raise NotFoundError("Store product not found")
     await db.delete(sp)
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
 
 

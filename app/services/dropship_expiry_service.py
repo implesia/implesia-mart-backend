@@ -34,6 +34,7 @@ from app.services import (
     email_service,
     notification_service,
     push_service,
+    storefront_revalidation,
     telegram_notify,
 )
 from app.services.realtime_hub import realtime_hub
@@ -395,6 +396,7 @@ async def evaluate_subscription_lifecycle(
     # 3. Past grace period
     if sub.status != SubscriptionStatus.EXPIRED.value:
         sub.status = SubscriptionStatus.EXPIRED.value
+        storefront_revalidation.mark_plan_changed(db, dropshipper_id=sub.dropshipper_id)
 
     if (
         settings_row.subscription_expiry_policy == "hold_new_orders"
@@ -403,6 +405,7 @@ async def evaluate_subscription_lifecycle(
     ):
         sub.order_hold_active = True
         sub.order_hold_started_at = now_dt
+        storefront_revalidation.mark_plan_changed(db, dropshipper_id=sub.dropshipper_id)
         await record_account_event(
             db,
             dropshipper_id=sub.dropshipper_id,
@@ -470,6 +473,9 @@ async def release_order_hold_if_active(
     sub.warned_expired_at = None
     sub.warned_grace_last_day_at = None
     if was_held:
+        from app.services import storefront_revalidation
+
+        storefront_revalidation.mark_plan_changed(db, dropshipper_id=sub.dropshipper_id)
         await record_account_event(
             db,
             dropshipper_id=sub.dropshipper_id,
@@ -601,11 +607,12 @@ async def run_plan_expiry_reminders_job(
                 totals[k] += res[k]
             if sub.status != prev_status or res["expired_notices"] > 0 or res["holds_started"] > 0:
                 changed_partner_ids.append(sub.dropshipper_id)
+        if changed_partner_ids:
+            from app.services import storefront_revalidation
+
+            for uid in changed_partner_ids:
+                storefront_revalidation.mark_plan_changed(db, dropshipper_id=uid)
         await db.commit()
-        for uid in changed_partner_ids:
-            await dropship_subscription_service.invalidate_store_plan_features_cache(
-                db, dropshipper_id=uid
-            )
         if len(batch) < step:
             break
 

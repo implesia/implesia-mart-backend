@@ -1,0 +1,414 @@
+"""After-commit cache invalidation & batched Cloudflare Workers Cache tag revalidation (B3, C1–C4).
+
+Design:
+- Writers call `mark_store_changed(...)`, `mark_plan_changed(...)`, or
+  `mark_all_stores_plan_changed(...)` inside the active DB transaction. These ONLY record
+  pending items in `db.sync_session.info`.
+- A SQLAlchemy `after_commit` listener fires ONLY after the transaction commits (never before,
+  never on rollback). It schedules an async task (retained in `_BACKGROUND_TASKS` so it is never
+  garbage-collected) that:
+  1. Deletes `store_plan_features:{store_id}` (or all `store_plan_features:*`) from Redis.
+  2. Enqueues edge tags (`store:<slug>`, `product:<slug>:<product_slug>`) into the Redis set
+     `edge:revalidate:pending`.
+- A background flusher runs every `EDGE_REVALIDATE_FLUSH_SECONDS` (default 30s) in a single worker
+  under a Redis distributed lock (`SET NX EX`), pops up to 100 tags per request, signs them with
+  HMAC-SHA256 (`FRONTEND_REVALIDATE_SECRET`), and POSTs to `FRONTEND_REVALIDATE_URL`.
+  On failure it retries with backoff and leaves tags in `edge:revalidate:pending`.
+
+Redis fallback note (C4):
+  When Redis is unavailable, `redis_client` falls back to per-process in-memory storage.
+  In that degraded mode, invalidations reach only the current worker process and the 60s
+  `store_plan_features` TTL bounds cross-worker staleness.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import time
+import uuid
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+from sqlalchemy import event, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.logging import get_logger
+from app.services.redis_client import redis_client
+
+logger = get_logger("storefront_revalidation")
+
+PENDING_EDGE_TAGS_KEY = "edge:revalidate:pending"
+FLUSH_LOCK_NAME = "edge_revalidate_flush"
+MAX_TAGS_PER_REQUEST = 100
+_INFO_KEY = "_storefront_invalidation_pending"
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+_HOOKS_REGISTERED = False
+
+
+@dataclass
+class _PendingInvalidation:
+    plan_store_ids: set[uuid.UUID] = field(default_factory=set)
+    plan_dropshipper_ids: set[uuid.UUID] = field(default_factory=set)
+    invalidate_all_plans: bool = False
+    store_ids_for_tags: set[uuid.UUID] = field(default_factory=set)
+    dropshipper_ids_for_tags: set[uuid.UUID] = field(default_factory=set)
+    tags: set[str] = field(default_factory=set)
+    revalidate_all_stores: bool = False
+    async_engine: Any = None
+
+
+def _get_pending(db: AsyncSession) -> _PendingInvalidation:
+    ensure_session_hooks()
+    info = db.sync_session.info
+    pending = info.get(_INFO_KEY)
+    if not isinstance(pending, _PendingInvalidation):
+        pending = _PendingInvalidation()
+        info[_INFO_KEY] = pending
+    if pending.async_engine is None:
+        bind = getattr(db, "bind", None)
+        if bind is not None:
+            raw = getattr(bind, "engine", bind)
+            from sqlalchemy.ext.asyncio import AsyncEngine
+
+            pending.async_engine = raw if isinstance(raw, AsyncEngine) else AsyncEngine(raw)
+    return pending
+
+
+def mark_store_changed(
+    db: AsyncSession,
+    *,
+    store_id: uuid.UUID | None = None,
+    dropshipper_id: uuid.UUID | None = None,
+    slug: str | None = None,
+    product_slugs: Iterable[str] = (),
+    old_slugs: Iterable[str] = (),
+    invalidate_plan_cache: bool = False,
+) -> None:
+    """Record storefront changes in `db.info` to invalidate/revalidate strictly after commit."""
+    pending = _get_pending(db)
+    clean_slug = (slug or "").strip().lower()
+    if clean_slug:
+        pending.tags.add(f"store:{clean_slug}")
+        for pslug in product_slugs:
+            clean_p = (pslug or "").strip()
+            if clean_p:
+                pending.tags.add(f"product:{clean_slug}:{clean_p}")
+    for old_s in old_slugs:
+        clean_old = (old_s or "").strip().lower()
+        if clean_old:
+            pending.tags.add(f"store:{clean_old}")
+    if store_id is not None:
+        if not clean_slug:
+            pending.store_ids_for_tags.add(store_id)
+        if invalidate_plan_cache:
+            pending.plan_store_ids.add(store_id)
+    if dropshipper_id is not None:
+        if not clean_slug and store_id is None:
+            pending.dropshipper_ids_for_tags.add(dropshipper_id)
+        if invalidate_plan_cache:
+            pending.plan_dropshipper_ids.add(dropshipper_id)
+
+
+def mark_plan_changed(
+    db: AsyncSession,
+    *,
+    store_id: uuid.UUID | None = None,
+    dropshipper_id: uuid.UUID | None = None,
+    slug: str | None = None,
+) -> None:
+    """Record plan/hold/grace changes in `db.info` for after-commit Redis DEL + edge tag enqueue."""
+    mark_store_changed(
+        db,
+        store_id=store_id,
+        dropshipper_id=dropshipper_id,
+        slug=slug,
+        invalidate_plan_cache=True,
+    )
+
+
+def mark_all_stores_plan_changed(db: AsyncSession) -> None:
+    """Record global plan/settings change to invalidate all `store_plan_features:*` after commit."""
+    pending = _get_pending(db)
+    pending.invalidate_all_plans = True
+    pending.revalidate_all_stores = True
+
+
+async def mark_stores_listing_master_product(
+    db: AsyncSession,
+    *,
+    product_id: uuid.UUID,
+    product_slug: str | None = None,
+    batch_size: int = 500,
+) -> int:
+    """Tag every published store listing `product_id` in batches (after-commit) (B3)."""
+    from app.models.dropshipper_store import DropshipperStore, DropshipperStoreProduct
+
+    step = max(1, int(batch_size))
+    last_id: uuid.UUID | None = None
+    tagged = 0
+    while True:
+        stmt = (
+            select(DropshipperStore.id, DropshipperStore.slug)
+            .join(DropshipperStoreProduct, DropshipperStoreProduct.store_id == DropshipperStore.id)
+            .where(
+                DropshipperStoreProduct.product_id == product_id,
+                DropshipperStore.is_published.is_(True),
+            )
+            .order_by(DropshipperStore.id.asc())
+            .limit(step)
+        )
+        if last_id is not None:
+            stmt = stmt.where(DropshipperStore.id > last_id)
+        rows = (await db.execute(stmt)).all()
+        if not rows:
+            break
+        for sid, sslug in rows:
+            last_id = sid
+            mark_store_changed(
+                db,
+                store_id=sid,
+                slug=str(sslug),
+                product_slugs=(product_slug,) if product_slug else (),
+            )
+            tagged += 1
+        if len(rows) < step:
+            break
+    return tagged
+
+
+async def _resolve_and_apply_pending(pending: _PendingInvalidation) -> None:
+    """Execute Redis plan-cache DELs and edge-tag SADD strictly after DB commit."""
+    from app.db.session import SessionLocal
+    from app.models.dropshipper_store import DropshipperStore
+
+    try:
+        store_ids_to_del = set(pending.plan_store_ids)
+        tags = set(pending.tags)
+
+        need_lookup = bool(
+            pending.plan_dropshipper_ids
+            or pending.store_ids_for_tags
+            or pending.dropshipper_ids_for_tags
+            or pending.revalidate_all_stores
+        )
+        if need_lookup:
+            try:
+                session_ctx = (
+                    AsyncSession(bind=pending.async_engine, expire_on_commit=False)
+                    if pending.async_engine is not None
+                    else SessionLocal()
+                )
+                async with session_ctx as ro_db:
+                    if pending.revalidate_all_stores:
+                        last_id: uuid.UUID | None = None
+                        while True:
+                            stmt = (
+                                select(DropshipperStore.id, DropshipperStore.slug)
+                                .where(DropshipperStore.is_published.is_(True))
+                                .order_by(DropshipperStore.id.asc())
+                                .limit(500)
+                            )
+                            if last_id is not None:
+                                stmt = stmt.where(DropshipperStore.id > last_id)
+                            rows = (await ro_db.execute(stmt)).all()
+                            if not rows:
+                                break
+                            for sid, sslug in rows:
+                                last_id = sid
+                                if sslug:
+                                    tags.add(f"store:{str(sslug).strip().lower()}")
+                            if len(rows) < 500:
+                                break
+                    else:
+                        if pending.plan_dropshipper_ids or pending.dropshipper_ids_for_tags:
+                            uids = pending.plan_dropshipper_ids | pending.dropshipper_ids_for_tags
+                            uid_rows = (
+                                await ro_db.execute(
+                                    select(
+                                        DropshipperStore.id,
+                                        DropshipperStore.dropshipper_id,
+                                        DropshipperStore.slug,
+                                    ).where(DropshipperStore.dropshipper_id.in_(uids))
+                                )
+                            ).all()
+                            for sid, uid, sslug in uid_rows:
+                                if uid in pending.plan_dropshipper_ids:
+                                    store_ids_to_del.add(sid)
+                                if uid in pending.dropshipper_ids_for_tags and sslug:
+                                    tags.add(f"store:{str(sslug).strip().lower()}")
+                        if pending.store_ids_for_tags:
+                            slug_rows = (
+                                await ro_db.execute(
+                                    select(DropshipperStore.slug).where(
+                                        DropshipperStore.id.in_(pending.store_ids_for_tags)
+                                    )
+                                )
+                            ).all()
+                            for (sslug,) in slug_rows:
+                                if sslug:
+                                    tags.add(f"store:{str(sslug).strip().lower()}")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "storefront_invalidation_lookup_failed", error_type=type(exc).__name__
+                )
+
+        if pending.invalidate_all_plans:
+            await redis_client.delete_prefix("store_plan_features:")
+        else:
+            for sid in store_ids_to_del:
+                await redis_client.delete_key(f"store_plan_features:{sid}")
+
+        if tags:
+            await redis_client.sadd_strings(PENDING_EDGE_TAGS_KEY, tags)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("storefront_invalidation_apply_failed", error_type=type(exc).__name__)
+
+
+def _schedule_pending(pending: _PendingInvalidation) -> None:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(_resolve_and_apply_pending(pending))
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+
+
+async def drain_pending_invalidation_tasks() -> None:
+    """Await all scheduled after-commit invalidation tasks (primarily for deterministic tests)."""
+    while _BACKGROUND_TASKS:
+        tasks = list(_BACKGROUND_TASKS)
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def _on_after_commit(session: Session) -> None:
+    pending = session.info.pop(_INFO_KEY, None)
+    if isinstance(pending, _PendingInvalidation):
+        _schedule_pending(pending)
+
+
+def _on_after_rollback(session: Session) -> None:
+    session.info.pop(_INFO_KEY, None)
+
+
+def ensure_session_hooks() -> None:
+    global _HOOKS_REGISTERED
+    if _HOOKS_REGISTERED:
+        return
+    event.listen(Session, "after_commit", _on_after_commit)
+    event.listen(Session, "after_rollback", _on_after_rollback)
+    _HOOKS_REGISTERED = True
+
+
+def sign_revalidate_payload(secret: str, timestamp: str, raw_body: str) -> str:
+    return hmac.new(
+        secret.encode("utf-8"),
+        f"{timestamp}.{raw_body}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+async def flush_pending_edge_revalidations(
+    *,
+    http_client: httpx.AsyncClient | None = None,
+    max_retries: int = 2,
+) -> dict[str, int]:
+    """Single-worker Redis-locked flusher sending <=100 signed tags per POST to frontend."""
+    url = settings.frontend_revalidate_url.strip()
+    secret = settings.frontend_revalidate_secret.get_secret_value().strip()
+    if not url or not secret:
+        logger.debug("edge_revalidate_skipped_unconfigured")
+        return {"configured": 0, "sent": 0, "batches": 0, "failed": 0}
+
+    lock_ttl = max(10, int(settings.edge_revalidate_flush_seconds) - 2)
+    lock_token, _skip_reason = await redis_client.acquire_job_lock(
+        FLUSH_LOCK_NAME, ttl_seconds=lock_ttl
+    )
+    if lock_token is None:
+        return {"configured": 1, "locked": 0, "sent": 0, "batches": 0, "failed": 0}
+
+    sent = 0
+    batches = 0
+    failed = 0
+    try:
+        all_tags = sorted(await redis_client.smembers_strings(PENDING_EDGE_TAGS_KEY))
+        if not all_tags:
+            return {"configured": 1, "locked": 1, "sent": 0, "batches": 0, "failed": 0}
+
+        owns_client = http_client is None
+        client = http_client or httpx.AsyncClient(timeout=10.0)
+        try:
+            for offset in range(0, len(all_tags), MAX_TAGS_PER_REQUEST):
+                chunk = all_tags[offset : offset + MAX_TAGS_PER_REQUEST]
+                raw_body = json.dumps({"tags": chunk}, separators=(",", ":"))
+                ok = False
+                for attempt in range(max_retries + 1):
+                    ts = str(int(time.time()))
+                    sig = sign_revalidate_payload(secret, ts, raw_body)
+                    try:
+                        resp = await client.post(
+                            url,
+                            content=raw_body.encode("utf-8"),
+                            headers={
+                                "Content-Type": "application/json",
+                                "X-Revalidate-Timestamp": ts,
+                                "X-Revalidate-Signature": sig,
+                            },
+                        )
+                        if 200 <= resp.status_code < 300:
+                            ok = True
+                            break
+                        logger.warning(
+                            "edge_revalidate_http_error",
+                            status_code=resp.status_code,
+                            attempt=attempt,
+                            tag_count=len(chunk),
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning(
+                            "edge_revalidate_request_error",
+                            error_type=type(exc).__name__,
+                            attempt=attempt,
+                            tag_count=len(chunk),
+                        )
+                    if attempt < max_retries:
+                        await asyncio.sleep(0.5 * (2**attempt))
+
+                if ok:
+                    await redis_client.srem_strings(PENDING_EDGE_TAGS_KEY, chunk)
+                    sent += len(chunk)
+                    batches += 1
+                else:
+                    failed += len(chunk)
+        finally:
+            if owns_client:
+                await client.aclose()
+    finally:
+        await redis_client.release_job_lock(FLUSH_LOCK_NAME, lock_token)
+
+    return {"configured": 1, "locked": 1, "sent": sent, "batches": batches, "failed": failed}
+
+
+async def run_revalidation_flusher_loop(stop_event: asyncio.Event) -> None:
+    """Lifespan background loop flushing pending edge revalidation tags every 30s."""
+    interval = max(5, int(settings.edge_revalidate_flush_seconds))
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval)
+            break
+        except TimeoutError:
+            pass
+        try:
+            await flush_pending_edge_revalidations()
+        except Exception as exc:  # noqa: BLE001
+            logger.error("edge_revalidate_loop_error", error_type=type(exc).__name__)
+
+
+ensure_session_hooks()

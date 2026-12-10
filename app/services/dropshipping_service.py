@@ -451,6 +451,15 @@ async def update_settings(
             target_id="1",
             metadata=changes,
         )
+        plan_affecting = bool(
+            launch_changed
+            or "subscription_grace_days" in changes
+            or "subscription_expiry_policy" in changes
+        )
+        if plan_affecting:
+            from app.services import storefront_revalidation
+
+            storefront_revalidation.mark_all_stores_plan_changed(db)
         await db.commit()
         await db.refresh(row)
         await public_cache.invalidate_dropshipping_settings()
