@@ -1055,10 +1055,11 @@ async def public_get_store_routing(
     db: AsyncSession,
     slug: str,
 ) -> PublicStoreRoutingRead:
-    """Lightweight read-only routing lookup for proxy.ts (S3).
+    """Lightweight read-only routing lookup for proxy.ts (S3/F2).
 
-    Returns only canonical_slug, optional redirect_slug (for renamed slugs),
-    primary_custom_domain, and is_published. Zero writes, no commit, no plan/product queries.
+    Only reveals live stores (store.is_published=True AND partner APPROVED/not suspended).
+    Unpublished, suspended, unknown, and old slugs of non-live stores all raise identical 404.
+    Zero writes, no commit, no plan/product queries.
     """
     from app.models.storefront_domain import CustomDomainStatus, StorefrontCustomDomain
     from app.schemas.dropshipper_store import PublicStoreRoutingRead
@@ -1069,76 +1070,66 @@ async def public_get_store_routing(
 
     row = (
         await db.execute(
-            select(
-                DropshipperStore.id,
-                DropshipperStore.slug,
-                DropshipperStore.is_published,
-                DropshipperProfile.status,
-            )
+            select(DropshipperStore.id, DropshipperStore.slug)
             .join(DropshipperProfile, DropshipperProfile.id == DropshipperStore.profile_id)
-            .where(DropshipperStore.slug == norm)
+            .where(
+                DropshipperStore.slug == norm,
+                DropshipperStore.is_published.is_(True),
+                DropshipperProfile.status == DropshipperStatus.APPROVED.value,
+            )
         )
     ).one_or_none()
 
     if row is not None:
-        store_id, canonical_slug, is_pub, prof_status = row
-        live = bool(is_pub) and prof_status == DropshipperStatus.APPROVED.value
-        primary_domain: str | None = None
-        if live:
-            primary_domain = await db.scalar(
-                select(StorefrontCustomDomain.hostname)
-                .where(
-                    StorefrontCustomDomain.store_id == store_id,
-                    StorefrontCustomDomain.status == CustomDomainStatus.ACTIVE.value,
-                    StorefrontCustomDomain.is_primary.is_(True),
-                )
-                .limit(1)
-            )
-        return PublicStoreRoutingRead(
-            slug=norm,
-            canonical_slug=str(canonical_slug),
-            redirect_slug=None,
-            primary_custom_domain=str(primary_domain) if primary_domain else None,
-            is_published=live,
-        )
-
-    redir_row = (
-        await db.execute(
-            select(
-                DropshipperStore.id,
-                DropshipperStore.slug,
-                DropshipperStore.is_published,
-                DropshipperProfile.status,
-            )
-            .select_from(DropshipperStoreSlugRedirect)
-            .join(DropshipperStore, DropshipperStore.id == DropshipperStoreSlugRedirect.store_id)
-            .join(DropshipperProfile, DropshipperProfile.id == DropshipperStore.profile_id)
-            .where(DropshipperStoreSlugRedirect.slug == norm)
-        )
-    ).one_or_none()
-    if redir_row is None:
-        raise NotFoundError("Store not found")
-
-    r_store_id, r_slug, r_pub, r_status = redir_row
-    r_live = bool(r_pub) and r_status == DropshipperStatus.APPROVED.value
-    r_canonical = str(r_slug)
-    r_domain: str | None = None
-    if r_live:
-        r_domain = await db.scalar(
+        store_id, canonical_slug = row
+        primary_domain = await db.scalar(
             select(StorefrontCustomDomain.hostname)
             .where(
-                StorefrontCustomDomain.store_id == r_store_id,
+                StorefrontCustomDomain.store_id == store_id,
                 StorefrontCustomDomain.status == CustomDomainStatus.ACTIVE.value,
                 StorefrontCustomDomain.is_primary.is_(True),
             )
             .limit(1)
         )
+        return PublicStoreRoutingRead(
+            slug=norm,
+            canonical_slug=str(canonical_slug),
+            redirect_slug=None,
+            primary_custom_domain=str(primary_domain) if primary_domain else None,
+        )
+
+    redir_row = (
+        await db.execute(
+            select(DropshipperStore.id, DropshipperStore.slug)
+            .select_from(DropshipperStoreSlugRedirect)
+            .join(DropshipperStore, DropshipperStore.id == DropshipperStoreSlugRedirect.store_id)
+            .join(DropshipperProfile, DropshipperProfile.id == DropshipperStore.profile_id)
+            .where(
+                DropshipperStoreSlugRedirect.slug == norm,
+                DropshipperStore.is_published.is_(True),
+                DropshipperProfile.status == DropshipperStatus.APPROVED.value,
+            )
+        )
+    ).one_or_none()
+    if redir_row is None:
+        raise NotFoundError("Store not found")
+
+    r_store_id, r_slug = redir_row
+    r_canonical = str(r_slug)
+    r_domain = await db.scalar(
+        select(StorefrontCustomDomain.hostname)
+        .where(
+            StorefrontCustomDomain.store_id == r_store_id,
+            StorefrontCustomDomain.status == CustomDomainStatus.ACTIVE.value,
+            StorefrontCustomDomain.is_primary.is_(True),
+        )
+        .limit(1)
+    )
     return PublicStoreRoutingRead(
         slug=norm,
         canonical_slug=r_canonical,
         redirect_slug=r_canonical if r_canonical != norm else None,
         primary_custom_domain=str(r_domain) if r_domain else None,
-        is_published=r_live,
     )
 
 

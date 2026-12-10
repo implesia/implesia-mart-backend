@@ -736,13 +736,12 @@ class PublicStoreReviewListResponse(BaseModel):
 
 
 class PublicStoreRoutingRead(BaseModel):
-    """Lightweight public routing payload for edge proxy redirects (S3)."""
+    """Lightweight public routing payload for live stores only (F2/S3)."""
 
     slug: str
     canonical_slug: str
     redirect_slug: str | None = None
     primary_custom_domain: str | None = None
-    is_published: bool = False
 
 
 class PublicStoreOrderItemInput(BaseModel):

@@ -1130,8 +1130,108 @@ async def test_s3_public_store_routing_lightweight_zero_writes(
     assert r_cur.canonical_slug == "s3-routing-canonical"
     assert r_cur.redirect_slug is None
     assert r_cur.primary_custom_domain == "shop.s3example.com"
-    assert r_cur.is_published is True
+    assert not hasattr(r_cur, "is_published")
     assert r_old.canonical_slug == "s3-routing-canonical"
     assert r_old.redirect_slug == "s3-routing-canonical"
     assert r_old.primary_custom_domain == "shop.s3example.com"
     assert partner.id is not None
+
+    # F2: unpublished, suspended, unknown, and old-slug-of-unpublished all raise identical 404
+    from app.core.exceptions import NotFoundError
+
+    with pytest.raises(NotFoundError) as exc_unknown:
+        await dropshipper_store_service.public_get_store_routing(db_session, "no-such-slug-xyz")
+
+    store.is_published = False
+    await db_session.commit()
+    with pytest.raises(NotFoundError) as exc_unpub:
+        await dropshipper_store_service.public_get_store_routing(db_session, "s3-routing-canonical")
+    with pytest.raises(NotFoundError) as exc_old_unpub:
+        await dropshipper_store_service.public_get_store_routing(db_session, "s3-routing-old")
+
+    store.is_published = True
+    _profile.status = DropshipperStatus.SUSPENDED.value
+    await db_session.commit()
+    with pytest.raises(NotFoundError) as exc_susp:
+        await dropshipper_store_service.public_get_store_routing(db_session, "s3-routing-canonical")
+
+    assert exc_unknown.value.message == exc_unpub.value.message
+    assert exc_unknown.value.message == exc_old_unpub.value.message
+    assert exc_unknown.value.message == exc_susp.value.message
+
+
+async def test_f1_overlong_tag_hashing_and_4xx_dead_letter_and_f3_clamp(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import hashlib
+    import json
+
+    import httpx
+    from pydantic import SecretStr, ValidationError
+
+    from app.core.config import Settings, settings
+    from app.services import storefront_revalidation
+
+    # F1: 249-char product tag -> hashed deterministically to <=200 chars
+    long_store = "s" * 80
+    long_product = "p" * 160
+    tag = storefront_revalidation.build_product_tag(long_store, long_product)
+    expected_digest = hashlib.sha1(long_product.encode("utf-8")).hexdigest()[:16]
+    assert len(tag) <= 200
+    assert tag == f"product:{long_store}:h:{expected_digest}"
+
+    # Short product tag stays verbatim
+    assert storefront_revalidation.build_product_tag("demo-shop", "heater-1") == (
+        "product:demo-shop:heater-1"
+    )
+
+    # F3: Settings rejects >100 max tags per cycle
+    with pytest.raises(ValidationError):
+        Settings(edge_revalidate_max_tags_per_cycle=101)
+
+    # F1: 4xx response moves chunk to dead-letter without retrying, allowing queue to move on
+    redis_client.reset_memory_state()
+    secret = "test-revalidate-hmac-secret-32chars"
+    monkeypatch.setattr(
+        settings, "frontend_revalidate_url", "https://example.test/api/internal/revalidate"
+    )
+    monkeypatch.setattr(settings, "frontend_revalidate_secret", SecretStr(secret))
+
+    await redis_client.sadd_strings(
+        storefront_revalidation.PENDING_EDGE_TAGS_KEY, ["store:bad-chunk"]
+    )
+    attempts = 0
+
+    def _400_handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(400, json={"error": "invalid"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_400_handler)) as client:
+        dl_res = await storefront_revalidation.flush_pending_edge_revalidations(
+            http_client=client, max_retries=2
+        )
+    assert attempts == 1, "4xx must never be retried"
+    assert dl_res["dead_lettered"] == 1
+    assert dl_res["failed"] == 0
+    assert (
+        await redis_client.smembers_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY) == set()
+    )
+    assert await redis_client.smembers_strings(
+        storefront_revalidation.DEAD_LETTER_EDGE_TAGS_KEY
+    ) == {"store:bad-chunk"}
+
+    # F3: runtime cycle cap clamps even if caller passes >100
+    tags_120 = [f"store:clamp-{i:03d}" for i in range(120)]
+    await redis_client.sadd_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY, tags_120)
+
+    def _ok_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(200, json={"revalidated": len(body["tags"]), "tags": body["tags"]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_ok_handler)) as client:
+        clamp_res = await storefront_revalidation.flush_pending_edge_revalidations(
+            http_client=client, max_retries=0, max_tags_per_cycle=150
+        )
+    assert clamp_res["sent"] == 100
+    assert clamp_res["remaining"] == 20
