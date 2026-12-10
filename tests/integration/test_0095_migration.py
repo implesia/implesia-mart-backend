@@ -17,8 +17,14 @@ MIGRATION = (
     Path(__file__).parents[2] / "alembic" / "versions" / "0095_order_telegram_notified_at.py"
 )
 STAMP = datetime(2024, 6, 1, 9, 0, tzinfo=UTC)
-# Head also indexes (phone, created_at). 0095 must leave both in place.
-_CREATED_AT_INDEXES = ["ix_orders_created_at", "ix_orders_phone_created_at"]
+# Head also indexes (phone, created_at) and dropshipper created_at composites (0151).
+# 0095 must leave all of them in place.
+_CREATED_AT_INDEXES = [
+    "ix_orders_created_at",
+    "ix_orders_dropshipper_id_created_at_desc",
+    "ix_orders_dropshipper_id_origin_created_at",
+    "ix_orders_phone_created_at",
+]
 
 
 def _migration():  # type: ignore[no-untyped-def]

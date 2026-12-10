@@ -62,6 +62,15 @@ async def list_external_products(
     )
 
 
+@router.get("/external-products/{product_id}", response_model=ExternalProductRead)
+async def get_external_product(
+    product_id: uuid.UUID,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> ExternalProductRead:
+    return await dropshipper_hybrid_service.get_external_product(db, user, product_id)
+
+
 @router.post(
     "/external-products",
     response_model=ExternalProductRead,

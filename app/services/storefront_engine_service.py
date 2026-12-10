@@ -943,6 +943,9 @@ async def publish_draft(
             if stale.id != store.published_version_id:
                 await db.delete(stale)
 
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
     return await _load_version_detail(db, draft)
 
@@ -1108,13 +1111,21 @@ async def get_public_published_version(
             .order_by(StorePage.sort_order.asc(), StorePage.page_key.asc())
         )
     ).all()
-    ent = await resolve_storefront_entitlements(db, store.dropshipper_id)
+    plan_feats = await dropship_subscription_service.get_cached_store_plan_features(
+        db, store.id, store.dropshipper_id
+    )
     now_utc = datetime.now(UTC)
     grace_end = store.premium_grace_ends_at
     if grace_end is not None and grace_end.tzinfo is None:
         grace_end = grace_end.replace(tzinfo=UTC)
     in_grace = bool(grace_end is not None and now_utc < grace_end)
-    allow_custom = bool(ent.allow_multi_page_templates or ent.max_custom_pages > 0 or in_grace)
+    allow_custom = bool(
+        plan_feats.allow_multi_page_templates
+        or plan_feats.max_custom_pages > 0
+        or plan_feats.launch_free_active
+        or plan_feats.plan_slug == "business"
+        or in_grace
+    )
     visible_pages = [p for p in pages if allow_custom or p.page_type != StorePageType.CUSTOM.value]
     return PublicStoreVersionRead(
         version_number=version.version_number,

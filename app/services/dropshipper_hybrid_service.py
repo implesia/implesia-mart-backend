@@ -201,6 +201,44 @@ async def list_external_products(
     )
 
 
+async def get_external_product(
+    db: AsyncSession,
+    user: User,
+    product_id: uuid.UUID,
+) -> ExternalProductRead:
+    """Fetch a single partner-owned external product by ID (A3 — works past page 1)."""
+    from app.services import dropship_subscription_service
+
+    row = await db.scalar(
+        select(DropshipperExternalProduct).where(
+            DropshipperExternalProduct.id == product_id,
+            DropshipperExternalProduct.dropshipper_id == user.id,
+        )
+    )
+    if row is None:
+        raise NotFoundError("External product not found")
+    eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
+    max_ext = eff.plan.max_external_products
+    hidden = False
+    if max_ext is not None and row.is_active:
+        allowed_rows = (
+            await db.scalars(
+                select(DropshipperExternalProduct.id)
+                .where(
+                    DropshipperExternalProduct.dropshipper_id == user.id,
+                    DropshipperExternalProduct.is_active.is_(True),
+                )
+                .order_by(
+                    DropshipperExternalProduct.created_at.desc(),
+                    DropshipperExternalProduct.id.desc(),
+                )
+                .limit(max(0, max_ext))
+            )
+        ).all()
+        hidden = row.id not in set(allowed_rows)
+    return _to_external_read(row, hidden_over_plan_limit=hidden)
+
+
 async def create_external_product(
     db: AsyncSession,
     user: User,
@@ -269,6 +307,11 @@ async def create_external_product(
         is_active=payload.is_active,
     )
     db.add(row)
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(
+        db, store_id=store.id, slug=store.slug, product_slugs=(row.slug,)
+    )
     await db.commit()
     await db.refresh(row)
     return _to_external_read(row)
@@ -322,6 +365,9 @@ async def update_external_product(
                 val = [v.model_dump() for v in val]
             setattr(row, field, val)
 
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=row.store_id)
     await db.commit()
     await db.refresh(row)
     return _to_external_read(row)
@@ -340,7 +386,11 @@ async def delete_external_product(
     )
     if row is None:
         raise NotFoundError("External product not found")
+    store_id = row.store_id
     await db.delete(row)
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store_id)
     await db.commit()
 
 
