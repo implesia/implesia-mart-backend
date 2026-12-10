@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -18,7 +20,7 @@ from app.core.media_files import MediaFiles
 from app.db.session import engine
 from app.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
 from app.rate_limit import limiter
-from app.services import communication_service
+from app.services import communication_service, storefront_revalidation
 from app.services.realtime_hub import realtime_hub
 from app.services.redis_client import redis_client
 from app.services.scheduler_service import scheduler
@@ -34,9 +36,17 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     ws_manager.set_conversation_access_checker(communication_service.can_access_conversation)
     await realtime_hub.start()
     await scheduler.start()
+    reval_stop = asyncio.Event()
+    reval_task = asyncio.create_task(
+        storefront_revalidation.run_revalidation_flusher_loop(reval_stop)
+    )
     try:
         yield
     finally:
+        reval_stop.set()
+        reval_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await reval_task
         await scheduler.stop()
         await realtime_hub.stop()
         await redis_client.close()

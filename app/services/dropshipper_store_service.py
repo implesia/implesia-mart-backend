@@ -54,6 +54,7 @@ from app.schemas.dropshipper_store import (
     PublicStoreProductListResponse,
     PublicStoreProductRead,
     PublicStoreReviewListResponse,
+    PublicStoreRoutingRead,
     PublicStoreVariantRead,
     StoreBrandConfig,
     StoreHeroConfig,
@@ -63,6 +64,7 @@ from app.schemas.dropshipper_store import (
     StoreSectionConfig,
     StoreThemeConfig,
 )
+from app.schemas.dropshipper_subscription import PublicStorePlanFeatures
 from app.schemas.dropshipping import (
     DropshipOrderCreateRequest,
     DropshipOrderItemInput,
@@ -555,6 +557,9 @@ async def publish_my_store(db: AsyncSession, user: User) -> DropshipperStoreRead
             status="published",
             metadata={"store_id": str(store.id), "slug": store.slug},
         )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
     await db.refresh(store)
     if not was_published:
@@ -622,6 +627,9 @@ async def unpublish_my_store(db: AsyncSession, user: User) -> DropshipperStoreRe
             status="unpublished",
             metadata={"store_id": str(store.id), "slug": store.slug},
         )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
     await db.refresh(store)
     updated_readiness = await evaluate_publish_readiness(db, store, profile)
@@ -635,6 +643,7 @@ async def update_my_store(
 ) -> DropshipperStoreRead:
     store = await _get_or_provision_store_row(db, user)
     profile = await _load_profile_for_user(db, user)
+    old_slug_for_reval: str | None = None
 
     if payload.slug is not None and payload.slug != store.slug:
         from datetime import timedelta
@@ -663,6 +672,7 @@ async def update_my_store(
                 code="slug_already_taken",
             )
         old_slug = store.slug
+        old_slug_for_reval = old_slug
         # Remove any prior redirect for the new slug owned by this store to prevent loops.
         await db.execute(
             delete(DropshipperStoreSlugRedirect).where(
@@ -767,6 +777,14 @@ async def update_my_store(
                 metadata={"store_id": str(store.id), "slug": store.slug},
             )
 
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(
+        db,
+        store_id=store.id,
+        slug=store.slug,
+        old_slugs=(old_slug_for_reval,) if old_slug_for_reval else (),
+    )
     await db.commit()
     await db.refresh(store)
     readiness = await evaluate_publish_readiness(db, store, profile)
@@ -823,6 +841,9 @@ async def update_my_store_seo_tracking(
         token_val = data["meta_capi_token"]
         store.meta_capi_token = token_val if token_val else None
 
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
     await db.refresh(store)
     return _store_to_read(store)
@@ -949,6 +970,9 @@ async def import_my_store_products(
                 )
             )
 
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
     return await list_my_store_products(db, user)
 
@@ -989,6 +1013,11 @@ async def update_my_store_product(
     if "sort_order" in data and data["sort_order"] is not None:
         sp.sort_order = int(data["sort_order"])
 
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(
+        db, store_id=store.id, slug=store.slug, product_slugs=(product.slug,)
+    )
     await db.commit()
     await db.refresh(sp)
     return _store_product_to_read(sp, product)
@@ -1011,12 +1040,97 @@ async def delete_my_store_product(
     if sp is None:
         raise NotFoundError("Store product not found")
     await db.delete(sp)
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
 
 
 # ---------------------------------------------------------------------------
 # Public Multi-Tenant Storefront & Checkout (ZERO AUTH, ZERO SECRET LEAKAGE)
 # ---------------------------------------------------------------------------
+
+
+async def public_get_store_routing(
+    db: AsyncSession,
+    slug: str,
+) -> PublicStoreRoutingRead:
+    """Lightweight read-only routing lookup for proxy.ts (S3/F2).
+
+    Only reveals live stores (store.is_published=True AND partner APPROVED/not suspended).
+    Unpublished, suspended, unknown, and old slugs of non-live stores all raise identical 404.
+    Zero writes, no commit, no plan/product queries.
+    """
+    from app.models.storefront_domain import CustomDomainStatus, StorefrontCustomDomain
+    from app.schemas.dropshipper_store import PublicStoreRoutingRead
+
+    norm = slug.strip().lower()
+    if not norm:
+        raise NotFoundError("Store not found")
+
+    row = (
+        await db.execute(
+            select(DropshipperStore.id, DropshipperStore.slug)
+            .join(DropshipperProfile, DropshipperProfile.id == DropshipperStore.profile_id)
+            .where(
+                DropshipperStore.slug == norm,
+                DropshipperStore.is_published.is_(True),
+                DropshipperProfile.status == DropshipperStatus.APPROVED.value,
+            )
+        )
+    ).one_or_none()
+
+    if row is not None:
+        store_id, canonical_slug = row
+        primary_domain = await db.scalar(
+            select(StorefrontCustomDomain.hostname)
+            .where(
+                StorefrontCustomDomain.store_id == store_id,
+                StorefrontCustomDomain.status == CustomDomainStatus.ACTIVE.value,
+                StorefrontCustomDomain.is_primary.is_(True),
+            )
+            .limit(1)
+        )
+        return PublicStoreRoutingRead(
+            slug=norm,
+            canonical_slug=str(canonical_slug),
+            redirect_slug=None,
+            primary_custom_domain=str(primary_domain) if primary_domain else None,
+        )
+
+    redir_row = (
+        await db.execute(
+            select(DropshipperStore.id, DropshipperStore.slug)
+            .select_from(DropshipperStoreSlugRedirect)
+            .join(DropshipperStore, DropshipperStore.id == DropshipperStoreSlugRedirect.store_id)
+            .join(DropshipperProfile, DropshipperProfile.id == DropshipperStore.profile_id)
+            .where(
+                DropshipperStoreSlugRedirect.slug == norm,
+                DropshipperStore.is_published.is_(True),
+                DropshipperProfile.status == DropshipperStatus.APPROVED.value,
+            )
+        )
+    ).one_or_none()
+    if redir_row is None:
+        raise NotFoundError("Store not found")
+
+    r_store_id, r_slug = redir_row
+    r_canonical = str(r_slug)
+    r_domain = await db.scalar(
+        select(StorefrontCustomDomain.hostname)
+        .where(
+            StorefrontCustomDomain.store_id == r_store_id,
+            StorefrontCustomDomain.status == CustomDomainStatus.ACTIVE.value,
+            StorefrontCustomDomain.is_primary.is_(True),
+        )
+        .limit(1)
+    )
+    return PublicStoreRoutingRead(
+        slug=norm,
+        canonical_slug=r_canonical,
+        redirect_slug=r_canonical if r_canonical != norm else None,
+        primary_custom_domain=str(r_domain) if r_domain else None,
+    )
 
 
 async def _get_published_store_by_slug(
@@ -1088,7 +1202,6 @@ async def _visible_external_product_ids(
 
 async def public_get_store(db: AsyncSession, slug: str) -> PublicStorefrontRead:
     from app.services import (
-        dropship_expiry_service,
         dropship_subscription_service,
         storefront_domain_service,
         storefront_engine_service,
@@ -1096,14 +1209,16 @@ async def public_get_store(db: AsyncSession, slug: str) -> PublicStorefrontRead:
 
     store, _profile, _owner = await _get_published_store_by_slug(db, slug)
     res = _store_to_public(store)
-    eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
-    if not eff.plan.allow_capi_and_gtm:
-        res.gtm_id = None
-    res.plan_features = await dropship_subscription_service.get_public_store_plan_features(
-        db, store.dropshipper_id
+    plan_feats = await dropship_subscription_service.get_cached_store_plan_features(
+        db, store.id, store.dropshipper_id
     )
-    on_hold, _ = await dropship_expiry_service.is_partner_on_order_hold(db, store.dropshipper_id)
-    res.orders_on_hold = on_hold
+    if not plan_feats.allow_capi_and_gtm:
+        res.gtm_id = None
+    res.plan_features = PublicStorePlanFeatures(
+        allow_landing_funnel=plan_feats.allow_landing_funnel,
+        hide_powered_by=plan_feats.hide_powered_by,
+    )
+    res.orders_on_hold = plan_feats.order_hold_active
     pub_ver = await storefront_engine_service.get_public_published_version(db, store)
     res.published_version = pub_ver.model_dump() if pub_ver is not None else None
     res.primary_custom_domain = await storefront_domain_service.get_primary_active_domain_for_store(
@@ -1130,8 +1245,9 @@ async def preview_my_store(db: AsyncSession, user: User) -> PublicStorefrontRead
     eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
     if not eff.plan.allow_capi_and_gtm:
         res.gtm_id = None
-    res.plan_features = await dropship_subscription_service.get_public_store_plan_features(
-        db, store.dropshipper_id
+    res.plan_features = PublicStorePlanFeatures(
+        allow_landing_funnel=eff.plan.allow_landing_funnel,
+        hide_powered_by=eff.plan.hide_powered_by,
     )
     return res
 
@@ -1148,11 +1264,14 @@ async def public_get_draft_preview(
         db, slug, token
     )
     res = _store_to_public(store)
-    eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
-    if not eff.plan.allow_capi_and_gtm:
+    plan_feats = await dropship_subscription_service.get_cached_store_plan_features(
+        db, store.id, store.dropshipper_id
+    )
+    if not plan_feats.allow_capi_and_gtm:
         res.gtm_id = None
-    res.plan_features = await dropship_subscription_service.get_public_store_plan_features(
-        db, store.dropshipper_id
+    res.plan_features = PublicStorePlanFeatures(
+        allow_landing_funnel=plan_feats.allow_landing_funnel,
+        hide_powered_by=plan_feats.hide_powered_by,
     )
     res.published_version = draft_ver.model_dump()
     return res
@@ -1543,9 +1662,11 @@ async def _list_products_for_store(
     # Include active partner external products (`source_type="external"`), capped by plan.
     from app.services import dropship_subscription_service
 
-    eff_plan = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
+    plan_feats = await dropship_subscription_service.get_cached_store_plan_features(
+        db, store.id, store.dropshipper_id
+    )
     visible_ext_ids = await _visible_external_product_ids(
-        db, store.id, eff_plan.plan.max_external_products
+        db, store.id, plan_feats.max_external_products
     )
     ext_conds: list[Any] = [
         DropshipperExternalProduct.store_id == store.id,
@@ -1712,9 +1833,11 @@ async def _get_product_for_store(
         raise NotFoundError("Product not found")
     from app.services import dropship_subscription_service
 
-    eff_plan = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
+    plan_feats = await dropship_subscription_service.get_cached_store_plan_features(
+        db, store.id, store.dropshipper_id
+    )
     visible_ext_ids = await _visible_external_product_ids(
-        db, store.id, eff_plan.plan.max_external_products
+        db, store.id, plan_feats.max_external_products
     )
     if visible_ext_ids is not None and ext.id not in visible_ext_ids:
         raise NotFoundError("Product not found")
@@ -1749,8 +1872,10 @@ async def public_get_landing_funnel_product(
     from app.services import dropship_subscription_service
 
     store, _profile, _owner = await _get_published_store_by_slug(db, slug)
-    eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
-    if not eff.plan.allow_landing_funnel:
+    plan_feats = await dropship_subscription_service.get_cached_store_plan_features(
+        db, store.id, store.dropshipper_id
+    )
+    if not plan_feats.allow_landing_funnel:
         raise NotFoundError("Landing funnel is not available for this store")
     return await public_get_product(db, slug, product_slug)
 
@@ -1788,9 +1913,11 @@ async def _partition_public_items(
 
     from app.services import dropship_subscription_service
 
-    eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
+    plan_feats = await dropship_subscription_service.get_cached_store_plan_features(
+        db, store.id, store.dropshipper_id
+    )
     visible_ext_ids = await _visible_external_product_ids(
-        db, store.id, eff.plan.max_external_products
+        db, store.id, plan_feats.max_external_products
     )
     ext_conds = [
         DropshipperExternalProduct.store_id == store.id,
@@ -2284,8 +2411,10 @@ async def public_create_order(
     ):
         from app.services import dropship_subscription_service
 
-        capi_eff = await dropship_subscription_service.resolve_effective_plan(db, owner_id)
-        if capi_eff.plan.allow_capi_and_gtm:
+        capi_feats = await dropship_subscription_service.get_cached_store_plan_features(
+            db, store_id, owner_id
+        )
+        if capi_feats.allow_capi_and_gtm:
             loaded_order = (
                 await db.execute(
                     select(Order)

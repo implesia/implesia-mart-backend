@@ -80,6 +80,18 @@ class Settings(BaseSettings):
     db_max_overflow: int = Field(default=10, ge=0, le=100)
     db_pool_timeout: int = Field(default=15, ge=1, le=120)
     db_pool_recycle: int = Field(default=1800, ge=60, le=86400)
+    public_storefront_statement_timeout_ms: int = Field(default=5000, ge=500, le=60000)
+    public_storefront_lock_timeout_ms: int = Field(default=5000, ge=500, le=60000)
+    public_storefront_idle_in_tx_timeout_ms: int = Field(default=60000, ge=1000, le=300000)
+    store_plan_features_cache_ttl_seconds: int = Field(default=60, ge=0, le=60)
+    frontend_revalidate_url: str = ""
+    frontend_revalidate_secret: SecretStr = SecretStr("")
+    edge_revalidate_flush_seconds: int = Field(default=30, ge=5, le=300)
+    # Cloudflare Workers Cache allows ~5 purge requests/min per account (shared by prod & staging).
+    # Each batch of <=100 tags triggers 1 purge call; with a 30s flusher interval, capping at 100
+    # tags/cycle keeps purge traffic <=2 calls/min per environment.
+    edge_revalidate_max_tags_per_cycle: int = Field(default=100, ge=1, le=100)
+    edge_revalidate_request_timeout_seconds: float = Field(default=8.0, ge=1.0, le=20.0)
     database_url_override: str | None = Field(
         default=None,
         validation_alias=AliasChoices("DATABASE_URL_OVERRIDE", "DATABASE_URL"),

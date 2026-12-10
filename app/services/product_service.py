@@ -693,6 +693,26 @@ async def _apply_update(
         await variant_service.sync_price(db, product)
     _publishable(product)
     await _audit_catalog_changes(db, product, actor, before)
+    reval_fields = {
+        "title",
+        "price",
+        "dropship_price",
+        "image_src",
+        "published",
+        "allow_dropshipping",
+        "slug",
+    }
+    was_in_stock = bool(
+        before.get("status") != "out_of_stock" and int(before.get("quantity") or 0) > 0
+    )
+    now_in_stock = bool(product.status != "out_of_stock" and int(product.quantity or 0) > 0)
+    stock_flipped = was_in_stock != now_in_stock
+    if (reval_fields & set(fields)) or has_content or payload.variants is not None or stock_flipped:
+        from app.services import storefront_revalidation
+
+        await storefront_revalidation.mark_stores_listing_master_product(
+            db, product_id=product.id, product_slug=product.slug
+        )
     await db.commit()
     await db.refresh(product)
 

@@ -1032,6 +1032,9 @@ async def grant_partner_plan(
             "reason": payload.reason.strip(),
         },
     )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_plan_changed(db, dropshipper_id=profile.user_id)
     await db.commit()
     return await get_partner_subscription_tab(db, profile_id)
 

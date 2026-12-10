@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -414,6 +415,9 @@ async def admin_update_plan(
         target_id=plan.id,
         metadata={"plan_slug": plan.slug, **data},
     )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_all_stores_plan_changed(db)
     await db.commit()
     await db.refresh(plan)
     await public_cache.invalidate_dropshipping_plans()
@@ -613,6 +617,9 @@ async def resolve_effective_plan(
                     notif_type="dropshipper_subscription",
                     url="/dropshipper/billing",
                 )
+                from app.services import storefront_revalidation
+
+                storefront_revalidation.mark_plan_changed(db, dropshipper_id=dropshipper_id)
                 await db.commit()
                 await db.refresh(sub)
                 new_days = max(1, int(((new_end - now_dt).total_seconds() + 86399) // 86400))
@@ -668,13 +675,21 @@ async def resolve_effective_plan(
                 reason="Soft downgrade to Starter after grace period",
                 metadata={"from_plan_slug": plan.slug, "to_plan_slug": starter.slug},
             )
+    if prev_status != sub.status:
+        from app.services import storefront_revalidation
+
+        storefront_revalidation.mark_plan_changed(db, dropshipper_id=dropshipper_id)
     await db.commit()
     await db.refresh(sub)
 
     if in_grace:
         return _finish(_to_plan_read(plan), _to_sub_read(sub), True, 0)
 
-    hold_active = bool(sub.order_hold_active) and not settings.launch_free_mode
+    hold_active = (
+        bool(sub.order_hold_active)
+        and not settings.launch_free_mode
+        and settings.subscription_expiry_policy == "hold_new_orders"
+    )
     return _finish(
         _to_plan_read(starter),
         _to_sub_read(sub),
@@ -685,10 +700,350 @@ async def resolve_effective_plan(
     )
 
 
+class CachedStorePlanFeatures(BaseModel):
+    """Compact read-only plan feature snapshot cached per store in Redis (A-11)."""
+
+    plan_slug: str
+    allow_landing_funnel: bool
+    hide_powered_by: bool
+    allow_capi_and_gtm: bool
+    allow_custom_domain: bool
+    allow_incomplete_recovery: bool
+    allow_multi_page_templates: bool = False
+    max_custom_pages: int = 0
+    max_external_products: int | None
+    order_hold_active: bool
+    in_grace_period: bool
+    launch_free_active: bool
+
+
+def _store_plan_cache_key(store_id: uuid.UUID) -> str:
+    return f"store_plan_features:{store_id}"
+
+
+async def invalidate_store_plan_features_cache(
+    db: AsyncSession,
+    *,
+    store_id: uuid.UUID | None = None,
+    dropshipper_id: uuid.UUID | None = None,
+) -> None:
+    """Best-effort invalidation of the per-store Redis plan feature cache."""
+    from app.models.dropshipper_store import DropshipperStore
+    from app.services.redis_client import redis_client
+
+    target_store_id = store_id
+    if target_store_id is None and dropshipper_id is not None:
+        target_store_id = await db.scalar(
+            select(DropshipperStore.id).where(DropshipperStore.dropshipper_id == dropshipper_id)
+        )
+    if target_store_id is not None:
+        await redis_client.delete_key(_store_plan_cache_key(target_store_id))
+
+
+async def try_auto_renew_subscription(
+    db: AsyncSession,
+    sub: DropshipperSubscription,
+    settings_row: DropshippingSettings,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """Attempt idempotent wallet auto-renew for a past-due subscription.
+
+    Shared by `resolve_effective_plan` (dashboard) and the hourly expiry job so
+    shopper page views never trigger wallet debits or DB writes (A-11).
+    Does NOT commit when called from a batch job unless `commit` is handled by caller —
+    here we use a nested savepoint and return True if renewed.
+    """
+    from app.services import dropship_expiry_service
+
+    now_dt = _utc(now) if now is not None else datetime.now(UTC)
+    if not sub.auto_renew or sub.current_period_end is None:
+        return False
+    period_end = _utc(sub.current_period_end)
+    if now_dt <= period_end:
+        return False
+
+    plan = sub.plan
+    if plan is None:
+        plan = await db.get(DropshipperPlan, sub.plan_id)
+        if plan is None:
+            return False
+
+    renewal_price = _plan_price(plan, sub.billing_cycle)
+    if renewal_price <= 0 or _is_price_tbd(plan, sub.billing_cycle):
+        return False
+
+    profile = await _lock_profile(db, sub.dropshipper_id)
+    if profile is None or profile.available_balance < renewal_price:
+        return False
+
+    grace_days = max(0, settings_row.subscription_grace_days)
+    idem = f"sub_renew:{sub.id}:{period_end.date().isoformat()}"
+    tx = DropshipperWalletTransaction(
+        dropshipper_id=sub.dropshipper_id,
+        entry_type=WalletEntryType.SUBSCRIPTION_PAYMENT.value,
+        amount=-renewal_price,
+        balance_bucket=WalletBucket.AVAILABLE.value,
+        idempotency_key=idem,
+        note=f"Auto-renewed {plan.name} ({sub.billing_cycle}) plan",
+    )
+    try:
+        async with db.begin_nested():
+            db.add(tx)
+            await db.flush()
+            profile.available_balance -= renewal_price
+            tx.running_balance = profile.available_balance
+            new_end = now_dt + _period_delta(sub.billing_cycle)
+            sub.current_period_start = now_dt
+            sub.current_period_end = new_end
+            sub.grace_ends_at = new_end + timedelta(days=grace_days)
+            sub.status = SubscriptionStatus.ACTIVE.value
+            sub.warned_7d_at = None
+            sub.warned_3d_at = None
+            sub.warned_1d_at = None
+            await dropship_expiry_service.release_order_hold_if_active(
+                db, sub, actor_type="system", reason="Auto-renewed from wallet"
+            )
+        await dropship_history_service.record_subscription_period(
+            db,
+            dropshipper_id=sub.dropshipper_id,
+            plan_id=plan.id,
+            billing_cycle=sub.billing_cycle,
+            period_start=now_dt,
+            period_end=new_end,
+            amount=renewal_price,
+            payment_method=SubscriptionPeriodMethod.WALLET,
+            payment_reference=idem,
+            status=SubscriptionPeriodStatus.ACTIVE,
+            reason="Auto-renewed from wallet",
+        )
+        await dropship_history_service.record_account_event(
+            db,
+            dropshipper_id=sub.dropshipper_id,
+            event_type=AccountEventType.PLAN_AUTO_RENEWED,
+            actor_type=AccountEventActorType.SYSTEM,
+            plan_id=plan.id,
+            amount=renewal_price,
+            method=SubscriptionPeriodMethod.WALLET.value,
+            reference=idem,
+            status=SubscriptionStatus.ACTIVE.value,
+            metadata={"billing_cycle": sub.billing_cycle, "plan_slug": plan.slug},
+        )
+        await notification_service.create_dropshipper_notification(
+            db,
+            sub.dropshipper_id,
+            title=f"{plan.name} Plan Auto-Renewed",
+            message=(
+                f"৳{renewal_price} was deducted from your wallet to renew your "
+                f"{plan.name} ({sub.billing_cycle}) plan."
+            ),
+            notif_type="dropshipper_subscription",
+            url="/dropshipper/billing",
+        )
+        return True
+    except IntegrityError:
+        return False
+
+
+def _default_starter_plan_read() -> DropshipperPlanRead:
+    return DropshipperPlanRead(
+        id=uuid.UUID(int=0),
+        slug="starter",
+        name="Starter",
+        name_bn="স্টার্টার",
+        description="",
+        monthly_price=0,
+        yearly_price=0,
+        max_external_products=5,
+        max_monthly_offline_orders=30,
+        allow_incomplete_recovery=False,
+        allow_landing_funnel=False,
+        allow_capi_and_gtm=False,
+        allow_custom_domain=False,
+        allow_own_courier_api=False,
+        hide_powered_by=False,
+        is_public=True,
+        highlight_badge=None,
+        is_active=True,
+        is_price_tbd=False,
+        sort_order=0,
+    )
+
+
+async def resolve_effective_plan_readonly(
+    db: AsyncSession,
+    dropshipper_id: uuid.UUID,
+    *,
+    now: datetime | None = None,
+) -> EffectivePlanResponse:
+    """Read-only effective plan calculation for public/anonymous storefront paths (A-11).
+
+    Performs ZERO INSERT/UPDATE/DELETE, ZERO commits, ZERO wallet debits, and skips
+    dashboard usage count queries.
+    """
+    settings_row = await db.get(DropshippingSettings, 1)
+    if settings_row is None:
+        settings_row = DropshippingSettings(
+            id=1,
+            launch_free_mode=False,
+            subscription_grace_days=3,
+            subscription_expiry_policy="soft_downgrade",
+        )
+    now_dt = _utc(now) if now is not None else datetime.now(UTC)
+    grace_days = max(0, int(settings_row.subscription_grace_days or 0))
+    launch_active = is_launch_free_active(settings_row, now_dt)
+    empty_usage = DropshipperSubscriptionUsage(
+        external_products_count=0, monthly_offline_orders_count=0
+    )
+
+    def _finish(
+        plan_read: DropshipperPlanRead,
+        sub_read: DropshipperSubscriptionRead | None,
+        in_grace: bool,
+        days_rem: int | None,
+        *,
+        hold_active: bool = False,
+        hold_started_at: datetime | None = None,
+    ) -> EffectivePlanResponse:
+        final_plan = _apply_launch_free_overlay(plan_read) if launch_active else plan_read
+        return EffectivePlanResponse(
+            plan=final_plan,
+            subscription=sub_read,
+            in_grace_period=in_grace,
+            days_remaining=days_rem,
+            usage=empty_usage,
+            order_hold_active=hold_active,
+            order_hold_started_at=hold_started_at if hold_active else None,
+            subscription_expiry_policy=settings_row.subscription_expiry_policy or "soft_downgrade",
+            launch_free_mode=bool(settings_row.launch_free_mode),
+            launch_free_active=launch_active,
+            launch_free_ends_at=settings_row.launch_free_ends_at,
+            subscription_grace_days=grace_days,
+        )
+
+    async def _starter_read() -> DropshipperPlanRead:
+        row = await db.scalar(select(DropshipperPlan).where(DropshipperPlan.slug == "starter"))
+        return _to_plan_read(row) if row is not None else _default_starter_plan_read()
+
+    sub = (
+        await db.execute(
+            select(DropshipperSubscription)
+            .options(selectinload(DropshipperSubscription.plan))
+            .where(DropshipperSubscription.dropshipper_id == dropshipper_id)
+        )
+    ).scalar_one_or_none()
+
+    if sub is None:
+        return _finish(await _starter_read(), None, False, None)
+
+    plan = sub.plan
+    hold_active = (
+        bool(sub.order_hold_active)
+        and not bool(settings_row.launch_free_mode)
+        and settings_row.subscription_expiry_policy == "hold_new_orders"
+    )
+    renewal_price = _plan_price(plan, sub.billing_cycle)
+    if (renewal_price <= 0 and plan.slug == "starter") or sub.current_period_end is None:
+        return _finish(
+            _to_plan_read(plan),
+            _to_sub_read(sub),
+            False,
+            None,
+            hold_active=hold_active,
+            hold_started_at=sub.order_hold_started_at,
+        )
+
+    period_end = _utc(sub.current_period_end)
+    if now_dt <= period_end:
+        rem_sec = (period_end - now_dt).total_seconds()
+        days_rem = max(1, int((rem_sec + 86399) // 86400))
+        return _finish(
+            _to_plan_read(plan),
+            _to_sub_read(sub),
+            False,
+            days_rem,
+            hold_active=hold_active,
+            hold_started_at=sub.order_hold_started_at,
+        )
+
+    grace_end = (
+        _utc(sub.grace_ends_at) if sub.grace_ends_at else period_end + timedelta(days=grace_days)
+    )
+    if now_dt <= grace_end:
+        return _finish(
+            _to_plan_read(plan),
+            _to_sub_read(sub),
+            True,
+            0,
+            hold_active=hold_active,
+            hold_started_at=sub.order_hold_started_at,
+        )
+
+    return _finish(
+        await _starter_read(),
+        _to_sub_read(sub),
+        False,
+        0,
+        hold_active=hold_active,
+        hold_started_at=sub.order_hold_started_at,
+    )
+
+
+async def get_cached_store_plan_features(
+    db: AsyncSession,
+    store_id: uuid.UUID,
+    dropshipper_id: uuid.UUID,
+    *,
+    now: datetime | None = None,
+) -> CachedStorePlanFeatures:
+    """Return per-store plan features from Redis cache (TTL <= 60s), or compute read-only."""
+    from app.core.config import settings as app_settings
+    from app.services.redis_client import redis_client
+
+    ttl = int(app_settings.store_plan_features_cache_ttl_seconds)
+    cache_key = _store_plan_cache_key(store_id)
+    if ttl > 0 and now is None:
+        cached = await redis_client.get_json(cache_key)
+        if isinstance(cached, dict):
+            try:
+                return CachedStorePlanFeatures.model_validate(cached)
+            except Exception:  # noqa: BLE001
+                pass
+
+    eff = await resolve_effective_plan_readonly(db, dropshipper_id, now=now)
+    is_business = eff.launch_free_active or (eff.plan.slug or "").lower() == "business"
+    features = CachedStorePlanFeatures(
+        plan_slug=eff.plan.slug,
+        allow_landing_funnel=eff.plan.allow_landing_funnel,
+        hide_powered_by=eff.plan.hide_powered_by,
+        allow_capi_and_gtm=eff.plan.allow_capi_and_gtm,
+        allow_custom_domain=eff.plan.allow_custom_domain,
+        allow_incomplete_recovery=eff.plan.allow_incomplete_recovery,
+        allow_multi_page_templates=bool(eff.plan.allow_multi_page_templates or is_business),
+        max_custom_pages=max(0, int(eff.plan.max_custom_pages or (10 if is_business else 0))),
+        max_external_products=eff.plan.max_external_products,
+        order_hold_active=eff.order_hold_active,
+        in_grace_period=eff.in_grace_period,
+        launch_free_active=eff.launch_free_active,
+    )
+    if ttl > 0 and now is None:
+        await redis_client.set_json(cache_key, features.model_dump(), ttl_seconds=ttl)
+    return features
+
+
 async def get_public_store_plan_features(
-    db: AsyncSession, dropshipper_id: uuid.UUID
+    db: AsyncSession,
+    dropshipper_id: uuid.UUID,
+    *,
+    store_id: uuid.UUID | None = None,
 ) -> PublicStorePlanFeatures:
-    eff = await resolve_effective_plan(db, dropshipper_id)
+    if store_id is not None:
+        cached = await get_cached_store_plan_features(db, store_id, dropshipper_id)
+        return PublicStorePlanFeatures(
+            allow_landing_funnel=cached.allow_landing_funnel,
+            hide_powered_by=cached.hide_powered_by,
+        )
+    eff = await resolve_effective_plan_readonly(db, dropshipper_id)
     return PublicStorePlanFeatures(
         allow_landing_funnel=eff.plan.allow_landing_funnel,
         hide_powered_by=eff.plan.hide_powered_by,
@@ -762,6 +1117,7 @@ async def _activate_subscription(
         else:
             event_type = AccountEventType.PLAN_CHANGED
         sub.plan_id = plan.id
+        sub.plan = plan
         sub.billing_cycle = billing_cycle
         sub.status = SubscriptionStatus.ACTIVE.value
         sub.auto_renew = auto_renew
@@ -780,6 +1136,9 @@ async def _activate_subscription(
             reason="Subscription renewed or payment approved",
         )
     await db.flush()
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_plan_changed(db, dropshipper_id=dropshipper_id)
     return sub, event_type, period_start, period_end
 
 

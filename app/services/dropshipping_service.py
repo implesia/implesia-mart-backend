@@ -451,6 +451,15 @@ async def update_settings(
             target_id="1",
             metadata=changes,
         )
+        plan_affecting = bool(
+            launch_changed
+            or "subscription_grace_days" in changes
+            or "subscription_expiry_policy" in changes
+        )
+        if plan_affecting:
+            from app.services import storefront_revalidation
+
+            storefront_revalidation.mark_all_stores_plan_changed(db)
         await db.commit()
         await db.refresh(row)
         await public_cache.invalidate_dropshipping_settings()
@@ -1470,6 +1479,9 @@ async def admin_approve_partner(
         status=DropshipperStatus.APPROVED.value,
         metadata={"shop_name": profile.shop_name, "shop_slug": profile.shop_slug},
     )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_plan_changed(db, dropshipper_id=user.id)
     await db.commit()
     await db.refresh(profile)
     await db.refresh(user)
@@ -1565,6 +1577,9 @@ async def admin_suspend_partner(
         status=DropshipperStatus.SUSPENDED.value,
         reason=cleaned or None,
     )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_plan_changed(db, dropshipper_id=user.id)
     await db.commit()
     await db.refresh(profile)
 
@@ -1613,6 +1628,9 @@ async def admin_reactivate_partner(
         actor_user_id=actor.id,
         status=DropshipperStatus.APPROVED.value,
     )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_plan_changed(db, dropshipper_id=user.id)
     await db.commit()
     await db.refresh(profile)
 
