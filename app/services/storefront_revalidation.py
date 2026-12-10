@@ -318,44 +318,80 @@ def sign_revalidate_payload(secret: str, timestamp: str, raw_body: str) -> str:
 async def flush_pending_edge_revalidations(
     *,
     http_client: httpx.AsyncClient | None = None,
-    max_retries: int = 2,
+    max_retries: int = 1,
+    max_tags_per_cycle: int | None = None,
+    request_timeout: float | None = None,
 ) -> dict[str, int]:
-    """Single-worker Redis-locked flusher sending <=100 signed tags per POST to frontend."""
+    """Single-worker Redis-locked flusher sending at most N signed tags per cycle (S2).
+
+    Each cycle caps total tags sent (`EDGE_REVALIDATE_MAX_TAGS_PER_CYCLE`, default 100)
+    and uses a bounded per-request timeout (`EDGE_REVALIDATE_REQUEST_TIMEOUT_SECONDS`,
+    default 8s) so a slow cycle finishes well inside the ~28s Redis lock TTL.
+    Unsent and failed tags remain in `edge:revalidate:pending` for subsequent cycles.
+    """
     url = settings.frontend_revalidate_url.strip()
     secret = settings.frontend_revalidate_secret.get_secret_value().strip()
     if not url or not secret:
         logger.debug("edge_revalidate_skipped_unconfigured")
-        return {"configured": 0, "sent": 0, "batches": 0, "failed": 0}
+        return {"configured": 0, "sent": 0, "batches": 0, "failed": 0, "remaining": 0}
 
     lock_ttl = max(10, int(settings.edge_revalidate_flush_seconds) - 2)
     lock_token, _skip_reason = await redis_client.acquire_job_lock(
         FLUSH_LOCK_NAME, ttl_seconds=lock_ttl
     )
     if lock_token is None:
-        return {"configured": 1, "locked": 0, "sent": 0, "batches": 0, "failed": 0}
+        return {"configured": 1, "locked": 0, "sent": 0, "batches": 0, "failed": 0, "remaining": 0}
 
     sent = 0
     batches = 0
     failed = 0
+    remaining = 0
+    cycle_cap = max(
+        1,
+        int(
+            max_tags_per_cycle
+            if max_tags_per_cycle is not None
+            else settings.edge_revalidate_max_tags_per_cycle
+        ),
+    )
+    timeout_sec = max(
+        1.0,
+        float(
+            request_timeout
+            if request_timeout is not None
+            else settings.edge_revalidate_request_timeout_seconds
+        ),
+    )
     try:
         all_tags = sorted(await redis_client.smembers_strings(PENDING_EDGE_TAGS_KEY))
         if not all_tags:
-            return {"configured": 1, "locked": 1, "sent": 0, "batches": 0, "failed": 0}
+            return {
+                "configured": 1,
+                "locked": 1,
+                "sent": 0,
+                "batches": 0,
+                "failed": 0,
+                "remaining": 0,
+            }
+
+        cycle_tags = all_tags[:cycle_cap]
+        remaining = max(0, len(all_tags) - len(cycle_tags))
 
         owns_client = http_client is None
-        client = http_client or httpx.AsyncClient(timeout=10.0)
+        client = http_client or httpx.AsyncClient(timeout=timeout_sec)
         try:
-            for offset in range(0, len(all_tags), MAX_TAGS_PER_REQUEST):
-                chunk = all_tags[offset : offset + MAX_TAGS_PER_REQUEST]
-                raw_body = json.dumps({"tags": chunk}, separators=(",", ":"))
-                ok = False
+            for offset in range(0, len(cycle_tags), MAX_TAGS_PER_REQUEST):
+                chunk = cycle_tags[offset : offset + MAX_TAGS_PER_REQUEST]
+                pending_chunk = list(chunk)
                 for attempt in range(max_retries + 1):
+                    raw_body = json.dumps({"tags": pending_chunk}, separators=(",", ":"))
                     ts = str(int(time.time()))
                     sig = sign_revalidate_payload(secret, ts, raw_body)
                     try:
                         resp = await client.post(
                             url,
                             content=raw_body.encode("utf-8"),
+                            timeout=timeout_sec,
                             headers={
                                 "Content-Type": "application/json",
                                 "X-Revalidate-Timestamp": ts,
@@ -363,37 +399,69 @@ async def flush_pending_edge_revalidations(
                             },
                         )
                         if 200 <= resp.status_code < 300:
-                            ok = True
+                            await redis_client.srem_strings(PENDING_EDGE_TAGS_KEY, pending_chunk)
+                            sent += len(pending_chunk)
+                            batches += 1
+                            pending_chunk = []
                             break
+
+                        # Non-2xx (e.g. 502 from S1 partial/total failure): if the response
+                        # lists specific `failed` tags, remove only those that succeeded and
+                        # retry/keep the failed ones pending.
+                        partial_failed: list[str] | None = None
+                        try:
+                            data = resp.json()
+                            raw_failed = data.get("failed") if isinstance(data, dict) else None
+                            if isinstance(raw_failed, list) and all(
+                                isinstance(x, str) for x in raw_failed
+                            ):
+                                failed_set = set(raw_failed) & set(pending_chunk)
+                                if failed_set:
+                                    succeeded = [t for t in pending_chunk if t not in failed_set]
+                                    if succeeded:
+                                        await redis_client.srem_strings(
+                                            PENDING_EDGE_TAGS_KEY, succeeded
+                                        )
+                                        sent += len(succeeded)
+                                    partial_failed = [t for t in pending_chunk if t in failed_set]
+                        except Exception:  # noqa: BLE001
+                            partial_failed = None
+
+                        if partial_failed is not None:
+                            pending_chunk = partial_failed
+
                         logger.warning(
                             "edge_revalidate_http_error",
                             status_code=resp.status_code,
                             attempt=attempt,
-                            tag_count=len(chunk),
+                            tag_count=len(pending_chunk),
                         )
                     except Exception as exc:  # noqa: BLE001
                         logger.warning(
                             "edge_revalidate_request_error",
                             error_type=type(exc).__name__,
                             attempt=attempt,
-                            tag_count=len(chunk),
+                            tag_count=len(pending_chunk),
                         )
                     if attempt < max_retries:
                         await asyncio.sleep(0.5 * (2**attempt))
 
-                if ok:
-                    await redis_client.srem_strings(PENDING_EDGE_TAGS_KEY, chunk)
-                    sent += len(chunk)
-                    batches += 1
-                else:
-                    failed += len(chunk)
+                if pending_chunk:
+                    failed += len(pending_chunk)
         finally:
             if owns_client:
                 await client.aclose()
     finally:
         await redis_client.release_job_lock(FLUSH_LOCK_NAME, lock_token)
 
-    return {"configured": 1, "locked": 1, "sent": sent, "batches": batches, "failed": failed}
+    return {
+        "configured": 1,
+        "locked": 1,
+        "sent": sent,
+        "batches": batches,
+        "failed": failed,
+        "remaining": remaining + failed,
+    }
 
 
 async def run_revalidation_flusher_loop(stop_event: asyncio.Event) -> None:
