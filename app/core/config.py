@@ -87,7 +87,10 @@ class Settings(BaseSettings):
     frontend_revalidate_url: str = ""
     frontend_revalidate_secret: SecretStr = SecretStr("")
     edge_revalidate_flush_seconds: int = Field(default=30, ge=5, le=300)
-    edge_revalidate_max_tags_per_cycle: int = Field(default=100, ge=1, le=1000)
+    # Cloudflare Workers Cache allows ~5 purge requests/min per account (shared by prod & staging).
+    # Each batch of <=100 tags triggers 1 purge call; with a 30s flusher interval, capping at 100
+    # tags/cycle keeps purge traffic <=2 calls/min per environment.
+    edge_revalidate_max_tags_per_cycle: int = Field(default=100, ge=1, le=100)
     edge_revalidate_request_timeout_seconds: float = Field(default=8.0, ge=1.0, le=20.0)
     database_url_override: str | None = Field(
         default=None,

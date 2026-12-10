@@ -45,11 +45,47 @@ from app.services.redis_client import redis_client
 logger = get_logger("storefront_revalidation")
 
 PENDING_EDGE_TAGS_KEY = "edge:revalidate:pending"
+DEAD_LETTER_EDGE_TAGS_KEY = "edge:revalidate:dead_letter"
 FLUSH_LOCK_NAME = "edge_revalidate_flush"
 MAX_TAGS_PER_REQUEST = 100
+MAX_EDGE_TAG_LENGTH = 200
 _INFO_KEY = "_storefront_invalidation_pending"
 _BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 _HOOKS_REGISTERED = False
+
+
+def _short_sha1(value: str) -> str:
+    return hashlib.sha1(value.encode("utf-8"), usedforsecurity=False).hexdigest()[:16]
+
+
+def build_store_tag(store_slug: str) -> str:
+    """Build a <=200-char store edge tag matching frontend `buildStoreEdgeTag` (F1)."""
+    clean = (store_slug or "").strip().lower()
+    if not clean:
+        return ""
+    raw = f"store:{clean}"
+    if len(raw) <= MAX_EDGE_TAG_LENGTH:
+        return raw
+    return f"store:h:{_short_sha1(clean)}"
+
+
+def build_product_tag(store_slug: str, product_slug: str) -> str:
+    """Build a <=200-char product edge tag matching frontend `buildProductEdgeTag` (F1).
+
+    Shared rule (backend + frontend):
+    - If `product:<store>:<product>` is <=200 chars, emit it verbatim.
+    - Otherwise hash the product slug with SHA-1[:16]: `product:<store>:h:<sha1[:16]>`
+      (also hashing `<store>` if it ever exceeds 80 chars).
+    """
+    clean_store = (store_slug or "").strip().lower()
+    clean_product = (product_slug or "").strip()
+    if not clean_store or not clean_product:
+        return ""
+    raw = f"product:{clean_store}:{clean_product}"
+    if len(raw) <= MAX_EDGE_TAG_LENGTH:
+        return raw
+    store_part = clean_store if len(clean_store) <= 80 else f"h:{_short_sha1(clean_store)}"
+    return f"product:{store_part}:h:{_short_sha1(clean_product)}"
 
 
 @dataclass
@@ -95,15 +131,17 @@ def mark_store_changed(
     pending = _get_pending(db)
     clean_slug = (slug or "").strip().lower()
     if clean_slug:
-        pending.tags.add(f"store:{clean_slug}")
+        st = build_store_tag(clean_slug)
+        if st:
+            pending.tags.add(st)
         for pslug in product_slugs:
-            clean_p = (pslug or "").strip()
-            if clean_p:
-                pending.tags.add(f"product:{clean_slug}:{clean_p}")
+            pt = build_product_tag(clean_slug, pslug)
+            if pt:
+                pending.tags.add(pt)
     for old_s in old_slugs:
-        clean_old = (old_s or "").strip().lower()
-        if clean_old:
-            pending.tags.add(f"store:{clean_old}")
+        ot = build_store_tag(old_s)
+        if ot:
+            pending.tags.add(ot)
     if store_id is not None:
         if not clean_slug:
             pending.store_ids_for_tags.add(store_id)
@@ -223,7 +261,9 @@ async def _resolve_and_apply_pending(pending: _PendingInvalidation) -> None:
                             for sid, sslug in rows:
                                 last_id = sid
                                 if sslug:
-                                    tags.add(f"store:{str(sslug).strip().lower()}")
+                                    st = build_store_tag(str(sslug))
+                                    if st:
+                                        tags.add(st)
                             if len(rows) < 500:
                                 break
                     else:
@@ -242,7 +282,9 @@ async def _resolve_and_apply_pending(pending: _PendingInvalidation) -> None:
                                 if uid in pending.plan_dropshipper_ids:
                                     store_ids_to_del.add(sid)
                                 if uid in pending.dropshipper_ids_for_tags and sslug:
-                                    tags.add(f"store:{str(sslug).strip().lower()}")
+                                    st = build_store_tag(str(sslug))
+                                    if st:
+                                        tags.add(st)
                         if pending.store_ids_for_tags:
                             slug_rows = (
                                 await ro_db.execute(
@@ -253,7 +295,9 @@ async def _resolve_and_apply_pending(pending: _PendingInvalidation) -> None:
                             ).all()
                             for (sslug,) in slug_rows:
                                 if sslug:
-                                    tags.add(f"store:{str(sslug).strip().lower()}")
+                                    st = build_store_tag(str(sslug))
+                                    if st:
+                                        tags.add(st)
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "storefront_invalidation_lookup_failed", error_type=type(exc).__name__
@@ -345,15 +389,14 @@ async def flush_pending_edge_revalidations(
     sent = 0
     batches = 0
     failed = 0
+    dead_lettered = 0
     remaining = 0
-    cycle_cap = max(
-        1,
-        int(
-            max_tags_per_cycle
-            if max_tags_per_cycle is not None
-            else settings.edge_revalidate_max_tags_per_cycle
-        ),
+    raw_cap = (
+        max_tags_per_cycle
+        if max_tags_per_cycle is not None
+        else settings.edge_revalidate_max_tags_per_cycle
     )
+    cycle_cap = min(MAX_TAGS_PER_REQUEST, max(1, int(raw_cap)))
     timeout_sec = max(
         1.0,
         float(
@@ -371,6 +414,7 @@ async def flush_pending_edge_revalidations(
                 "sent": 0,
                 "batches": 0,
                 "failed": 0,
+                "dead_lettered": 0,
                 "remaining": 0,
             }
 
@@ -405,9 +449,25 @@ async def flush_pending_edge_revalidations(
                             pending_chunk = []
                             break
 
-                        # Non-2xx (e.g. 502 from S1 partial/total failure): if the response
-                        # lists specific `failed` tags, remove only those that succeeded and
-                        # retry/keep the failed ones pending.
+                        # F1: Never retry 4xx forever — move the rejected chunk to a separate
+                        # dead-letter Redis key and let the rest of the queue make progress.
+                        if 400 <= resp.status_code < 500:
+                            await redis_client.sadd_strings(
+                                DEAD_LETTER_EDGE_TAGS_KEY, pending_chunk
+                            )
+                            await redis_client.srem_strings(PENDING_EDGE_TAGS_KEY, pending_chunk)
+                            dead_lettered += len(pending_chunk)
+                            logger.warning(
+                                "edge_revalidate_dead_letter",
+                                status_code=resp.status_code,
+                                tag_count=len(pending_chunk),
+                                sample_tags=[t[:80] for t in pending_chunk[:3]],
+                            )
+                            pending_chunk = []
+                            break
+
+                        # 5xx: if the response lists specific `failed` tags, remove only those
+                        # that succeeded and retry/keep the failed ones pending.
                         partial_failed: list[str] | None = None
                         try:
                             data = resp.json()
@@ -460,6 +520,7 @@ async def flush_pending_edge_revalidations(
         "sent": sent,
         "batches": batches,
         "failed": failed,
+        "dead_lettered": dead_lettered,
         "remaining": remaining + failed,
     }
 
