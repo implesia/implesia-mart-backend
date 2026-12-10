@@ -111,9 +111,24 @@ async def test_a11_public_store_get_zero_writes_no_commit_and_cached_queries(
         is_active=True,
     )
     db_session.add(admin)
+    now = datetime.now(UTC)
+    # Attach a published StoreVersion so storefront_engine_service.get_public_published_version
+    # is exercised on the public GET (A2).
+    from app.models.storefront_engine import StoreVersion, StoreVersionStatus
+
+    published_ver = StoreVersion(
+        store_id=store.id,
+        status=StoreVersionStatus.PUBLISHED.value,
+        version_number=1,
+        template_key=store.template_id,
+        published_at=now,
+    )
+    db_session.add(published_ver)
+    await db_session.flush()
+    store.published_version_id = published_ver.id
+
     # Past current_period_end, still within grace, auto_renew=True & rich wallet:
     # A public GET must NEVER trigger auto-renew, writes, or commit!
-    now = datetime.now(UTC)
     sub = DropshipperSubscription(
         dropshipper_id=partner.id,
         plan_id=growth.id,
@@ -144,7 +159,7 @@ async def test_a11_public_store_get_zero_writes_no_commit_and_cached_queries(
     db_session.commit = _spy_commit  # type: ignore[method-assign]
     event.listen(sync_engine, "before_cursor_execute", _on_sql)
     try:
-        # 1) Cache MISS
+        # 1) Cache MISS (with published_version_id set!)
         res1 = await dropshipper_store_service.public_get_store(db_session, store.slug)
         miss_stmts = list(statements)
         statements.clear()
@@ -167,6 +182,7 @@ async def test_a11_public_store_get_zero_writes_no_commit_and_cached_queries(
     )
     assert res1.plan_features is not None and res1.plan_features.allow_landing_funnel is True
     assert res2.plan_features is not None and res2.plan_features.allow_landing_funnel is True
+    assert res1.published_version is not None
     cached_before = await dropship_subscription_service.get_cached_store_plan_features(
         db_session, store.id, partner.id
     )
@@ -176,7 +192,9 @@ async def test_a11_public_store_get_zero_writes_no_commit_and_cached_queries(
     await db_session.refresh(profile)
     assert profile.available_balance == 5000
 
-    # Invalidation on plan grant -> immediately reflects Business allow_custom_domain=True
+    # Invalidation on plan grant -> reflects Business allow_custom_domain=True after commit
+    from app.services import storefront_revalidation
+
     await dropship_subscription_service.admin_grant_subscription(
         db_session,
         profile_id=profile.id,
@@ -185,6 +203,7 @@ async def test_a11_public_store_get_zero_writes_no_commit_and_cached_queries(
         ),
         actor=admin,
     )
+    await storefront_revalidation.drain_pending_invalidation_tasks()
     cached_after = await dropship_subscription_service.get_cached_store_plan_features(
         db_session, store.id, partner.id
     )
@@ -330,20 +349,78 @@ async def test_a13_external_products_pagination_and_real_count(db_session: Async
     assert len(seen) == 5
 
 
+async def test_a13_external_products_over_100_get_by_id_and_server_search(
+    db_session: AsyncSession,
+) -> None:
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    business = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "business")
+    )
+    assert business is not None
+    partner, _profile, store = await _seed_partner_and_store(
+        db_session,
+        slug="a13-over100-shop",
+        email="a13-over100@example.com",
+    )
+    now = datetime.now(UTC)
+    db_session.add(
+        DropshipperSubscription(
+            dropshipper_id=partner.id,
+            plan_id=business.id,
+            billing_cycle=BillingCycle.MONTHLY.value,
+            status=SubscriptionStatus.ACTIVE.value,
+            current_period_start=now - timedelta(days=1),
+            current_period_end=now + timedelta(days=29),
+        )
+    )
+    await db_session.commit()
+
+    from app.models.dropshipper_hybrid import DropshipperExternalProduct
+
+    rows = [
+        DropshipperExternalProduct(
+            dropshipper_id=partner.id,
+            store_id=store.id,
+            title=f"Catalog Item {i:03d}" if i != 104 else "Needle Product #105",
+            slug=f"catalog-item-{i:03d}",
+            price=100 + i,
+            stock=10,
+            is_active=True,
+        )
+        for i in range(105)
+    ]
+    db_session.add_all(rows)
+    await db_session.commit()
+
+    target = rows[104]
+    fetched = await dropshipper_hybrid_service.get_external_product(db_session, partner, target.id)
+    assert fetched.id == target.id
+    assert fetched.title == "Needle Product #105"
+
+    # Server-side search finds product #105 even when >100 products exist
+    searched = await dropshipper_hybrid_service.list_external_products(
+        db_session, partner, q="Needle", page=1, limit=20
+    )
+    assert searched.total == 1
+    assert len(searched.items) == 1
+    assert searched.items[0].id == target.id
+
+
 async def test_b08_public_statement_timeout_helper(db_session: AsyncSession) -> None:
     # No-op on SQLite
     await apply_public_statement_timeout(db_session)
 
-    # On PostgreSQL dialect, executes SET LOCAL statement_timeout
+    # On PostgreSQL dialect, executes all 3 SET LOCAL guards (D2)
     fake_session = SimpleNamespace(
         get_bind=lambda: SimpleNamespace(dialect=SimpleNamespace(name="postgresql")),
         execute=AsyncMock(),
     )
     await apply_public_statement_timeout(fake_session)  # type: ignore[arg-type]
-    fake_session.execute.assert_awaited_once()
-    stmt = str(fake_session.execute.call_args.args[0])
-    assert "SET LOCAL statement_timeout" in stmt
-    assert "5000ms" in stmt
+    assert fake_session.execute.await_count == 3
+    stmts = [str(call.args[0]) for call in fake_session.execute.call_args_list]
+    assert any("SET LOCAL statement_timeout = '5000ms'" in s for s in stmts)
+    assert any("SET LOCAL lock_timeout = '5000ms'" in s for s in stmts)
+    assert any("SET LOCAL idle_in_transaction_session_timeout = '60000ms'" in s for s in stmts)
 
 
 async def test_b09_migration_0151_upgrade_downgrade_upgrade() -> None:
@@ -401,3 +478,414 @@ async def test_b09_migration_0151_upgrade_downgrade_upgrade() -> None:
             mod.upgrade()
             assert expected.issubset(_indexes())
     eng.dispose()
+
+
+async def test_b3_revalidation_tags_only_after_commit_and_not_on_rollback(
+    db_session: AsyncSession,
+) -> None:
+    from app.services import storefront_revalidation
+
+    partner, _profile, store = await _seed_partner_and_store(
+        db_session,
+        slug="b3-tx-shop",
+        email="b3-tx@example.com",
+    )
+    await db_session.commit()
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    redis_client.reset_memory_state()
+
+    # Rollback must NEVER enqueue tags
+    storefront_revalidation.mark_store_changed(db_session, store_id=store.id, slug=store.slug)
+    await db_session.rollback()
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    assert (
+        await redis_client.smembers_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY) == set()
+    )
+
+    # Pre-commit must NOT enqueue tags yet
+    storefront_revalidation.mark_store_changed(
+        db_session,
+        store_id=store.id,
+        slug=store.slug,
+        product_slugs=("demo-item",),
+        old_slugs=("old-b3-tx-shop",),
+    )
+    assert (
+        await redis_client.smembers_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY) == set()
+    )
+
+    # After commit, tags appear in Redis set
+    await db_session.commit()
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    pending = await redis_client.smembers_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY)
+    assert {
+        "store:b3-tx-shop",
+        "store:old-b3-tx-shop",
+        "product:b3-tx-shop:demo-item",
+    }.issubset(pending)
+    assert partner.id is not None
+
+
+async def test_b3_write_paths_enqueue_expected_tags(db_session: AsyncSession) -> None:
+    from app.schemas.dropshipper_store import DropshipperStoreUpdate
+    from app.services import storefront_pages_service, storefront_revalidation
+
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    business = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "business")
+    )
+    assert business is not None
+    partner, _profile, store = await _seed_partner_and_store(
+        db_session,
+        slug="b3-writers-old",
+        email="b3-writers@example.com",
+    )
+    now = datetime.now(UTC)
+    db_session.add(
+        DropshipperSubscription(
+            dropshipper_id=partner.id,
+            plan_id=business.id,
+            billing_cycle=BillingCycle.MONTHLY.value,
+            status=SubscriptionStatus.ACTIVE.value,
+            current_period_start=now - timedelta(days=1),
+            current_period_end=now + timedelta(days=29),
+        )
+    )
+    await db_session.commit()
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    redis_client.reset_memory_state()
+
+    # 1) Store update with slug rename -> both old & new store tags
+    await dropshipper_store_service.update_my_store(
+        db_session,
+        partner,
+        DropshipperStoreUpdate(slug="b3-writers-new"),
+    )
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    tags = await redis_client.smembers_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY)
+    assert "store:b3-writers-old" in tags
+    assert "store:b3-writers-new" in tags
+
+    # 2) Custom page create -> store:<slug>
+    redis_client.reset_memory_state()
+    await storefront_pages_service.create_custom_page(
+        db_session,
+        partner,
+        storefront_pages_service.CustomPageCreateRequest(
+            slug="shipping-info", title="Shipping Info"
+        ),
+    )
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    tags = await redis_client.smembers_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY)
+    assert "store:b3-writers-new" in tags
+
+    # 3) External product create -> store:<slug>
+    redis_client.reset_memory_state()
+    await dropshipper_hybrid_service.create_external_product(
+        db_session,
+        partner,
+        ExternalProductCreate(title="B3 Ext Widget", price=450, stock=5),
+    )
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    tags = await redis_client.smembers_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY)
+    assert "store:b3-writers-new" in tags
+    assert store.id is not None
+
+
+async def test_b3_flusher_batching_signing_retry_and_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    import httpx
+    from pydantic import SecretStr
+
+    from app.core.config import settings
+    from app.services import storefront_revalidation
+
+    redis_client.reset_memory_state()
+    secret = "test-revalidate-hmac-secret-32chars"
+    monkeypatch.setattr(
+        settings, "frontend_revalidate_url", "https://example.test/api/internal/revalidate"
+    )
+    monkeypatch.setattr(settings, "frontend_revalidate_secret", SecretStr(secret))
+
+    # 125 tags -> must batch into 100 + 25
+    tags_125 = [f"store:shop-{i:03d}" for i in range(125)]
+    await redis_client.sadd_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY, tags_125)
+
+    captured: list[tuple[list[str], str, str, str]] = []
+
+    def _ok_handler(request: httpx.Request) -> httpx.Response:
+        raw = request.content.decode("utf-8")
+        body = json.loads(raw)
+        ts = request.headers["X-Revalidate-Timestamp"]
+        sig = request.headers["X-Revalidate-Signature"]
+        captured.append((body["tags"], raw, ts, sig))
+        return httpx.Response(200, json={"ok": True, "revalidated": body["tags"]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_ok_handler)) as client:
+        res = await storefront_revalidation.flush_pending_edge_revalidations(
+            http_client=client, max_retries=0
+        )
+
+    assert res["sent"] == 125
+    assert res["batches"] == 2
+    assert res["failed"] == 0
+    assert [len(c[0]) for c in captured] == [100, 25]
+    for _batch_tags, raw, ts, sig in captured:
+        assert sig == storefront_revalidation.sign_revalidate_payload(secret, ts, raw)
+    assert (
+        await redis_client.smembers_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY) == set()
+    )
+
+    # On failure, tags remain in Redis set for retry
+    await redis_client.sadd_strings(
+        storefront_revalidation.PENDING_EDGE_TAGS_KEY, ["store:retry-me"]
+    )
+
+    def _fail_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, json={"detail": "down"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_fail_handler)) as client:
+        fail_res = await storefront_revalidation.flush_pending_edge_revalidations(
+            http_client=client, max_retries=0
+        )
+    assert fail_res["failed"] == 1
+    assert await redis_client.smembers_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY) == {
+        "store:retry-me"
+    }
+
+    # Held Redis lock skips flush (simulate another worker holding the Redis lock)
+    monkeypatch.setattr(redis_client, "acquire_job_lock", AsyncMock(return_value=(None, "locked")))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_ok_handler)) as client:
+        locked_res = await storefront_revalidation.flush_pending_edge_revalidations(
+            http_client=client, max_retries=0
+        )
+    assert locked_res["locked"] == 0
+    assert locked_res["sent"] == 0
+
+
+async def test_b4_public_quote_computes_server_side_price_after_price_change(
+    db_session: AsyncSession,
+) -> None:
+    from app.schemas.dropshipper_store import (
+        PublicStoreOrderItemInput,
+        PublicStoreOrderQuoteRequest,
+    )
+
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    partner, _profile, store = await _seed_partner_and_store(
+        db_session,
+        slug="b4-quote-price-shop",
+        email="b4-quote@example.com",
+    )
+    await db_session.commit()
+
+    ext = await dropshipper_hybrid_service.create_external_product(
+        db_session,
+        partner,
+        ExternalProductCreate(title="Dynamic Priced Shirt", price=500, stock=10),
+    )
+
+    # Partner raises price from 500 -> 850; shopper quote MUST compute 850 from DB
+    from app.schemas.dropshipper_hybrid import ExternalProductUpdate
+
+    await dropshipper_hybrid_service.update_external_product(
+        db_session, partner, ext.id, ExternalProductUpdate(price=850)
+    )
+
+    quote = await dropshipper_store_service.public_quote_order(
+        db_session,
+        store.slug,
+        PublicStoreOrderQuoteRequest(
+            delivery_zone="inside",
+            items=[PublicStoreOrderItemInput(product_id=ext.id, quantity=2)],
+        ),
+    )
+    assert quote.subtotal == 1700
+
+
+async def test_c3_after_commit_plan_cache_invalidation_race_and_rollback(
+    db_session: AsyncSession,
+) -> None:
+    from app.services import storefront_revalidation
+
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    starter = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "starter")
+    )
+    business = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "business")
+    )
+    assert starter is not None and business is not None
+
+    srow = await db_session.get(DropshippingSettings, 1)
+    if srow is None:
+        srow = DropshippingSettings(id=1, launch_free_mode=False)
+        db_session.add(srow)
+    else:
+        srow.launch_free_mode = False
+
+    partner, _profile, store = await _seed_partner_and_store(
+        db_session,
+        slug="c3-race-shop",
+        email="c3-race@example.com",
+    )
+    now = datetime.now(UTC)
+    sub = DropshipperSubscription(
+        dropshipper_id=partner.id,
+        plan_id=starter.id,
+        billing_cycle=BillingCycle.MONTHLY.value,
+        status=SubscriptionStatus.ACTIVE.value,
+        current_period_start=now - timedelta(days=1),
+        current_period_end=now + timedelta(days=29),
+    )
+    db_session.add(sub)
+    await db_session.commit()
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+
+    store_id = store.id
+    partner_id = partner.id
+    business_id = business.id
+
+    # Populate cache with Starter (allow_custom_domain=False)
+    f0 = await dropship_subscription_service.get_cached_store_plan_features(
+        db_session, store_id, partner_id
+    )
+    assert f0.allow_custom_domain is False
+
+    # Simulate write + mark_plan_changed BEFORE commit, then rollback -> cache untouched
+    sub.plan_id = business_id
+    storefront_revalidation.mark_plan_changed(db_session, dropshipper_id=partner_id)
+    await db_session.rollback()
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    assert await redis_client.get_json(f"store_plan_features:{store_id}") is not None
+
+    # Re-fetch sub after rollback and simulate race: write + mark_plan_changed BEFORE commit
+    sub_fresh = await db_session.scalar(
+        select(DropshipperSubscription).where(DropshipperSubscription.dropshipper_id == partner_id)
+    )
+    assert sub_fresh is not None
+    sub_fresh.plan_id = business_id
+    storefront_revalidation.mark_plan_changed(db_session, dropshipper_id=partner_id)
+    # Cache still holds old Starter before commit
+    still_old = await redis_client.get_json(f"store_plan_features:{store_id}")
+    assert still_old is not None and still_old["allow_custom_domain"] is False
+
+    # Now commit -> after_commit hook deletes cache -> next read sees Business!
+    await db_session.commit()
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    assert await redis_client.get_json(f"store_plan_features:{store_id}") is None
+    f_after = await dropship_subscription_service.get_cached_store_plan_features(
+        db_session, store_id, partner_id
+    )
+    assert f_after.allow_custom_domain is True
+
+
+async def test_c3_admin_plan_and_settings_paths_invalidate_cache(
+    db_session: AsyncSession,
+) -> None:
+    from app.schemas.dropshipper_subscription import AdminDropshipperPlanUpdate
+    from app.schemas.dropshipping import DropshippingSettingsUpdate
+    from app.services import dropshipping_service, storefront_revalidation
+
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    starter = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "starter")
+    )
+    assert starter is not None
+    partner, _profile, store = await _seed_partner_and_store(
+        db_session,
+        slug="c3-paths-shop",
+        email="c3-paths@example.com",
+    )
+    admin = User(
+        email="c3-admin@example.com",
+        full_name="C3 Admin",
+        password_hash=hash_password("admin-pass-1234"),
+        role=UserRole.SUPERADMIN,
+        is_active=True,
+    )
+    db_session.add(admin)
+    await db_session.commit()
+
+    # Warm cache
+    await dropship_subscription_service.get_cached_store_plan_features(
+        db_session, store.id, partner.id
+    )
+    assert await redis_client.get_json(f"store_plan_features:{store.id}") is not None
+
+    # 1) admin_update_plan invalidates all store_plan_features:* after commit
+    await dropship_subscription_service.admin_update_plan(
+        db_session,
+        starter.id,
+        AdminDropshipperPlanUpdate(max_external_products=7),
+        actor=admin,
+    )
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    assert await redis_client.get_json(f"store_plan_features:{store.id}") is None
+
+    # Re-warm cache
+    await dropship_subscription_service.get_cached_store_plan_features(
+        db_session, store.id, partner.id
+    )
+    assert await redis_client.get_json(f"store_plan_features:{store.id}") is not None
+
+    # 2) dropshipping_service.update_settings invalidates all store_plan_features:* after commit
+    await dropshipping_service.update_settings(
+        db_session, DropshippingSettingsUpdate(launch_free_mode=True), actor=admin
+    )
+    await storefront_revalidation.drain_pending_invalidation_tasks()
+    assert await redis_client.get_json(f"store_plan_features:{store.id}") is None
+
+
+async def test_d1_readonly_order_hold_aligned_with_expiry_policy(
+    db_session: AsyncSession,
+) -> None:
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    growth = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "growth")
+    )
+    assert growth is not None
+
+    srow = await db_session.get(DropshippingSettings, 1)
+    if srow is None:
+        srow = DropshippingSettings(
+            id=1, launch_free_mode=False, subscription_expiry_policy="hold_new_orders"
+        )
+        db_session.add(srow)
+    else:
+        srow.launch_free_mode = False
+        srow.subscription_expiry_policy = "hold_new_orders"
+
+    partner, _profile, _store = await _seed_partner_and_store(
+        db_session,
+        slug="d1-hold-shop",
+        email="d1-hold@example.com",
+    )
+    now = datetime.now(UTC)
+    sub = DropshipperSubscription(
+        dropshipper_id=partner.id,
+        plan_id=growth.id,
+        billing_cycle=BillingCycle.MONTHLY.value,
+        status=SubscriptionStatus.EXPIRED.value,
+        order_hold_active=True,
+        current_period_start=now - timedelta(days=40),
+        current_period_end=now - timedelta(days=10),
+        grace_ends_at=now - timedelta(days=7),
+    )
+    db_session.add(sub)
+    await db_session.commit()
+
+    # Policy = hold_new_orders -> readonly reports order_hold_active=True
+    eff_hold = await dropship_subscription_service.resolve_effective_plan_readonly(
+        db_session, partner.id, now=now
+    )
+    assert eff_hold.order_hold_active is True
+
+    # Policy = soft_downgrade -> readonly reports order_hold_active=False (matches full resolver!)
+    srow.subscription_expiry_policy = "soft_downgrade"
+    await db_session.commit()
+    eff_soft = await dropship_subscription_service.resolve_effective_plan_readonly(
+        db_session, partner.id, now=now
+    )
+    assert eff_soft.order_hold_active is False
