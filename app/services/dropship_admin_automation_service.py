@@ -662,6 +662,10 @@ async def evaluate_auto_suspend_risk(
             metadata={"event": "auto_suspend_rto_threshold", "rto_pct": rto_pct},
         )
 
+        from app.services import storefront_revalidation
+
+        storefront_revalidation.mark_plan_changed(db, dropshipper_id=prof.user_id)
+
     if suspended_ids and not dry_run:
         await db.commit()
 

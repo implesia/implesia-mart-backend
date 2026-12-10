@@ -1479,6 +1479,9 @@ async def admin_approve_partner(
         status=DropshipperStatus.APPROVED.value,
         metadata={"shop_name": profile.shop_name, "shop_slug": profile.shop_slug},
     )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_plan_changed(db, dropshipper_id=user.id)
     await db.commit()
     await db.refresh(profile)
     await db.refresh(user)
@@ -1574,6 +1577,9 @@ async def admin_suspend_partner(
         status=DropshipperStatus.SUSPENDED.value,
         reason=cleaned or None,
     )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_plan_changed(db, dropshipper_id=user.id)
     await db.commit()
     await db.refresh(profile)
 
@@ -1622,6 +1628,9 @@ async def admin_reactivate_partner(
         actor_user_id=actor.id,
         status=DropshipperStatus.APPROVED.value,
     )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_plan_changed(db, dropshipper_id=user.id)
     await db.commit()
     await db.refresh(profile)
 

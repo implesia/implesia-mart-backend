@@ -470,6 +470,11 @@ async def update_admin_review(
         target_id=review.id,
         metadata={"product_id": str(product.id), "changes": changes},
     )
+    from app.services import storefront_revalidation
+
+    await storefront_revalidation.mark_stores_listing_master_product(
+        db, product_id=product.id, product_slug=product.slug
+    )
     await db.commit()
     await db.refresh(review)
     return _to_admin_review(review, product, customer)

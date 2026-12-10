@@ -780,6 +780,9 @@ async def admin_add_partner_domain(
             "override_plan": payload.override_plan,
         },
     )
+    from app.services import storefront_revalidation
+
+    storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
     await db.refresh(row)
     return _to_read(row)
