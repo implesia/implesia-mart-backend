@@ -46,9 +46,14 @@ logger = get_logger("storefront_revalidation")
 
 PENDING_EDGE_TAGS_KEY = "edge:revalidate:pending"
 DEAD_LETTER_EDGE_TAGS_KEY = "edge:revalidate:dead_letter"
+RETRY_AFTER_UNTIL_KEY = "edge:revalidate:retry_after_until"
 FLUSH_LOCK_NAME = "edge_revalidate_flush"
 MAX_TAGS_PER_REQUEST = 100
 MAX_EDGE_TAG_LENGTH = 200
+DEAD_LETTER_TTL_SECONDS = 7 * 24 * 3600  # 7 days (G2)
+DEAD_LETTER_MAX_MEMBERS = 10_000  # oldest-first trim cap (G2)
+DEAD_LETTER_HTTP_STATUSES = frozenset({400, 413, 422})  # permanent bad-request only (G1)
+MAX_RETRY_AFTER_SECONDS = 120  # cap Retry-After on 429 (G1)
 _INFO_KEY = "_storefront_invalidation_pending"
 _BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 _HOOKS_REGISTERED = False
@@ -59,7 +64,12 @@ def _short_sha1(value: str) -> str:
 
 
 def build_store_tag(store_slug: str) -> str:
-    """Build a <=200-char store edge tag matching frontend `buildStoreEdgeTag` (F1)."""
+    """Build a <=200-code-point store edge tag matching frontend `buildStoreEdgeTag` (F1/G4).
+
+    Slugs are expected to be ASCII/BMP (no emoji); length is compared by Unicode code points
+    (`len(s)` in Python == `[...s].length` in JS) so non-BMP characters still produce identical
+    outputs on both sides.
+    """
     clean = (store_slug or "").strip().lower()
     if not clean:
         return ""
@@ -70,12 +80,13 @@ def build_store_tag(store_slug: str) -> str:
 
 
 def build_product_tag(store_slug: str, product_slug: str) -> str:
-    """Build a <=200-char product edge tag matching frontend `buildProductEdgeTag` (F1).
+    """Build a <=200-code-point product edge tag matching frontend `buildProductEdgeTag` (F1/G4).
 
     Shared rule (backend + frontend):
-    - If `product:<store>:<product>` is <=200 chars, emit it verbatim.
+    - Slugs are expected to be ASCII/BMP; length is measured in Unicode code points on both sides.
+    - If `product:<store>:<product>` is <=200 code points, emit it verbatim.
     - Otherwise hash the product slug with SHA-1[:16]: `product:<store>:h:<sha1[:16]>`
-      (also hashing `<store>` if it ever exceeds 80 chars).
+      (also hashing `<store>` if it exceeds 80 code points).
     """
     clean_store = (store_slug or "").strip().lower()
     clean_product = (product_slug or "").strip()
@@ -359,25 +370,67 @@ def sign_revalidate_payload(secret: str, timestamp: str, raw_body: str) -> str:
     ).hexdigest()
 
 
+def _parse_retry_after_seconds(header_value: str | None) -> int | None:
+    if not header_value:
+        return None
+    raw = header_value.strip()
+    if not raw:
+        return None
+    try:
+        secs = int(float(raw))
+        return max(1, min(MAX_RETRY_AFTER_SECONDS, secs))
+    except ValueError:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+
+        dt = parsedate_to_datetime(raw)
+        delta = int(dt.timestamp() - time.time())
+        if delta > 0:
+            return min(MAX_RETRY_AFTER_SECONDS, delta)
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
 async def flush_pending_edge_revalidations(
     *,
     http_client: httpx.AsyncClient | None = None,
     max_retries: int = 1,
     max_tags_per_cycle: int | None = None,
     request_timeout: float | None = None,
+    dead_letter_max_members: int = DEAD_LETTER_MAX_MEMBERS,
+    dead_letter_ttl_seconds: int = DEAD_LETTER_TTL_SECONDS,
 ) -> dict[str, int]:
-    """Single-worker Redis-locked flusher sending at most N signed tags per cycle (S2).
+    """Single-worker Redis-locked flusher sending at most N signed tags per cycle (S2/G1/G2).
 
-    Each cycle caps total tags sent (`EDGE_REVALIDATE_MAX_TAGS_PER_CYCLE`, default 100)
-    and uses a bounded per-request timeout (`EDGE_REVALIDATE_REQUEST_TIMEOUT_SECONDS`,
-    default 8s) so a slow cycle finishes well inside the ~28s Redis lock TTL.
-    Unsent and failed tags remain in `edge:revalidate:pending` for subsequent cycles.
+    - Caps tags per cycle at `min(100, EDGE_REVALIDATE_MAX_TAGS_PER_CYCLE)` (F3).
+    - Dead-letters ONLY permanent bad-request statuses `{400, 413, 422}` into a bounded
+      timestamp-scored sorted set (`DEAD_LETTER_EDGE_TAGS_KEY`, 7d TTL, max 10,000) (G1/G2).
+    - Treats `401`, `403`, `404`, `408`, `429`, other 4xx, 5xx, and timeouts as retryable:
+      keeps tags pending with backoff, logs actionable ERROR messages, and honours
+      `Retry-After` on `429` (capped at 120s) (G1).
     """
     url = settings.frontend_revalidate_url.strip()
     secret = settings.frontend_revalidate_secret.get_secret_value().strip()
     if not url or not secret:
         logger.debug("edge_revalidate_skipped_unconfigured")
         return {"configured": 0, "sent": 0, "batches": 0, "failed": 0, "remaining": 0}
+
+    # G1: Respect active Retry-After window from a prior 429 response
+    retry_state = await redis_client.get_json(RETRY_AFTER_UNTIL_KEY)
+    if isinstance(retry_state, dict):
+        until_ts = retry_state.get("until")
+        if isinstance(until_ts, (int, float)) and until_ts > time.time():
+            return {
+                "configured": 1,
+                "rate_limited": 1,
+                "sent": 0,
+                "batches": 0,
+                "failed": 0,
+                "dead_lettered": 0,
+                "remaining": len(await redis_client.smembers_strings(PENDING_EDGE_TAGS_KEY)),
+            }
 
     lock_ttl = max(10, int(settings.edge_revalidate_flush_seconds) - 2)
     lock_token, _skip_reason = await redis_client.acquire_job_lock(
@@ -449,11 +502,14 @@ async def flush_pending_edge_revalidations(
                             pending_chunk = []
                             break
 
-                        # F1: Never retry 4xx forever — move the rejected chunk to a separate
-                        # dead-letter Redis key and let the rest of the queue make progress.
-                        if 400 <= resp.status_code < 500:
-                            await redis_client.sadd_strings(
-                                DEAD_LETTER_EDGE_TAGS_KEY, pending_chunk
+                        # G1 / G2: Dead-letter ONLY permanent bad-request statuses (400, 413, 422)
+                        # into a bounded sorted set with 7-day TTL & oldest-first trimming.
+                        if resp.status_code in DEAD_LETTER_HTTP_STATUSES:
+                            dl_size, dl_trimmed = await redis_client.zadd_bounded_strings(
+                                DEAD_LETTER_EDGE_TAGS_KEY,
+                                pending_chunk,
+                                max_members=dead_letter_max_members,
+                                ttl_seconds=dead_letter_ttl_seconds,
                             )
                             await redis_client.srem_strings(PENDING_EDGE_TAGS_KEY, pending_chunk)
                             dead_lettered += len(pending_chunk)
@@ -461,10 +517,56 @@ async def flush_pending_edge_revalidations(
                                 "edge_revalidate_dead_letter",
                                 status_code=resp.status_code,
                                 tag_count=len(pending_chunk),
+                                dead_letter_size=dl_size,
                                 sample_tags=[t[:80] for t in pending_chunk[:3]],
                             )
+                            if dl_trimmed > 0 or dl_size >= dead_letter_max_members:
+                                logger.warning(
+                                    "edge_revalidate_dead_letter_capped",
+                                    current_size=dl_size,
+                                    trimmed=dl_trimmed,
+                                    cap=dead_letter_max_members,
+                                )
                             pending_chunk = []
                             break
+
+                        # G1: Other 4xx (401/403/404/408/429/etc.) are retryable operational errors;
+                        # keep tags in pending queue and log at ERROR level with clear reason.
+                        if 400 <= resp.status_code < 500:
+                            if resp.status_code in (401, 403):
+                                reason = "revalidate secret/auth mismatch"
+                            elif resp.status_code == 404:
+                                reason = "revalidate URL wrong"
+                            elif resp.status_code == 429:
+                                reason = "rate limited"
+                            else:
+                                reason = "retryable client error"
+
+                            retry_after_sec: int | None = None
+                            if resp.status_code == 429:
+                                retry_after_sec = _parse_retry_after_seconds(
+                                    resp.headers.get("Retry-After")
+                                )
+                                if retry_after_sec is not None:
+                                    await redis_client.set_json(
+                                        RETRY_AFTER_UNTIL_KEY,
+                                        {"until": time.time() + retry_after_sec},
+                                        ttl_seconds=retry_after_sec + 5,
+                                    )
+
+                            logger.error(
+                                "edge_revalidate_retryable_4xx",
+                                reason=reason,
+                                status_code=resp.status_code,
+                                attempt=attempt,
+                                tag_count=len(pending_chunk),
+                                retry_after_seconds=retry_after_sec,
+                            )
+                            if resp.status_code == 429 and retry_after_sec is not None:
+                                break
+                            if attempt < max_retries:
+                                await asyncio.sleep(0.5 * (2**attempt))
+                            continue
 
                         # 5xx: if the response lists specific `failed` tags, remove only those
                         # that succeeded and retry/keep the failed ones pending.

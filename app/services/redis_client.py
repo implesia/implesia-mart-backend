@@ -65,6 +65,7 @@ class AsyncRedisClient:
         self._mem_notify_throttle: dict[str, float] = {}
         self._mem_kv: dict[str, tuple[float, str]] = {}
         self._mem_sets: dict[str, set[str]] = {}
+        self._mem_zsets: dict[str, tuple[float, dict[str, float]]] = {}
 
     @property
     def is_redis_available(self) -> bool:
@@ -139,6 +140,7 @@ class AsyncRedisClient:
         self._mem_notify_throttle.clear()
         self._mem_kv.clear()
         self._mem_sets.clear()
+        self._mem_zsets.clear()
 
     def _prune_mem_tickets(self, now: float) -> None:
         expired = [k for k, (exp, _) in self._mem_tickets.items() if exp <= now]
@@ -514,6 +516,87 @@ class AsyncRedisClient:
             bucket.difference_update(clean)
             if not bucket:
                 self._mem_sets.pop(key, None)
+
+    async def zadd_bounded_strings(
+        self,
+        key: str,
+        members: set[str] | list[str],
+        *,
+        max_members: int = 10_000,
+        ttl_seconds: int = 604_800,
+    ) -> tuple[int, int]:
+        """Add strings to a timestamp-scored sorted set, trim oldest past max_members, refresh TTL.
+
+        Returns `(current_size, trimmed_count)`.
+        """
+        clean = [m for m in members if m]
+        if not clean:
+            return 0, 0
+        now = time.time()
+        cap = max(1, int(max_members))
+        ttl = max(1, int(ttl_seconds))
+        mapping = {m: now + i * 1e-6 for i, m in enumerate(clean)}
+        if self._connected and self._client is not None:
+            try:
+                await self._client.zadd(key, mapping)
+                size = int(await self._client.zcard(key))
+                trimmed = 0
+                if size > cap:
+                    excess = size - cap
+                    await self._client.zremrangebyrank(key, 0, excess - 1)
+                    trimmed = excess
+                    size = cap
+                await self._client.expire(key, ttl)
+                return size, trimmed
+            except (RedisError, OSError) as exc:
+                self._warn_once(f"zset_add_failed: {exc}")
+
+        existing = self._mem_zsets.get(key)
+        if existing is None or existing[0] <= now:
+            zmap: dict[str, float] = {}
+        else:
+            zmap = existing[1]
+        zmap.update(mapping)
+        trimmed = 0
+        if len(zmap) > cap:
+            ordered = sorted(zmap.items(), key=lambda kv: kv[1])
+            excess = len(zmap) - cap
+            for k_old, _ in ordered[:excess]:
+                zmap.pop(k_old, None)
+            trimmed = excess
+        self._mem_zsets[key] = (now + ttl, zmap)
+        return len(zmap), trimmed
+
+    async def zmembers_strings(self, key: str) -> set[str]:
+        if self._connected and self._client is not None:
+            try:
+                raw = await self._client.zrange(key, 0, -1)
+                return {str(x) for x in raw}
+            except (RedisError, OSError) as exc:
+                self._warn_once(f"zset_members_failed: {exc}")
+        existing = self._mem_zsets.get(key)
+        if existing is None or existing[0] <= time.time():
+            self._mem_zsets.pop(key, None)
+            return set()
+        return set(existing[1].keys())
+
+    async def key_ttl_seconds(self, key: str) -> int | None:
+        """Return remaining TTL in seconds for a key (or None if missing/no TTL)."""
+        if self._connected and self._client is not None:
+            try:
+                ttl = int(await self._client.ttl(key))
+                return ttl if ttl > 0 else None
+            except (RedisError, OSError) as exc:
+                self._warn_once(f"ttl_check_failed: {exc}")
+        zentry = self._mem_zsets.get(key)
+        if zentry is not None:
+            rem = int(zentry[0] - time.time())
+            return rem if rem > 0 else None
+        kventry = self._mem_kv.get(key)
+        if kventry is not None:
+            rem = int(kventry[0] - time.monotonic())
+            return rem if rem > 0 else None
+        return None
 
     async def incr_with_ttl(self, key: str, *, ttl_seconds: int) -> int:
         if self._connected and self._client is not None:

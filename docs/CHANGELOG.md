@@ -2,6 +2,13 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **QA Fix Phase 4 v5 — Final Hardening G1/G2/G4 (2026-12-10). Branch `fix/qa-phase-4-storefront-performance-scale` → `testing`. No migrations.**
+  - **G1 (Narrow 4xx dead-lettering)**: Dead-letter ONLY permanent bad-request statuses `{400, 413, 422}`; keep `401`, `403`, `404`, `408`, `429` (and other 4xx) in `edge:revalidate:pending` with backoff, log at `ERROR` level with actionable reason (`revalidate secret/auth mismatch`, `revalidate URL wrong`, `rate limited`), and honour `Retry-After` on `429` capped at `120s` via `edge:revalidate:retry_after_until`.
+  - **G2 (Bounded dead-letter sorted set)**: Stored dead-letter tags in a timestamp-scored Redis sorted set (`redis_client.zadd_bounded_strings`) with 7-day refreshed TTL (`604800s`) and oldest-first cap (`10,000` members), logging a `WARNING` when trimmed/capped.
+  - **G4 (Shared edge-tag test vector)**: Documented ASCII/BMP expectation and Unicode code-point length parity across Python and JS, and added the shared fixed test vector covering 249-char tags, store slug >80, mixed case, Bengali, and non-BMP emoji.
+  - **Frontend (`implesia-mart`)**: Paired with `fix/qa-phase-4-storefront-performance-scale` (G3 1000-entry `/routing` cache cap + opportunistic expiry pruning, G4 `[...str].length` code-point parity + identical shared test vector).
+  - Files touched: `app/services/redis_client.py`, `app/services/storefront_revalidation.py`, `tests/test_qa_phase4_scale.py`, `docs/CHANGELOG.md`.
+
 - **QA Fix Phase 4 v4 — Follow-Up Fixes F1/F2/F3 (2026-12-10). Branch `fix/qa-phase-4-storefront-performance-scale` → `testing`. No migrations.**
   - **F1 (Safe <=200-char edge tags & 4xx dead-letter)**: Added `build_store_tag` and `build_product_tag` in `app/services/storefront_revalidation.py` hashing over-long (>200 chars) product tags as `product:<store>:h:<sha1[:16]>` (matching frontend `lib/edge-tags.ts`). On any `4xx` response from the frontend revalidate endpoint, the flusher moves the chunk to `edge:revalidate:dead_letter`, logs only tag count + up to 3 samples, never retries `4xx`, and continues draining the queue.
   - **F2 (`/routing` hides non-live stores)**: Updated `dropshipper_store_service.public_get_store_routing` so unpublished, suspended, unknown, and old slugs of non-live stores all return identical `404 Store not found`; removed `is_published` from `PublicStoreRoutingRead`.

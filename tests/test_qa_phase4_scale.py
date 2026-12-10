@@ -1217,7 +1217,7 @@ async def test_f1_overlong_tag_hashing_and_4xx_dead_letter_and_f3_clamp(
     assert (
         await redis_client.smembers_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY) == set()
     )
-    assert await redis_client.smembers_strings(
+    assert await redis_client.zmembers_strings(
         storefront_revalidation.DEAD_LETTER_EDGE_TAGS_KEY
     ) == {"store:bad-chunk"}
 
@@ -1235,3 +1235,193 @@ async def test_f1_overlong_tag_hashing_and_4xx_dead_letter_and_f3_clamp(
         )
     assert clamp_res["sent"] == 100
     assert clamp_res["remaining"] == 20
+
+
+async def test_g1_narrow_4xx_dead_letter_and_retryable_401_404_429_retry_after(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    import httpx
+    from pydantic import SecretStr
+
+    from app.core.config import settings
+    from app.services import storefront_revalidation
+
+    secret = "test-revalidate-hmac-secret-32chars"
+    monkeypatch.setattr(
+        settings, "frontend_revalidate_url", "https://example.test/api/internal/revalidate"
+    )
+    monkeypatch.setattr(settings, "frontend_revalidate_secret", SecretStr(secret))
+
+    # 1) 400, 413, 422 -> dead-lettered and removed from pending queue
+    for status_code in (400, 413, 422):
+        redis_client.reset_memory_state()
+        tag = f"store:perm-{status_code}"
+        await redis_client.sadd_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY, [tag])
+
+        def _perm_handler(_req: httpx.Request, code: int = status_code) -> httpx.Response:
+            return httpx.Response(code, json={"error": "bad"})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_perm_handler)) as client:
+            res = await storefront_revalidation.flush_pending_edge_revalidations(
+                http_client=client, max_retries=1
+            )
+        assert res["dead_lettered"] == 1
+        assert (
+            await redis_client.smembers_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY)
+            == set()
+        )
+        assert await redis_client.zmembers_strings(
+            storefront_revalidation.DEAD_LETTER_EDGE_TAGS_KEY
+        ) == {tag}
+
+    # 2) 401, 404, 429 -> tags stay pending, nothing dead-lettered, retried next cycle
+    for status_code in (401, 404, 429):
+        redis_client.reset_memory_state()
+        tag = f"store:retry-{status_code}"
+        await redis_client.sadd_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY, [tag])
+
+        def _retry_handler(_req: httpx.Request, code: int = status_code) -> httpx.Response:
+            headers = {"Retry-After": "999"} if code == 429 else {}
+            return httpx.Response(code, headers=headers, json={"error": "retryable"})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_retry_handler)) as client:
+            res = await storefront_revalidation.flush_pending_edge_revalidations(
+                http_client=client, max_retries=0
+            )
+        assert res["dead_lettered"] == 0
+        assert res["failed"] == 1
+        assert await redis_client.smembers_strings(
+            storefront_revalidation.PENDING_EDGE_TAGS_KEY
+        ) == {tag}
+        assert (
+            await redis_client.zmembers_strings(storefront_revalidation.DEAD_LETTER_EDGE_TAGS_KEY)
+            == set()
+        )
+
+        if status_code == 429:
+            # Retry-After capped at 120s and next immediate cycle is skipped while window active
+            ttl = await redis_client.key_ttl_seconds(storefront_revalidation.RETRY_AFTER_UNTIL_KEY)
+            assert ttl is not None and 1 <= ttl <= 125
+            async with httpx.AsyncClient(transport=httpx.MockTransport(_retry_handler)) as client:
+                skipped = await storefront_revalidation.flush_pending_edge_revalidations(
+                    http_client=client, max_retries=0
+                )
+            assert skipped.get("rate_limited") == 1
+            assert skipped["sent"] == 0
+            # Clearing retry-after lets the next cycle flush cleanly
+            await redis_client.delete_key(storefront_revalidation.RETRY_AFTER_UNTIL_KEY)
+
+        def _ok_next(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            return httpx.Response(200, json={"revalidated": len(body["tags"])})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_ok_next)) as client:
+            ok_res = await storefront_revalidation.flush_pending_edge_revalidations(
+                http_client=client, max_retries=0
+            )
+        assert ok_res["sent"] == 1
+        assert (
+            await redis_client.smembers_strings(storefront_revalidation.PENDING_EDGE_TAGS_KEY)
+            == set()
+        )
+
+
+async def test_g2_dead_letter_ttl_and_oldest_first_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+    from pydantic import SecretStr
+
+    from app.core.config import settings
+    from app.services import storefront_revalidation
+
+    redis_client.reset_memory_state()
+    secret = "test-revalidate-hmac-secret-32chars"
+    monkeypatch.setattr(
+        settings, "frontend_revalidate_url", "https://example.test/api/internal/revalidate"
+    )
+    monkeypatch.setattr(settings, "frontend_revalidate_secret", SecretStr(secret))
+
+    def _400(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": "bad"})
+
+    # Push 8 tags in 2 cycles with dead_letter_max_members=5 -> size stays <=5 and TTL is set
+    await redis_client.sadd_strings(
+        storefront_revalidation.PENDING_EDGE_TAGS_KEY, ["store:dl-0", "store:dl-1", "store:dl-2"]
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_400)) as client:
+        await storefront_revalidation.flush_pending_edge_revalidations(
+            http_client=client, max_retries=0, dead_letter_max_members=5
+        )
+    ttl = await redis_client.key_ttl_seconds(storefront_revalidation.DEAD_LETTER_EDGE_TAGS_KEY)
+    assert ttl is not None and ttl > 6 * 24 * 3600
+
+    await redis_client.sadd_strings(
+        storefront_revalidation.PENDING_EDGE_TAGS_KEY,
+        ["store:dl-3", "store:dl-4", "store:dl-5", "store:dl-6", "store:dl-7"],
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_400)) as client:
+        await storefront_revalidation.flush_pending_edge_revalidations(
+            http_client=client, max_retries=0, dead_letter_max_members=5
+        )
+    members = await redis_client.zmembers_strings(storefront_revalidation.DEAD_LETTER_EDGE_TAGS_KEY)
+    assert len(members) == 5
+    # Oldest batch (dl-0, dl-1, dl-2) was trimmed first
+    assert {"store:dl-0", "store:dl-1", "store:dl-2"}.isdisjoint(members)
+
+
+async def test_g4_shared_edge_tag_test_vector() -> None:
+    from app.services import storefront_revalidation
+
+    # Shared fixed vector mirrored identically in frontend tests/qa-phase4-scale.test.ts
+    vectors: list[tuple[str, str, str, str]] = [
+        ("product", "Demo-Shop", "Heater-1", "product:demo-shop:Heater-1"),
+        (
+            "product",
+            "s" * 80,
+            "p" * 160,
+            f"product:{'s' * 80}:h:84df74942c731045",
+        ),
+        (
+            "product",
+            "x" * 85,
+            "y" * 120,
+            "product:h:309d21ed65c4b079:h:24c4850aaa7a3f04",
+        ),
+        (
+            "product",
+            "MixedCase-Shop",
+            "Winter-Jacket-2026",
+            "product:mixedcase-shop:Winter-Jacket-2026",
+        ),
+        (
+            "product",
+            "bangla-shop",
+            "রুম-হিটার-" + "ক" * 190,
+            "product:bangla-shop:h:385101be94e8b032",
+        ),
+        (
+            "product",
+            "emoji-shop",
+            "🔥" * 180,
+            "product:emoji-shop:" + "🔥" * 180,
+        ),
+        (
+            "product",
+            "emoji-shop",
+            "🔥" * 190,
+            "product:emoji-shop:h:bfce0f4da6e01eae",
+        ),
+        ("store", "My-Shop", "", "store:my-shop"),
+        ("store", "z" * 205, "", "store:h:a666c3c6bf3753e1"),
+    ]
+    for kind, store_slug, prod_slug, expected in vectors:
+        actual = (
+            storefront_revalidation.build_store_tag(store_slug)
+            if kind == "store"
+            else storefront_revalidation.build_product_tag(store_slug, prod_slug)
+        )
+        assert actual == expected
+        assert len(actual) <= 200
