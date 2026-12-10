@@ -6,6 +6,10 @@ Create Date: 2026-12-09
 
 Additive, index-only migration. Uses CREATE/DROP INDEX CONCURRENTLY inside an
 autocommit block on PostgreSQL so live reads and writes are never blocked.
+Sets session-level statement_timeout = 0 and lock_timeout = '10s' on the
+one-off autocommit connection; if the lock timeout hits, the migration fails
+cleanly and can be rerun safely (invalid partial indexes are dropped first and
+creation uses IF NOT EXISTS).
 """
 
 from __future__ import annotations
@@ -54,6 +58,8 @@ def upgrade() -> None:
     dialect = op.get_bind().dialect.name
     if dialect == "postgresql":
         with op.get_context().autocommit_block():
+            op.execute(sa.text("SET statement_timeout = 0"))
+            op.execute(sa.text("SET lock_timeout = '10s'"))
             for name, target in _INDEX_SPECS:
                 _drop_invalid_pg_index(name)
                 op.execute(sa.text(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON {target}"))
