@@ -114,4 +114,5 @@ async def test_phase16_sitemap_slugs_and_product_feed_xml(
     for _ in range(10):
         resp = await client.get(f"/api/v1/public/stores/{slug}")
         assert resp.status_code == 200
-        assert "public" in resp.headers.get("cache-control", "")
+        assert resp.headers.get("cache-control") == "private, no-store"
+        assert "s-maxage" not in (resp.headers.get("cache-control") or "")

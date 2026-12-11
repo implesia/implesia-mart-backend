@@ -1604,9 +1604,10 @@ Protected by dynamic RBAC module `orders` (`read` for GET routes; `write` for PO
 | GET | `/api/v1/dropshipper/store/preview` | partner owner (`CurrentUser`, `no-store`) | — | `PublicStorefrontRead` (owner-only draft preview; 401 guest, 404 if user has no store) |
 | GET | `/api/v1/dropshipper/store/preview/products` | partner owner (`CurrentUser`, `no-store`) | `q`, `category`, `featured`, `page`, `page_size` | `PublicStoreProductListResponse` |
 | GET | `/api/v1/dropshipper/store/preview/products/{product_slug}` | partner owner (`CurrentUser`, `no-store`) | — | `PublicStoreProductRead` |
-| GET | `/api/v1/public/stores/{slug}` | public (rate-limited) | — | `200 PublicStorefrontRead`, `301` (`Location` + `X-Store-Redirect-Slug`) on historical slug, or `404` |
-| GET | `/api/v1/public/stores/{slug}/products` | public (rate-limited) | `q`, `category`, `featured`, `page`, `page_size` | `200 PublicStoreProductListResponse`, `301` on historical slug, or `404` |
-| GET | `/api/v1/public/stores/{slug}/products/{product_slug}` | public (rate-limited) | — | `200 PublicStoreProductRead`, `301` on historical slug, or `404` |
+| GET | `/api/v1/public/stores/{slug}` | public (rate-limited) | — | `200 PublicStorefrontRead`, `301` (`Location` + `X-Store-Redirect-Slug`, `Cache-Control: no-store`) on historical slug, or `404`. `200` and `404` send `Cache-Control: private, no-store` plus `CDN-Cache-Control: no-store` and `Cloudflare-CDN-Cache-Control: no-store`. |
+| GET | `/api/v1/public/stores/{slug}/routing` | public (rate-limited) | — | `200 PublicStoreRoutingRead` or `404`. Same `private, no-store` visibility cache headers as the store document. |
+| GET | `/api/v1/public/stores/{slug}/products` | public (rate-limited) | `q`, `category`, `featured`, `page`, `page_size` | `200 PublicStoreProductListResponse`, `301` on historical slug, or `404`. Same `private, no-store` visibility cache headers. |
+| GET | `/api/v1/public/stores/{slug}/products/{product_slug}` | public (rate-limited) | — | `200 PublicStoreProductRead`, `301` on historical slug, or `404`. Same `private, no-store` visibility cache headers. |
 | GET | `/api/v1/admin/dropshipping/store-diagnostic` | staff (`dropshipping:read`, `no-store`) | `slug` and/or `profile_id` | `AdminStoreDiagnosticRead` (read-only visibility check) |
 | GET | `/api/v1/admin/dropshipping/partners` | staff (`dropshipping:read`, `no-store`) | `status`, `tier`, `q`, `page`, `page_size` | `AdminDropshipperListResponse` (each item now includes `store_slug`, `store_published`, `store_published_at`) |
 

@@ -301,13 +301,32 @@ async def test_publish_readiness_explicit_publish_unpublish_audit_and_preview(
     pub_live = await client.get(f"/api/v1/public/stores/{slug}")
     assert pub_live.status_code == 200, pub_live.text
     assert pub_live.json()["slug"] == slug
+    assert pub_live.headers["cache-control"] == "private, no-store"
+    assert "s-maxage" not in pub_live.headers["cache-control"]
+    assert "stale-while-revalidate" not in pub_live.headers["cache-control"]
+    assert pub_live.headers["cdn-cache-control"] == "no-store"
+    assert pub_live.headers["cloudflare-cdn-cache-control"] == "no-store"
+
+    pub_products = await client.get(f"/api/v1/public/stores/{slug}/products")
+    assert pub_products.status_code == 200, pub_products.text
+    assert pub_products.headers["cache-control"] == "private, no-store"
+
+    pub_routing = await client.get(f"/api/v1/public/stores/{slug}/routing")
+    assert pub_routing.status_code == 200, pub_routing.text
+    assert pub_routing.headers["cache-control"] == "private, no-store"
 
     # Explicit unpublish returns to draft, clears published_at, public returns 404, audit recorded
     unpub = await client.post("/api/v1/dropshipper/store/unpublish", headers=ds_headers)
     assert unpub.status_code == 200, unpub.text
     assert unpub.json()["is_published"] is False
     assert unpub.json()["published_at"] is None
-    assert (await client.get(f"/api/v1/public/stores/{slug}")).status_code == 404
+    unpublished = await client.get(f"/api/v1/public/stores/{slug}")
+    assert unpublished.status_code == 404
+    assert unpublished.headers["cache-control"] == "private, no-store"
+    assert unpublished.headers["cdn-cache-control"] == "no-store"
+    unpublished_routing = await client.get(f"/api/v1/public/stores/{slug}/routing")
+    assert unpublished_routing.status_code == 404
+    assert unpublished_routing.headers["cache-control"] == "private, no-store"
 
     audit_actions = list(
         (

@@ -120,7 +120,20 @@ async def list_public_store_sitemap_slugs(
     }
 
 
-_PUBLIC_STORE_CACHE = "public, max-age=30, s-maxage=60, stale-while-revalidate=120"
+# Visibility reads are the source of truth SSR uses after `store:<slug>` HTML purge.
+# A shared cache of a previous 200 (s-maxage + stale-while-revalidate) is rendered
+# again and written back into the edge HTML cache. Do not store these responses.
+# The HTML edge cache (frontend revalidate + tag purge) is the scale layer.
+PUBLIC_STORE_VISIBILITY_CACHE_HEADERS: dict[str, str] = {
+    "Cache-Control": "private, no-store",
+    "CDN-Cache-Control": "no-store",
+    "Cloudflare-CDN-Cache-Control": "no-store",
+}
+
+
+def _apply_visibility_cache(response: Response) -> None:
+    for name, value in PUBLIC_STORE_VISIBILITY_CACHE_HEADERS.items():
+        response.headers[name] = value
 
 
 @router.get("/{slug}", response_model=PublicStorefrontRead)
@@ -141,7 +154,7 @@ async def get_public_store(
         ver_id = str(data.published_version.get("id") or "")
     etag_src = f"{data.slug}:{ver_id}:{data.primary_custom_domain or ''}:{int(data.orders_on_hold)}"
     response.headers["ETag"] = f'W/"{etag_src}"'
-    response.headers["Cache-Control"] = _PUBLIC_STORE_CACHE
+    _apply_visibility_cache(response)
     return data
 
 
@@ -156,7 +169,7 @@ async def get_public_store_routing(
     """Lightweight read-only routing lookup for proxy.ts (S3)."""
     del request
     data = await dropshipper_store_service.public_get_store_routing(db, slug)
-    response.headers["Cache-Control"] = "public, max-age=60, s-maxage=60"
+    _apply_visibility_cache(response)
     return data
 
 
@@ -186,7 +199,7 @@ async def list_public_store_products(
         )
     except StoreSlugRedirectError as exc:
         return _slug_redirect_response(exc.target_slug, "/products")
-    response.headers["Cache-Control"] = _PUBLIC_STORE_CACHE
+    _apply_visibility_cache(response)
     return data
 
 
@@ -204,7 +217,7 @@ async def get_public_store_product(
         data = await dropshipper_store_service.public_get_product(db, slug, product_slug)
     except StoreSlugRedirectError as exc:
         return _slug_redirect_response(exc.target_slug, f"/products/{product_slug}")
-    response.headers["Cache-Control"] = _PUBLIC_STORE_CACHE
+    _apply_visibility_cache(response)
     return data
 
 
@@ -225,7 +238,7 @@ async def get_public_store_landing_product(
         )
     except StoreSlugRedirectError as exc:
         return _slug_redirect_response(exc.target_slug, f"/lp/{product_slug}")
-    response.headers["Cache-Control"] = _PUBLIC_STORE_CACHE
+    _apply_visibility_cache(response)
     return data
 
 
