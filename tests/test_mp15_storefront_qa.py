@@ -187,7 +187,9 @@ async def test_security_cross_tenant_isolation_and_zero_internal_leakage(
     # Public storefront response leaks zero internal secrets & sets cache headers
     pub = await client.get(f"/api/v1/public/stores/{slug_b}")
     assert pub.status_code == 200
-    assert "public" in pub.headers.get("cache-control", "")
+    assert pub.headers.get("cache-control") == "private, no-store"
+    assert "s-maxage" not in pub.headers.get("cache-control", "")
+    assert pub.headers.get("cdn-cache-control") == "no-store"
     assert pub.headers.get("etag")
     raw_text = json.dumps(pub.json())
     assert "super-secret-capi-token-never-leak" not in raw_text

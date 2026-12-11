@@ -118,9 +118,27 @@ def _jsonable(value: Any) -> Any:
     return str(value)
 
 
+def _public_store_visibility_error_headers(
+    request: Request, status_code: int
+) -> dict[str, str] | None:
+    """Keep unpublished/hidden store reads out of shared caches.
+
+    A 404 raised before the route sets headers would otherwise leave
+    ``Cache-Control`` unset. Success responses set the same headers in
+    ``public_stores._apply_visibility_cache``.
+    """
+    if status_code != status.HTTP_404_NOT_FOUND or request.method not in {"GET", "HEAD"}:
+        return None
+    if "/public/stores/" not in request.url.path:
+        return None
+    from app.api.v1.endpoints.public_stores import PUBLIC_STORE_VISIBILITY_CACHE_HEADERS
+
+    return dict(PUBLIC_STORE_VISIBILITY_CACHE_HEADERS)
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
-    async def _app_error(_: Request, exc: AppError) -> JSONResponse:
+    async def _app_error(request: Request, exc: AppError) -> JSONResponse:
         payload = _envelope(exc.code, exc.message, exc.details)
         if isinstance(exc, PlanLimitError):
             payload["error"]["message_bn"] = exc.message_bn
@@ -130,6 +148,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=exc.status_code,
             content=payload,
+            headers=_public_store_visibility_error_headers(request, exc.status_code),
         )
 
     @app.exception_handler(RequestValidationError)

@@ -49,10 +49,11 @@ If your Postgres instance has `max_connections = 100` (common default on managed
 
 ## 2. Public Storefront Safeguards (Phase 4)
 
-1. **Zero-write public reads (A-11):** Public storefront GETs use `resolve_effective_plan_readonly` + Redis cache (`store_plan_features:{store_id}`, 60 s TTL). Shopper page views never trigger `INSERT`/`UPDATE`, `commit()`, or wallet auto-renew.
-2. **Per-statement timeout (B-08):** Public read endpoints in `app/api/v1/endpoints/public_stores.py` use `PublicDbSession`, which runs `SET LOCAL statement_timeout = '5000ms'` on PostgreSQL so a slow query cannot pin a pool connection indefinitely.
-3. **Batch-safe background jobs (A-12):** `run_premium_grace_sweep` and `run_plan_expiry_reminders_job` filter to candidate rows only and iterate via keyset pagination (`batch_size=500`) with a commit per batch.
-4. **Composite hot-path indexes (B-09, migration `0151`):**
+1. **Zero-write public reads (A-11):** Public storefront GETs use `resolve_effective_plan_readonly` + Redis cache (`store_plan_features:{store_id}`, 60 s TTL). Shopper page views never trigger `INSERT`/`UPDATE`, `commit()`, or wallet auto-renew. The plan-features cache is consulted only after the publish gate (`is_published` and approved partner). It is not a cache of the store JSON.
+2. **Visibility JSON is `private, no-store`:** `GET /api/v1/public/stores/{slug}`, `/routing`, `/products`, `/products/{product_slug}`, and `/lp/{product_slug}` must not be stored by a shared cache. The scale layer for `/s/{slug}` is the frontend HTML edge cache (`revalidate` + `store:<slug>` purge). Caching the JSON that SSR re-reads after that purge re-publishes a draft storefront.
+3. **Per-statement timeout (B-08):** Public read endpoints in `app/api/v1/endpoints/public_stores.py` use `PublicDbSession`, which runs `SET LOCAL statement_timeout = '5000ms'` on PostgreSQL so a slow query cannot pin a pool connection indefinitely.
+4. **Batch-safe background jobs (A-12):** `run_premium_grace_sweep` and `run_plan_expiry_reminders_job` filter to candidate rows only and iterate via keyset pagination (`batch_size=500`) with a commit per batch.
+5. **Composite hot-path indexes (B-09, migration `0151`):**
    - `orders(dropshipper_id, created_at DESC)`
    - `orders(dropshipper_id, origin, created_at)`
    - `dropshipper_incomplete_orders(store_id, phone)`
