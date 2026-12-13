@@ -147,7 +147,7 @@ _DEFAULT_PLANS = (
         "allow_priority_support": True,
         "hide_powered_by": True,
         "is_public": True,
-        "highlight_badge": "Pro",
+        "highlight_badge": "Best value",
         "is_active": True,
         "sort_order": 3,
     },
