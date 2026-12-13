@@ -2,6 +2,12 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Staging E2E logic bug fixes — support chat channel scoping & verification (2026-12-13). Branch `fix/staging-e2e-logic-bugs` → `testing`. No migrations.**
+  - **Support chat channel scoping:** Added `type: Literal["customer_support", "dropshipper_support"] = "customer_support"` to `ConversationCreateRequest` (`app/schemas/communication.py`), optional `type` filter to `GET /api/v1/customer/conversations` (`app/api/v1/endpoints/customer_communication.py`), and updated `start_or_reuse_customer_conversation` (`app/services/communication_service.py`) to persist and reuse conversations strictly by `type` (verifying `DropshipperProfile` for `dropshipper_support` and never reusing legacy `customer_support` threads titled with `Partner Support`).
+  - Added regression tests in `tests/test_staging_e2e_logic_bugs.py` covering `GET /api/v1/users?role=staff&is_active=true` excluding dropshippers/customers + 403 on assigning dropshipper, `pricing_service.price_line` zero-discount below min tier threshold & exact rounding, and customer vs partner support thread isolation.
+  - **Frontend (`implesia-mart`):** Paired with `fix/staging-e2e-logic-bugs` (Assigned Staff dropdown `role=staff` filter, product page entry tier visibility in `tier-display.ts`, and channel-scoped chat subject resolution).
+  - Files touched: `app/schemas/communication.py`, `app/services/communication_service.py`, `app/api/v1/endpoints/customer_communication.py`, `tests/test_staging_e2e_logic_bugs.py`, `docs/CHANGELOG.md`.
+
 - **QA Fix Phase 8 — Final regression and staging verification (2026-12-13). Branch `fix/qa-phase-8-regression` → `testing`. No migrations, no behaviour change.**
   - Added automated regression coverage for audit TC-12 (IDOR partner isolation), TC-13 (pending partner 403), TC-14 (payout edge values), TC-17 (draft preview token guard), and TC-18 (Turnstile bilingual error), plus full Phase 1–7 Alembic migration chain round-trip (`0147 → 0152 → 0147 → 0152`) on both SQLite and Postgres 16.
   - **Frontend (`implesia-mart`):** Paired with `fix/qa-phase-8-regression` (`docs/qa-staging-checklist.md` + local production build & route smoke verification).

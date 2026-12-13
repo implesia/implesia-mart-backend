@@ -12,6 +12,7 @@ from app.schemas.communication import (
     AttachmentUploadResponse,
     ConversationCreateRequest,
     ConversationRead,
+    ConversationTypeLiteral,
     CustomerConversationListResponse,
     CustomerMessageCreateRequest,
     MarkReadResponse,
@@ -27,12 +28,14 @@ router = APIRouter(dependencies=[Depends(no_store)])
 async def list_customer_conversations(
     db: DbSession,
     user: CurrentUser,
+    type: ConversationTypeLiteral | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=50),
 ) -> CustomerConversationListResponse:
     return await communication_service.list_customer_conversations(
         db,
         user,
+        conversation_type=type,
         page=page,
         page_size=page_size,
     )
