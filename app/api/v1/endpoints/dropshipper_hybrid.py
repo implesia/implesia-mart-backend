@@ -188,6 +188,18 @@ async def list_incomplete_orders(
     )
 
 
+@router.get(
+    "/incomplete-orders/{record_id}",
+    response_model=DropshipperIncompleteOrderRead,
+)
+async def get_incomplete_order(
+    record_id: uuid.UUID,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> DropshipperIncompleteOrderRead:
+    return await dropshipper_hybrid_service.get_incomplete_order(db, user, record_id)
+
+
 @router.patch(
     "/incomplete-orders/{record_id}",
     response_model=DropshipperIncompleteOrderRead,

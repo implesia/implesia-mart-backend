@@ -230,3 +230,95 @@ async def test_ux02_bulk_add_preserves_distinct_descriptions_and_slugs(
     assert pub2.title == "Room Heater 2000W"
     assert pub2.description == "Unique heater description 2000W ceramic."
     assert pub1.description != pub2.description
+
+
+# ---------------------------------------------------------------------------
+# UX-06: Incomplete order prefill fetch & idempotent auto-link within window
+# ---------------------------------------------------------------------------
+
+
+async def test_ux06_incomplete_auto_link_idempotent_and_window(
+    db_session: AsyncSession,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from app.models.dropshipper_hybrid import DropshipperIncompleteOrder, IncompleteOrderStatus
+    from app.services import dropshipper_hybrid_service
+
+    user, profile = await _make_approved_partner(
+        db_session, email="ux06-partner@example.com", slug="ux06-shop"
+    )
+    store = DropshipperStore(
+        dropshipper_id=user.id,
+        profile_id=profile.id,
+        slug=profile.shop_slug,
+        is_published=True,
+    )
+    db_session.add(store)
+    await db_session.flush()
+
+    now = datetime.now(UTC)
+    recent = DropshipperIncompleteOrder(
+        store_id=store.id,
+        dropshipper_id=user.id,
+        customer_name="Rahim",
+        phone="01711223344",
+        district="Dhaka",
+        area="Mirpur",
+        address="House 10",
+        items_json=[
+            {
+                "source_type": "implesia",
+                "product_id": str(uuid.uuid4()),
+                "title": "Test Kettle",
+                "quantity": 1,
+                "unit_price": 570,
+            }
+        ],
+        estimated_total=570,
+        status=IncompleteOrderStatus.OPEN.value,
+        created_at=now - timedelta(days=1),
+        updated_at=now - timedelta(days=1),
+    )
+    expired = DropshipperIncompleteOrder(
+        store_id=store.id,
+        dropshipper_id=user.id,
+        customer_name="Rahim Old",
+        phone="01711223344",
+        district="Dhaka",
+        area="Mirpur",
+        address="House 10",
+        items_json=[],
+        estimated_total=400,
+        status=IncompleteOrderStatus.OPEN.value,
+        created_at=now - timedelta(days=10),
+        updated_at=now - timedelta(days=10),
+    )
+    db_session.add_all([recent, expired])
+    await db_session.commit()
+
+    # First call converts recent (within 7d window), leaves >7d expired record open
+    linked = await dropshipper_hybrid_service.mark_incomplete_converted(
+        db_session,
+        store_id=store.id,
+        phone="01711223344",
+        order_number="IM-UX06-001",
+    )
+    assert linked == 1
+    await db_session.refresh(recent)
+    await db_session.refresh(expired)
+    assert recent.status == IncompleteOrderStatus.CONVERTED.value
+    assert recent.converted_order_number == "IM-UX06-001"
+    assert expired.status == IncompleteOrderStatus.OPEN.value
+
+    # Second call with another order number is idempotent — does NOT overwrite existing link
+    linked_again = await dropshipper_hybrid_service.mark_incomplete_converted(
+        db_session,
+        store_id=store.id,
+        phone="01711223344",
+        order_number="IM-UX06-002",
+        incomplete_order_id=recent.id,
+    )
+    assert linked_again == 0
+    await db_session.refresh(recent)
+    assert recent.converted_order_number == "IM-UX06-001"
