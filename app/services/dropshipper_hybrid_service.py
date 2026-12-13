@@ -659,7 +659,8 @@ async def create_offline_order(
     from app.core.exceptions import PermissionDeniedError, PlanLimitError
     from app.services import dropship_expiry_service, dropship_subscription_service
 
-    on_hold, _ = await dropship_expiry_service.is_partner_on_order_hold(db, user.id)
+    partner_user_id = user.id
+    on_hold, _ = await dropship_expiry_service.is_partner_on_order_hold(db, partner_user_id)
     if on_hold:
         raise PermissionDeniedError(
             "New orders are temporarily paused because your subscription expired past the grace "
@@ -737,6 +738,17 @@ async def create_offline_order(
             shipping_override=payload.shipping_override,
             origin=OrderOrigin.OFFLINE.value,
         )
+        store_id = await db.scalar(
+            select(DropshipperStore.id).where(DropshipperStore.dropshipper_id == partner_user_id)
+        )
+        if store_id is not None:
+            await mark_incomplete_converted(
+                db,
+                store_id=store_id,
+                phone=payload.phone,
+                order_number=order.number,
+                incomplete_order_id=payload.incomplete_order_id,
+            )
         return dropship_order_service._order_to_detail(order)
 
     # Implesia offline order
@@ -782,6 +794,17 @@ async def create_offline_order(
         routing_source="offline",
         order_origin=OrderOrigin.OFFLINE.value,
     )
+    store_id = await db.scalar(
+        select(DropshipperStore.id).where(DropshipperStore.dropshipper_id == partner_user_id)
+    )
+    if store_id is not None:
+        await mark_incomplete_converted(
+            db,
+            store_id=store_id,
+            phone=payload.phone,
+            order_number=created.number,
+            incomplete_order_id=payload.incomplete_order_id,
+        )
     return created
 
 
@@ -988,25 +1011,110 @@ async def mark_incomplete_converted(
     store_id: uuid.UUID,
     phone: str,
     order_number: str,
-) -> None:
+    incomplete_order_id: uuid.UUID | None = None,
+    window_days: int | None = None,
+) -> int:
+    """Idempotently mark matching open/contacted incomplete records as converted.
+
+    Matches by explicit ``incomplete_order_id`` (if owned by ``store_id``) and/or by
+    ``(store_id, normalized_phone)`` within ``window_days`` (default from config: 7d).
+    Already-converted records are left untouched.
+    """
+    from app.core.config import settings as app_settings
+
+    days = (
+        app_settings.dropship_incomplete_recovery_window_days
+        if window_days is None
+        else window_days
+    )
+    cutoff = datetime.now(UTC) - timedelta(days=max(1, int(days)))
     norm = normalize_bd_phone(phone) or phone.strip()
-    rows = (
+    active_statuses = (
+        IncompleteOrderStatus.OPEN.value,
+        IncompleteOrderStatus.CONTACTED.value,
+    )
+
+    by_id: dict[uuid.UUID, DropshipperIncompleteOrder] = {}
+    if incomplete_order_id is not None:
+        explicit = await db.scalar(
+            select(DropshipperIncompleteOrder).where(
+                DropshipperIncompleteOrder.id == incomplete_order_id,
+                DropshipperIncompleteOrder.store_id == store_id,
+                DropshipperIncompleteOrder.status.in_(active_statuses),
+            )
+        )
+        if explicit is not None:
+            by_id[explicit.id] = explicit
+
+    phone_rows = (
         await db.scalars(
             select(DropshipperIncompleteOrder).where(
                 DropshipperIncompleteOrder.store_id == store_id,
                 DropshipperIncompleteOrder.phone == norm,
-                DropshipperIncompleteOrder.status.in_(
-                    (IncompleteOrderStatus.OPEN.value, IncompleteOrderStatus.CONTACTED.value)
-                ),
+                DropshipperIncompleteOrder.status.in_(active_statuses),
+                DropshipperIncompleteOrder.updated_at >= cutoff,
             )
         )
     ).all()
-    if not rows:
-        return
-    for r in rows:
+    for r in phone_rows:
+        by_id[r.id] = r
+
+    if not by_id:
+        return 0
+    for r in by_id.values():
         r.status = IncompleteOrderStatus.CONVERTED.value
-        r.converted_order_number = order_number
+        if not r.converted_order_number:
+            r.converted_order_number = order_number
     await db.commit()
+    return len(by_id)
+
+
+def _incomplete_to_read(r: DropshipperIncompleteOrder) -> DropshipperIncompleteOrderRead:
+    return DropshipperIncompleteOrderRead(
+        id=r.id,
+        store_id=r.store_id,
+        customer_name=r.customer_name,
+        phone=r.phone,
+        district=r.district,
+        area=r.area,
+        address=r.address,
+        items_json=list(r.items_json or []),
+        estimated_total=r.estimated_total,
+        source_path=r.source_path,
+        status=r.status,
+        converted_order_number=r.converted_order_number,
+        created_at=r.created_at,
+        updated_at=r.updated_at,
+    )
+
+
+async def get_incomplete_order(
+    db: AsyncSession,
+    user: User,
+    record_id: uuid.UUID,
+) -> DropshipperIncompleteOrderRead:
+    from app.core.exceptions import PlanLimitError
+    from app.services import dropship_subscription_service
+
+    eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
+    if not eff.plan.allow_incomplete_recovery:
+        raise PlanLimitError(
+            f"Incomplete Checkout Recovery requires the Growth or Business plan "
+            f"(current plan: {eff.plan.name}).",
+            message_bn=("অসম্পূর্ণ চেকআউট রিকভারি ব্যবহার করতে Growth বা Business প্ল্যানে আপগ্রেড করুন।"),
+            required_plan="growth",
+            current_plan=eff.plan.slug,
+            limit=None,
+        )
+    row = await db.scalar(
+        select(DropshipperIncompleteOrder).where(
+            DropshipperIncompleteOrder.id == record_id,
+            DropshipperIncompleteOrder.dropshipper_id == user.id,
+        )
+    )
+    if row is None:
+        raise NotFoundError("Incomplete checkout record not found")
+    return _incomplete_to_read(row)
 
 
 async def list_incomplete_orders(
@@ -1038,25 +1146,7 @@ async def list_incomplete_orders(
         (await db.scalars(stmt.order_by(DropshipperIncompleteOrder.updated_at.desc()))).all()
     )
     return DropshipperIncompleteOrderListResponse(
-        items=[
-            DropshipperIncompleteOrderRead(
-                id=r.id,
-                store_id=r.store_id,
-                customer_name=r.customer_name,
-                phone=r.phone,
-                district=r.district,
-                area=r.area,
-                address=r.address,
-                items_json=list(r.items_json or []),
-                estimated_total=r.estimated_total,
-                source_path=r.source_path,
-                status=r.status,
-                converted_order_number=r.converted_order_number,
-                created_at=r.created_at,
-                updated_at=r.updated_at,
-            )
-            for r in rows
-        ],
+        items=[_incomplete_to_read(r) for r in rows],
         total=len(rows),
     )
 
@@ -1225,24 +1315,31 @@ async def get_partner_analytics_overview(
         or 0
     )
 
-    incomplete_open = int(
-        await db.scalar(
-            select(func.count(DropshipperIncompleteOrder.id)).where(
-                DropshipperIncompleteOrder.dropshipper_id == user.id,
-                DropshipperIncompleteOrder.status == IncompleteOrderStatus.OPEN.value,
+    from app.services import dropship_subscription_service
+
+    eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
+    if eff.plan.allow_incomplete_recovery:
+        incomplete_open = int(
+            await db.scalar(
+                select(func.count(DropshipperIncompleteOrder.id)).where(
+                    DropshipperIncompleteOrder.dropshipper_id == user.id,
+                    DropshipperIncompleteOrder.status == IncompleteOrderStatus.OPEN.value,
+                )
             )
+            or 0
         )
-        or 0
-    )
-    incomplete_converted = int(
-        await db.scalar(
-            select(func.count(DropshipperIncompleteOrder.id)).where(
-                DropshipperIncompleteOrder.dropshipper_id == user.id,
-                DropshipperIncompleteOrder.status == IncompleteOrderStatus.CONVERTED.value,
+        incomplete_converted = int(
+            await db.scalar(
+                select(func.count(DropshipperIncompleteOrder.id)).where(
+                    DropshipperIncompleteOrder.dropshipper_id == user.id,
+                    DropshipperIncompleteOrder.status == IncompleteOrderStatus.CONVERTED.value,
+                )
             )
+            or 0
         )
-        or 0
-    )
+    else:
+        incomplete_open = 0
+        incomplete_converted = 0
 
     return DropshipperAnalyticsOverview(
         gross_profit_bdt=gross_profit,

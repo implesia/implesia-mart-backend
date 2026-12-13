@@ -403,6 +403,11 @@ class DropshipperCatalogProduct(BaseModel):
     category_name: str
     dropship_price: int
     suggested_retail_price: int
+    default_selling_price: int = 0
+    min_profitable_price: int = 0
+    estimated_fees: int = 0
+    estimated_profit: int = 0
+    suggested_retail_below_wholesale: bool = False
     min_sell_price: int | None
     max_sell_price: int | None
     stock_quantity: int | None

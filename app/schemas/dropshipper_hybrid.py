@@ -196,6 +196,7 @@ class DropshipOfflineOrderCreateRequest(BaseModel):
     shipping_override: int | None = Field(default=None, ge=0, le=50_000)
     note: str = Field(default="", max_length=500)
     send_to_implesia_now: bool = True
+    incomplete_order_id: uuid.UUID | None = None
 
     @field_validator("customer_name", "phone", "district", "area", "address", "note")
     @classmethod

@@ -38,7 +38,7 @@ from app.schemas.dropshipper_portal_ux import (
     PayoutAccountChangeListResponse,
     PayoutAccountChangeRead,
 )
-from app.services import dropshipper_hybrid_service
+from app.services import dropshipper_hybrid_service, dropshipping_service
 
 
 async def _require_approved_profile(db: AsyncSession, user: User) -> DropshipperProfile:
@@ -188,26 +188,36 @@ async def bulk_add_catalog_products(
         ).all()
     )
 
+    ds_settings = await dropshipping_service.get_settings_row(db)
     added = 0
     skipped = 0
     for p in prods:
         if p.id in existing_ids:
             skipped += 1
             continue
-        suggested = p.min_sell_price or p.price or ((p.dropship_price or 0) + 200)
-        if p.dropship_price is not None and suggested < p.dropship_price:
-            suggested = p.dropship_price + 100
+        wholesale = int(p.dropship_price) if p.dropship_price is not None else int(p.price or 0)
+        default_sell, _, _, _ = dropshipping_service.compute_default_catalog_selling_price(
+            wholesale,
+            suggested_retail=p.price,
+            min_sell_price=p.min_sell_price,
+            platform_fee_percent=ds_settings.platform_fee_percent,
+            packaging_fee_flat=ds_settings.packaging_fee_flat,
+        )
         db.add(
             DropshipperStoreProduct(
                 store_id=store.id,
                 product_id=p.id,
-                selling_price=int(suggested),
+                selling_price=int(default_sell),
                 is_active=True,
             )
         )
         added += 1
 
     skipped += max(0, len(set(product_ids)) - len(prods))
+    if added > 0:
+        from app.services import storefront_revalidation
+
+        storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
     return BulkAddCatalogResponse(added=added, skipped=skipped)
 

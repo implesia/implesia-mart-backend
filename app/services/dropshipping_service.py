@@ -4,12 +4,14 @@ import math
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any, Literal
 
 from fastapi import UploadFile
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings as app_settings
 from app.core.exceptions import (
     ConflictError,
     NotFoundError,
@@ -760,7 +762,12 @@ async def upload_partner_asset(
             code="account_suspended",
         )
 
-    data = await private_kyc_storage.read_kyc_image(file)
+    data = await private_kyc_storage.read_kyc_image(
+        file,
+        label="Logo",
+        type_code="invalid_logo_file_type",
+        size_code="logo_file_too_large",
+    )
     url = image_storage.store_image(data, folder="dropshippers")
     return DropshipperUploadResponse(field="shop_logo", url=url)
 
@@ -966,14 +973,22 @@ async def get_notification_preferences(
     db: AsyncSession,
     user: User,
 ) -> PartnerNotificationPreferencesRead:
+    from app.services import dropship_subscription_service
+
     profile = await db.scalar(
         select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
     )
     if profile is None:
         raise NotFoundError("Dropshipper profile not found")
+    eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
     items = dropship_notification_service.preferences_response_payload(
         profile.notification_preferences
     )
+    if not eff.plan.allow_incomplete_recovery:
+        for item in items:
+            if item["category"] == "incomplete_checkouts":
+                item["in_app"] = False
+                item["push"] = False
     return PartnerNotificationPreferencesRead(
         items=[PartnerNotificationPrefItem(**item) for item in items]
     )
@@ -984,16 +999,21 @@ async def update_notification_preferences(
     user: User,
     payload: PartnerNotificationPreferencesUpdate,
 ) -> PartnerNotificationPreferencesRead:
+    from app.services import dropship_subscription_service
+
     profile = await db.scalar(
         select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
     )
     if profile is None:
         raise NotFoundError("Dropshipper profile not found")
+    eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
     current = dropship_notification_service.resolve_partner_preferences(
         profile.notification_preferences
     )
     for item in payload.items:
         if item.category in dropship_notification_service.LOCKED_CATEGORIES:
+            continue
+        if item.category == "incomplete_checkouts" and not eff.plan.allow_incomplete_recovery:
             continue
         if item.in_app is not None:
             current[item.category]["in_app"] = item.in_app
@@ -1007,6 +1027,11 @@ async def update_notification_preferences(
     items = dropship_notification_service.preferences_response_payload(
         profile.notification_preferences
     )
+    if not eff.plan.allow_incomplete_recovery:
+        for pref_item in items:
+            if pref_item["category"] == "incomplete_checkouts":
+                pref_item["in_app"] = False
+                pref_item["push"] = False
     return PartnerNotificationPreferencesRead(
         items=[PartnerNotificationPrefItem(**item) for item in items]
     )
@@ -1133,6 +1158,7 @@ async def list_catalog(
         for row in v_rows:
             variants_by_product.setdefault(row.product_id, []).append(row)
 
+    ds_settings = await get_settings_row(db)
     result_items: list[DropshipperCatalogProduct] = []
     for p in products:
         assert p.dropship_price is not None
@@ -1154,6 +1180,13 @@ async def list_catalog(
             )
             for v in variants_by_product.get(p.id, [])
         ]
+        default_sell, min_profitable, est_fees, est_profit = compute_default_catalog_selling_price(
+            p.dropship_price,
+            suggested_retail=p.price,
+            min_sell_price=p.min_sell_price,
+            platform_fee_percent=ds_settings.platform_fee_percent,
+            packaging_fee_flat=ds_settings.packaging_fee_flat,
+        )
         result_items.append(
             DropshipperCatalogProduct(
                 id=p.id,
@@ -1165,6 +1198,11 @@ async def list_catalog(
                 category_name=cat_node.name if cat_node else "",
                 dropship_price=p.dropship_price,
                 suggested_retail_price=p.price,
+                default_selling_price=default_sell,
+                min_profitable_price=min_profitable,
+                estimated_fees=est_fees,
+                estimated_profit=est_profit,
+                suggested_retail_below_wholesale=bool(p.price < p.dropship_price),
                 min_sell_price=p.min_sell_price,
                 max_sell_price=p.max_sell_price,
                 stock_quantity=p.quantity,
@@ -1184,6 +1222,42 @@ async def list_catalog(
         page_size=page_size,
         pages=pages,
     )
+
+
+def compute_default_catalog_selling_price(
+    wholesale: int,
+    *,
+    suggested_retail: int | None,
+    min_sell_price: int | None,
+    platform_fee_percent: Decimal | float | int,
+    packaging_fee_flat: int,
+    default_margin_percent: int | None = None,
+) -> tuple[int, int, int, int]:
+    """Compute (default_selling_price, min_profitable_price, estimated_fees, estimated_profit).
+
+    Uses suggested_retail when it is strictly above (wholesale + fees); otherwise
+    adds default_margin_percent (default from config) on top of (wholesale + fees).
+    Never drops below min_sell_price when configured.
+    """
+    margin_pct = (
+        app_settings.dropship_default_catalog_margin_percent
+        if default_margin_percent is None
+        else default_margin_percent
+    )
+    platform_fee_only = int(round(wholesale * float(platform_fee_percent) / 100.0))
+    estimated_fees = platform_fee_only + int(packaging_fee_flat)
+    min_profitable = wholesale + estimated_fees
+    if suggested_retail is not None and suggested_retail > min_profitable:
+        default_sell = int(suggested_retail)
+    else:
+        margin_amount = int(round(wholesale * float(margin_pct) / 100.0))
+        if margin_pct > 0 and margin_amount < 1:
+            margin_amount = 1
+        default_sell = min_profitable + margin_amount
+    if min_sell_price is not None and min_sell_price > default_sell:
+        default_sell = int(min_sell_price)
+    estimated_profit = default_sell - min_profitable
+    return default_sell, min_profitable, estimated_fees, estimated_profit
 
 
 async def _notify_partner_status(
