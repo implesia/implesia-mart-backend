@@ -801,7 +801,7 @@ async def create_offline_order(
             db,
             store_id=store_id,
             phone=payload.phone,
-            order_number=created.order_number,
+            order_number=created.number,
             incomplete_order_id=payload.incomplete_order_id,
         )
     return created

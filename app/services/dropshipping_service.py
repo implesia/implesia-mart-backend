@@ -1028,10 +1028,10 @@ async def update_notification_preferences(
         profile.notification_preferences
     )
     if not eff.plan.allow_incomplete_recovery:
-        for item in items:
-            if item["category"] == "incomplete_checkouts":
-                item["in_app"] = False
-                item["push"] = False
+        for pref_item in items:
+            if pref_item["category"] == "incomplete_checkouts":
+                pref_item["in_app"] = False
+                pref_item["push"] = False
     return PartnerNotificationPreferencesRead(
         items=[PartnerNotificationPrefItem(**item) for item in items]
     )

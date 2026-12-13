@@ -16,7 +16,7 @@ from collections import defaultdict
 
 from sqlalchemy import select
 
-from app.db.session import AsyncSessionLocal
+from app.db.session import SessionLocal
 from app.models.product import Product
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -36,7 +36,7 @@ def _slug_matches_title(slug: str, title: str) -> bool:
 
 
 async def run(*, apply: bool = False) -> None:
-    async with AsyncSessionLocal() as db:
+    async with SessionLocal() as db:
         products = list(
             (
                 await db.scalars(
