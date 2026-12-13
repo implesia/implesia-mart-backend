@@ -16,10 +16,18 @@ class AppError(Exception):
     status_code: int = status.HTTP_400_BAD_REQUEST
     code: str = "bad_request"
 
-    def __init__(self, message: str, details: Any = None, *, code: str | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        details: Any = None,
+        *,
+        code: str | None = None,
+        message_bn: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.message = message
         self.details = details
+        self.message_bn = message_bn
         if code is not None:
             self.code = code
 
@@ -180,6 +188,8 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(request: Request, exc: AppError) -> JSONResponse:
         payload = _envelope(exc.code, exc.message, exc.details)
+        if exc.message_bn:
+            payload["error"]["message_bn"] = exc.message_bn
         if isinstance(exc, PlanLimitError):
             payload["error"]["message_bn"] = exc.message_bn
             payload["error"]["required_plan"] = exc.required_plan

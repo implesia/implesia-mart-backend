@@ -450,8 +450,9 @@ async def create_partner_external_order(
         )
         if getattr(dec_res, "rowcount", 0) != 1:
             raise ConflictError(
-                f"'{ext.title}' পর্যাপ্ত স্টকে নেই / Insufficient stock for {ext.title}.",
+                f"Insufficient stock for '{ext.title}'.",
                 code="out_of_stock",
+                message_bn=f"'{ext.title}' পর্যাপ্ত স্টকে নেই।",
             )
         unit_price = price_override if price_override is not None else ext.price
         line_total = unit_price * qty

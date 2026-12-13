@@ -112,6 +112,7 @@ def _assert_failed(response: httpx.Response) -> None:
         "error": {
             "code": "turnstile_failed",
             "message": turnstile.FAILED_MESSAGE,
+            "message_bn": turnstile.FAILED_MESSAGE_BN,
             "details": None,
         }
     }

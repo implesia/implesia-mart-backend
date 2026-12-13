@@ -344,6 +344,7 @@ def _store_to_read(
         published_at=store.published_at,
         publish_readiness=readiness,
         template_id=StoreTemplateId(store.template_id),
+        default_language="en" if store.default_language == "en" else "bn",
         theme_config=StoreThemeConfig.model_validate(store.theme_config or {}),
         brand_config=StoreBrandConfig.model_validate(
             sanitize_brand_dict_for_read(store.brand_config)
@@ -384,6 +385,7 @@ def _store_to_public(store: DropshipperStore) -> PublicStorefrontRead:
     return PublicStorefrontRead(
         slug=store.slug,
         template_id=StoreTemplateId(store.template_id),
+        default_language="en" if store.default_language == "en" else "bn",
         theme_config=StoreThemeConfig.model_validate(store.theme_config or {}),
         brand_config=StoreBrandConfig.model_validate(
             sanitize_brand_dict_for_read(store.brand_config)
@@ -508,11 +510,12 @@ def _raise_for_publish_blockers(user: User, readiness: StorePublishReadiness) ->
     if readiness.can_publish:
         return
     primary = readiness.blockers[0]
-    msg = primary.message if user.preferred_language == "en" else primary.message_bn
+    _ = user
     raise UnprocessableError(
-        msg,
+        primary.message,
         details={"blockers": [b.model_dump() for b in readiness.blockers]},
         code=primary.code,
+        message_bn=primary.message_bn,
     )
 
 
@@ -707,6 +710,8 @@ async def update_my_store(
                     code="plan_feature_locked",
                 )
         store.template_id = payload.template_id.value
+    if payload.default_language is not None:
+        store.default_language = payload.default_language
     if payload.theme_config is not None:
         store.theme_config = payload.theme_config.model_dump()
     if payload.brand_config is not None:

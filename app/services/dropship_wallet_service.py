@@ -247,7 +247,8 @@ async def ensure_unique_trx_id(
             {"lock_key": f"trx:{method}:{norm}"},
         )
 
-    dup_msg = "এই TrxID ইতিমধ্যে ব্যবহার করা হয়েছে। / This TrxID has already been used."
+    dup_msg = "This TrxID has already been used."
+    dup_msg_bn = "এই TrxID ইতিমধ্যে ব্যবহার করা হয়েছে।"
 
     existing_topup = await db.scalar(
         select(DropshipperTopupRequest.id).where(
@@ -261,7 +262,7 @@ async def ensure_unique_trx_id(
         )
     )
     if existing_topup is not None:
-        raise ConflictError(dup_msg, code="duplicate_trx_id")
+        raise ConflictError(dup_msg, code="duplicate_trx_id", message_bn=dup_msg_bn)
 
     existing_plan_pay = await db.scalar(
         select(DropshipperPlanPaymentRequest.id).where(
@@ -277,7 +278,7 @@ async def ensure_unique_trx_id(
         )
     )
     if existing_plan_pay is not None:
-        raise ConflictError(dup_msg, code="duplicate_trx_id")
+        raise ConflictError(dup_msg, code="duplicate_trx_id", message_bn=dup_msg_bn)
 
     return norm
 
@@ -771,11 +772,13 @@ async def create_payout_request(
         raise UnprocessableError(
             f"Minimum withdrawal amount is ৳{eff_min}",
             code="payout_below_minimum",
+            message_bn=f"সর্বনিম্ন উত্তোলনের পরিমাণ ৳{eff_min}।",
         )
     if profile.available_balance < payload.amount:
         raise UnprocessableError(
             f"Insufficient available balance (৳{profile.available_balance} available)",
             code="insufficient_available_balance",
+            message_bn=f"পর্যাপ্ত উত্তোলনযোগ্য ব্যালেন্স নেই (বর্তমান ব্যালেন্স ৳{profile.available_balance})।",
         )
 
     # Verified payout account enforcement (never allow arbitrary unverified account override)
@@ -783,6 +786,7 @@ async def create_payout_request(
         raise UnprocessableError(
             "Verified payout account number is required before requesting a payout",
             code="payout_account_not_verified",
+            message_bn="পেআউট অনুরোধ করার আগে একটি যাচাইকৃত পেআউট অ্যাকাউন্ট নম্বর প্রয়োজন।",
         )
     if (
         payload.payout_method is not None and payload.payout_method.value != profile.payout_method
@@ -794,6 +798,9 @@ async def create_payout_request(
             "Payouts can only be sent to your verified payout account. "
             "Submit a payout account change request to update it.",
             code="payout_account_not_verified",
+            message_bn=(
+                "পেআউট শুধু আপনার যাচাইকৃত অ্যাকাউন্টে পাঠানো যাবে। অ্যাকাউন্ট পরিবর্তন করতে পরিবর্তন অনুরোধ জমা দিন।"
+            ),
         )
 
     # Respect payout-account change request pending/cooldown rule
@@ -801,6 +808,7 @@ async def create_payout_request(
         raise UnprocessableError(
             "Payouts are paused while your payout account change request is pending admin review.",
             code="payout_account_pending_verification",
+            message_bn="আপনার পেআউট অ্যাকাউন্ট পরিবর্তনের অনুরোধ অ্যাডমিন যাচাই না করা পর্যন্ত পেআউট স্থগিত আছে।",
         )
     current_utc = _utc_aware(now) if now is not None else datetime.now(UTC)
     pending_change = await db.scalar(

@@ -72,6 +72,12 @@ class DropshipperStore(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         default=StoreTemplateId.MODERN_TECH.value,
         server_default=StoreTemplateId.MODERN_TECH.value,
     )
+    default_language: Mapped[str] = mapped_column(
+        String(5),
+        nullable=False,
+        default="bn",
+        server_default="bn",
+    )
 
     theme_config: Mapped[dict[str, Any]] = mapped_column(_json_col(), nullable=False, default=dict)
     brand_config: Mapped[dict[str, Any]] = mapped_column(_json_col(), nullable=False, default=dict)
