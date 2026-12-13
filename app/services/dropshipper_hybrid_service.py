@@ -659,7 +659,8 @@ async def create_offline_order(
     from app.core.exceptions import PermissionDeniedError, PlanLimitError
     from app.services import dropship_expiry_service, dropship_subscription_service
 
-    on_hold, _ = await dropship_expiry_service.is_partner_on_order_hold(db, user.id)
+    partner_user_id = user.id
+    on_hold, _ = await dropship_expiry_service.is_partner_on_order_hold(db, partner_user_id)
     if on_hold:
         raise PermissionDeniedError(
             "New orders are temporarily paused because your subscription expired past the grace "
@@ -738,7 +739,7 @@ async def create_offline_order(
             origin=OrderOrigin.OFFLINE.value,
         )
         store_id = await db.scalar(
-            select(DropshipperStore.id).where(DropshipperStore.dropshipper_id == user.id)
+            select(DropshipperStore.id).where(DropshipperStore.dropshipper_id == partner_user_id)
         )
         if store_id is not None:
             await mark_incomplete_converted(
@@ -794,7 +795,7 @@ async def create_offline_order(
         order_origin=OrderOrigin.OFFLINE.value,
     )
     store_id = await db.scalar(
-        select(DropshipperStore.id).where(DropshipperStore.dropshipper_id == user.id)
+        select(DropshipperStore.id).where(DropshipperStore.dropshipper_id == partner_user_id)
     )
     if store_id is not None:
         await mark_incomplete_converted(
