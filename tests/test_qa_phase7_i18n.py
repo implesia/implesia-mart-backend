@@ -35,7 +35,7 @@ def test_0152_migration_single_head_and_upgrade_downgrade(tmp_path: Path) -> Non
     cfg = Config(str(BACKEND_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0152"]
+    assert script.get_heads() == ["0153"]
 
     mig = _load_0152()
     db_file = tmp_path / "mig_0152.db"

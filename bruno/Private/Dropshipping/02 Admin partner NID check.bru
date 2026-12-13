@@ -1,0 +1,94 @@
+meta {
+  name: Admin partner NID check
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{PRIVATE_BASE_URL}}/api/v1/admin/dropshipping/partners/{{PROFILE_ID}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{ACCESS_TOKEN}}
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+  # GET /api/v1/admin/dropshipping/partners/{profile_id}
+
+  Staff with `dropshipping:read`. Includes the soft NID check:
+
+  - `nid_check_status`: `passed`, `needs_review`, or `null` (row predates the column)
+  - `nid_check_details`: the browser OCR object, or `null`
+
+  The same two fields are on each item of `GET /api/v1/admin/dropshipping/partners`.
+
+  ## Example response `200` (check fields only)
+
+  ```json
+  {
+    "nid_check_status": "needs_review",
+    "nid_check_details": {
+      "keywords_found": ["NID"],
+      "keyword_match": true,
+      "number_match": false,
+      "extracted_numbers": ["9999999999"],
+      "typed_nid_length": 10,
+      "engine": "tesseract.js",
+      "langs": "eng+ben",
+      "confidence": 86.5,
+      "checked_at": "2026-12-13T12:00:00Z"
+    }
+  }
+  ```
+}
+
+example {
+  name: 200 OK
+  description: Admin partner detail includes the soft NID check
+
+  request: {
+    url: {{PRIVATE_BASE_URL}}/api/v1/admin/dropshipping/partners/{{PROFILE_ID}}
+    method: GET
+    headers: {
+      Accept: application/json
+      Authorization: Bearer {{ACCESS_TOKEN}}
+    }
+  }
+
+  response: {
+    headers: {
+      content-type: application/json
+    }
+
+    status: {
+      code: 200
+      text: OK
+    }
+
+    body: {
+      type: json
+      content: '''
+        {
+          "nid_check_status": "needs_review",
+          "nid_check_details": {
+            "keywords_found": ["NID"],
+            "keyword_match": true,
+            "number_match": false,
+            "extracted_numbers": ["9999999999"],
+            "typed_nid_length": 10,
+            "engine": "tesseract.js",
+            "langs": "eng+ben",
+            "confidence": 86.5,
+            "checked_at": "2026-12-13T12:00:00Z"
+          }
+        }
+      '''
+    }
+  }
+}

@@ -315,6 +315,10 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "AND delivered_count >= 0 AND returned_count >= 0",
             name="counters_non_negative",
         ),
+        CheckConstraint(
+            "nid_check_status IS NULL OR nid_check_status IN ('passed', 'needs_review')",
+            name="nid_check_status_known",
+        ),
         Index("ix_dropshipper_profiles_status", "status"),
         Index("ix_dropshipper_profiles_shop_slug", "shop_slug"),
     )
@@ -353,6 +357,12 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     nid_back_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     nid_front_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
     nid_back_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Soft browser OCR result. Null means the row predates the check (no backfill).
+    nid_check_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    nid_check_details: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"),
+        nullable=True,
+    )
     payout_method: Mapped[str] = mapped_column(
         String(24),
         nullable=False,

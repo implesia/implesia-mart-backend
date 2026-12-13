@@ -470,6 +470,16 @@ Code: `app/api/v1/endpoints/public_stores.py`, `app/services/turnstile.py`, `app
 - **White-label customer SMS & status links:** `customer_notify` formats confirmed/shipped SMS for dropship orders with the partner's shop name (`white_label_shop_name` / `DropshipperProfile.shop_name`) and links to `{ADMIN_BASE_URL}/s/{store_slug}/order-status?number={order_number}`. It never mentions `"Implesia"` and never falls back to Implesia's `/order-status` URL (if no store slug exists, the link is omitted). Retail orders (`dropshipper_id IS NULL`) remain unchanged.
 - **Public dropshipping settings:** `GET /api/v1/public/dropshipping/settings` returns only safe program terms (`enabled`, `registration_fee`, `payout_unlock_days`, `min_withdrawal_amount`, `require_cod_reconciled`, `payout_methods`), cached 60s in Redis (`pub:dropshipping:settings`) and invalidated immediately on admin settings updates. Internal risk and fee settings (`negative_wallet_limit`, `rto_fixed_fee`, `platform_fee_percent`, etc.) are never exposed.
 
+## Soft NID image check (browser OCR)
+
+Code: `app/schemas/dropshipping.py` (`NidCheckDetails`), `app/services/dropshipping_service.py`. Schema is additive migration `0153` (`down_revision = "0152"`). Do not apply it until a verified backup is approved.
+
+- **Browser OCR only:** The API does not run Tesseract. The storefront may send the result of a Tesseract.js (`eng+ben`) pass. Admin approval stays the decision. A failed or missing OCR result never rejects the application.
+- **What is stored:** New `POST /api/v1/dropshipper/apply` submissions write `nid_check_status`. `passed` is kept only when `nid_check_details` is present, `keyword_match` and `number_match` are both true, and one of `extracted_numbers` is the typed NID (digits only; spaces and dashes ignored). Any other case, including a client that claims `passed` without that evidence, is stored as `needs_review`. Omitting both fields stores `needs_review` with null details. Rows created before the column existed stay null (no backfill).
+- **Who can see it:** `nid_check_status` and `nid_check_details` are on the admin partner detail and the admin partner list. Applicant responses (`POST /apply`, `GET /dropshipper/me`) do not include them.
+- **Typed NID:** A non-blank NID must be 10, 13, or 17 digits. The `422` body has English `error.message` and Bangla `error.message_bn`. A blank NID is still allowed.
+- **NID image:** `nid_front` / `nid_back` uploads must declare `image/jpeg`, `image/jpg`, `image/pjpeg`, `image/png`, or `image/webp`, and the bytes must be that same JPEG, PNG, or WEBP file. The size cap remains `MAX_KYC_IMAGE_BYTES` (5 MB).
+
 ## Private NID / KYC storage (Phase 0B)
 
 Code: `app/services/private_kyc_storage.py`, `app/services/dropshipping_service.py`, `scripts/migrate_public_nid_to_private.py`. Schema is additive migration `0125` (`down_revision = "0124"`).

@@ -62,6 +62,16 @@ _KYC_CONTENT_TYPES: dict[str, str] = {
     ".png": "image/png",
     ".webp": "image/webp",
 }
+# Declared multipart Content-Type -> sniffed suffix. image/jpg is a common browser alias.
+_NID_CONTENT_TYPE_SUFFIX: dict[str, str] = {
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/pjpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+}
+_NID_TYPE_MESSAGE = "NID image must be a JPEG, PNG, or WEBP file"
+_NID_TYPE_MESSAGE_BN = "এনআইডি ছবি JPEG, PNG অথবা WEBP ফরম্যাটের হতে হবে।"
 _KYC_SIGNATURES: tuple[tuple[bytes, str], ...] = (
     (b"\xff\xd8\xff", ".jpg"),
     (b"\x89PNG\r\n\x1a\n", ".png"),
@@ -102,6 +112,7 @@ def sniff_kyc_image(
     raise UnprocessableError(
         f"{label} must be a JPEG, PNG, or WEBP file",
         code=code,
+        message_bn=_NID_TYPE_MESSAGE_BN if code == "invalid_kyc_file_type" else None,
     )
 
 
@@ -122,9 +133,15 @@ async def read_kyc_image(
             break
         total += len(chunk)
         if total > limit:
+            megabytes = limit // (1024 * 1024)
             raise UnprocessableError(
-                f"{label} exceeds maximum size of {limit // (1024 * 1024)} MB",
+                f"{label} exceeds maximum size of {megabytes} MB",
                 code=size_code,
+                message_bn=(
+                    f"এনআইডি ছবির সর্বোচ্চ আকার {megabytes} এমবি।"
+                    if size_code == "kyc_file_too_large"
+                    else None
+                ),
             )
         chunks.append(chunk)
     data = b"".join(chunks)
@@ -132,6 +149,29 @@ async def read_kyc_image(
         raise UnprocessableError(f"{label} is empty", code=type_code)
     sniff_kyc_image(data, label=label, code=type_code)
     return data
+
+
+def assert_nid_image_content_type(content_type: str | None, data: bytes) -> None:
+    """Require an allowed NID Content-Type that matches the sniffed magic bytes.
+
+    ``read_kyc_image`` already rejects non-image bytes. This also rejects a
+    mismatched or missing multipart type (for example ``image/jpeg`` on a PNG).
+    """
+    raw = (content_type or "").split(";", 1)[0].strip().lower()
+    expected = _NID_CONTENT_TYPE_SUFFIX.get(raw)
+    if expected is None:
+        raise UnprocessableError(
+            _NID_TYPE_MESSAGE,
+            code="invalid_kyc_file_type",
+            message_bn=_NID_TYPE_MESSAGE_BN,
+        )
+    actual = sniff_kyc_image(data)
+    if actual != expected:
+        raise UnprocessableError(
+            "NID image content type does not match the file",
+            code="invalid_kyc_file_type",
+            message_bn="এনআইডি ছবির ধরন এবং ফাইলের ভেতরের ডেটা মিলছে না। JPEG, PNG অথবা WEBP দিন।",
+        )
 
 
 def is_valid_private_key(key: str | None) -> bool:

@@ -2,6 +2,15 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Soft NID OCR check on dropshipper apply (2026-12-13). Branch `cursor/dropshipper-nid-soft-check-4825` → `testing`. Additive migration `0153`.**
+  - **Do not run `alembic upgrade` until the owner approves it against a verified backup.** Migration `0153_dropshipper_nid_check.py` (`down_revision = "0152"`, single head `0153`) only adds nullable `dropshipper_profiles.nid_check_status` and `nid_check_details` (JSON/JSONB) plus a check that status is null, `passed`, or `needs_review`. No backfill. Existing rows stay null.
+  - OCR stays in the browser (Tesseract.js). `POST /api/v1/dropshipper/apply` accepts optional `nid_check_status` (`passed` | `needs_review`) and `nid_check_details`. A claimed `passed` is stored only when details are present, `keyword_match` and `number_match` are true, and `extracted_numbers` contains the typed NID (digits, ignoring spaces and dashes). Otherwise the application is still accepted and the status is stored as `needs_review`. Omitted check data on a new submission is `needs_review`.
+  - Invalid typed NID (not 10, 13, or 17 digits after removing spaces and dashes) is `422` `validation_error` with English `error.message` and Bangla `error.message_bn`. Blank NID stays allowed.
+  - NID uploads (`field` `nid_front` / `nid_back`) require Content-Type `image/jpeg`, `image/jpg`, `image/pjpeg`, `image/png`, or `image/webp` and matching JPEG/PNG/WEBP magic bytes, capped at `MAX_KYC_IMAGE_BYTES` (5 MB).
+  - `nid_check_status` and `nid_check_details` are returned on `GET /api/v1/admin/dropshipping/partners/{id}` and on each item of `GET /api/v1/admin/dropshipping/partners`. They are not on `POST /apply` or `GET /dropshipper/me`.
+  - **Frontend (`implesia-mart`):** send the optional check on apply; read the two fields only from the admin partner detail (and list). Do not block submit on the OCR result.
+  - Files touched: `alembic/versions/0153_dropshipper_nid_check.py`, `app/models/dropshipping.py`, `app/schemas/dropshipping.py`, `app/services/dropshipping_service.py`, `app/services/private_kyc_storage.py`, `app/core/exceptions.py`, `tests/test_nid_soft_check.py`, `tests/test_qa_phase7_i18n.py`, `tests/test_qa_phase8_regression.py`, `tests/test_dropship_order_routing.py`, `docs/API.md`, `docs/BUSINESS_LOGIC.md`, `docs/CHANGELOG.md`, `docs/TODO.md`, `bruno/Private/Dropshipping/`.
+
 - **QA Fix Phase 8 — Final regression and staging verification (2026-12-13). Branch `fix/qa-phase-8-regression` → `testing`. No migrations, no behaviour change.**
   - Added automated regression coverage for audit TC-12 (IDOR partner isolation), TC-13 (pending partner 403), TC-14 (payout edge values), TC-17 (draft preview token guard), and TC-18 (Turnstile bilingual error), plus full Phase 1–7 Alembic migration chain round-trip (`0147 → 0152 → 0147 → 0152`) on both SQLite and Postgres 16.
   - **Frontend (`implesia-mart`):** Paired with `fix/qa-phase-8-regression` (`docs/qa-staging-checklist.md` + local production build & route smoke verification).

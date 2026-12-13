@@ -4,6 +4,10 @@
 
 Open items found in the code and in recent work. Remove an item when it is done.
 
+## Not applied — soft NID check migration `0153` (2026-12-13)
+
+- Additive migration `0153_dropshipper_nid_check.py` (`down_revision = "0152"`) adds nullable `dropshipper_profiles.nid_check_status` and `nid_check_details`. Do not run it on testing, staging, or production until the owner approves it against a verified backup. No backfill. Existing applications stay null until they apply again.
+
 ## Done (Pending Production Deployment — Phases 23–24 / Migration `0112`)
 
 - **Phase 23 — Hardened Steadfast Merchant API Client & Courier Operations (2026-11-25):**

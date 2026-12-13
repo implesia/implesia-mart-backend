@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 
 from app.models.dropshipping import (
     DropshipperStatus,
@@ -209,14 +210,60 @@ class PublicCatalogPreviewResponse(BaseModel):
     items: list[PublicCatalogPreviewItem]
 
 
+NID_INVALID_MESSAGE_EN = "NID number must be 10, 13, or 17 digits"
+NID_INVALID_MESSAGE_BN = "এনআইডি নম্বর শুধু সংখ্যা হতে হবে এবং দৈর্ঘ্য ১০, ১৩ অথবা ১৭ হতে হবে।"
+
+_NID_CHECK_LIST_MAX = 20
+_NID_CHECK_ITEM_MAX = 64
+
+
 def normalize_bd_nid(raw: str | None) -> str | None:
     """Normalize Bangladesh NID (10, 13, or 17 digits) or return None when blank (B-03)."""
     if not raw or not raw.strip():
         return None
     cleaned = raw.strip().replace(" ", "").replace("-", "")
     if not cleaned.isdigit() or len(cleaned) not in (10, 13, 17):
-        raise ValueError("NID number must be 10, 13, or 17 digits")
+        raise ValueError(NID_INVALID_MESSAGE_EN)
     return cleaned
+
+
+def _trim_nid_check_items(value: list[str]) -> list[str]:
+    if len(value) > _NID_CHECK_LIST_MAX:
+        raise ValueError(f"At most {_NID_CHECK_LIST_MAX} items are allowed")
+    cleaned: list[str] = []
+    for item in value:
+        text = item.strip()
+        if len(text) > _NID_CHECK_ITEM_MAX:
+            raise ValueError(f"Each item must be at most {_NID_CHECK_ITEM_MAX} characters")
+        if text:
+            cleaned.append(text)
+    return cleaned
+
+
+class NidCheckDetails(BaseModel):
+    """Browser OCR result for a NID image. The server stores it; it does not run OCR."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    keywords_found: list[str] = Field(default_factory=list, max_length=_NID_CHECK_LIST_MAX)
+    keyword_match: bool
+    number_match: bool
+    extracted_numbers: list[str] = Field(default_factory=list, max_length=_NID_CHECK_LIST_MAX)
+    typed_nid_length: int = Field(ge=0, le=40)
+    engine: str = Field(default="", max_length=_NID_CHECK_ITEM_MAX)
+    langs: str = Field(default="", max_length=_NID_CHECK_ITEM_MAX)
+    confidence: float | None = Field(default=None, ge=0, le=100)
+    checked_at: datetime
+
+    @field_validator("keywords_found", "extracted_numbers")
+    @classmethod
+    def _cap_lists(cls, value: list[str]) -> list[str]:
+        return _trim_nid_check_items(value)
+
+    @field_validator("engine", "langs")
+    @classmethod
+    def _trim_labels(cls, value: str) -> str:
+        return value.strip()
 
 
 class DropshipperApplyRequest(BaseModel):
@@ -233,6 +280,9 @@ class DropshipperApplyRequest(BaseModel):
     nid_number: str = Field(default="", max_length=40)
     nid_front_token: str | None = Field(default=None, max_length=2048)
     nid_back_token: str | None = Field(default=None, max_length=2048)
+    # Optional browser OCR result. Omitted by older clients. Never a hard reject.
+    nid_check_status: Literal["passed", "needs_review"] | None = None
+    nid_check_details: NidCheckDetails | None = None
     payout_method: PayoutMethod = PayoutMethod.BKASH
     payout_account_number: str = Field(min_length=4, max_length=64)
     payout_account_name: str = Field(default="", max_length=160)
@@ -260,7 +310,14 @@ class DropshipperApplyRequest(BaseModel):
         cleaned = clean_line(value, 40)
         if not cleaned:
             return ""
-        normalize_bd_nid(cleaned)
+        try:
+            normalize_bd_nid(cleaned)
+        except ValueError:
+            raise PydanticCustomError(
+                "nid_number_invalid",
+                NID_INVALID_MESSAGE_EN,
+                {"message_bn": NID_INVALID_MESSAGE_BN},
+            ) from None
         return cleaned
 
     @field_validator("shop_logo_url")
@@ -438,6 +495,9 @@ class AdminDropshipperPartnerRead(DropshipperProfileRead):
     cancelled_count: int = 0
     cancel_rate: float = 0.0
     auto_forward_eligible: bool = False
+    # Soft browser OCR result. Null on applications saved before this column existed.
+    nid_check_status: Literal["passed", "needs_review"] | None = None
+    nid_check_details: NidCheckDetails | None = None
 
 
 class AdminDropshipperListResponse(BaseModel):

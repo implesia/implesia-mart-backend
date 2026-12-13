@@ -1621,6 +1621,37 @@ Protected by dynamic RBAC module `orders` (`read` for GET routes; `write` for PO
 | GET | `/api/v1/public/dropshipping/settings` | public (rate-limited, 60s Redis cache) | — | `PublicDropshippingSettingsRead` (`enabled`, `registration_fee`, `payout_unlock_days`, `min_withdrawal_amount`, `require_cod_reconciled`, `show_home_dual_strip`, `approval_review_time_bn/en`, `payout_methods`) |
 | POST | `/api/v1/public/stores/{slug}/orders` | public (rate-limited + Turnstile fail-closed in production) | `PublicStoreOrderCreateRequest` (now accepts `turnstile_token`), `Idempotency-Key` header | `201 PublicStoreOrderCreateResponse` (`400 turnstile_failed` on missing/invalid token) |
 
+## Soft NID OCR check (browser only)
+
+OCR is not run on the server. `POST /api/v1/dropshipper/apply` accepts two optional fields. Older clients that omit them still receive `201`. A bad OCR result does not reject the application; the server stores `needs_review` instead of a spoofed `passed`.
+
+`nid_check_details` object (extra keys are `422`):
+
+| Field | Type | Limits |
+| --- | --- | --- |
+| `keywords_found` | string[] | max 20 items, 64 characters each |
+| `keyword_match` | bool | |
+| `number_match` | bool | |
+| `extracted_numbers` | string[] | max 20 items, 64 characters each |
+| `typed_nid_length` | int | 0–40 |
+| `engine` | string | max 64 |
+| `langs` | string | max 64 |
+| `confidence` | float or null | 0–100 when set |
+| `checked_at` | ISO-8601 datetime | |
+
+`passed` is stored only when `keyword_match` and `number_match` are true and some `extracted_numbers` entry equals the typed NID (digits; spaces and dashes ignored). Otherwise `nid_check_status` is `needs_review`.
+
+These two fields are **not** on `POST /apply` or `GET /api/v1/dropshipper/me`. They are on:
+
+| Method | Path | Access | Response fields |
+| --- | --- | --- | --- |
+| GET | `/api/v1/admin/dropshipping/partners/{profile_id}` | staff (`dropshipping:read`) | `nid_check_status`: `passed` \| `needs_review` \| `null`; `nid_check_details`: the object above or `null` |
+| GET | `/api/v1/admin/dropshipping/partners` | staff (`dropshipping:read`) | same two fields on each list item |
+
+Invalid typed NID (`422`, `validation_error`): `error.message` is English (`NID number must be 10, 13, or 17 digits`) and `error.message_bn` is Bangla. Lengths 10, 13, and 17 are accepted. Blank is still accepted.
+
+NID upload (`POST /api/v1/dropshipper/profile/upload`, `field` `nid_front` or `nid_back`): Content-Type must be `image/jpeg`, `image/jpg`, `image/pjpeg`, `image/png`, or `image/webp`, and the magic bytes must be that same type. Max size is 5 MB (`kyc_file_too_large`). Wrong type is `invalid_kyc_file_type`.
+
 ## `dropshipper` & `admin/dropshipping` — Private KYC / NID Storage (Phase 0B)
 
 All private KYC endpoints return `Cache-Control: no-store`. Raw storage keys and legacy `nid_front_url`/`nid_back_url` columns are never exposed.
