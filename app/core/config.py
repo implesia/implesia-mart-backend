@@ -180,6 +180,8 @@ class Settings(BaseSettings):
     dropship_profit_clawback_enabled: bool = False
     # B-01: soft low-profit warning threshold (BDT) on partner quotes/orders (0 <= profit < thr).
     dropship_low_profit_warning_threshold: int = Field(default=20, ge=0)
+    # UX-01: default margin % added over (wholesale + fees) when suggested retail <= wholesale+fees.
+    dropship_default_catalog_margin_percent: int = Field(default=20, ge=0, le=200)
     # B-05: role-based free plan grant duration caps (days).
     plan_grant_max_days_editor: int = Field(default=90, ge=1, le=3650)
     plan_grant_max_days_superadmin: int = Field(default=365, ge=1, le=3650)

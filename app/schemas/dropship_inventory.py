@@ -16,6 +16,8 @@ class DemandVsStockRow(BaseModel):
     category: str | None = None
     allow_dropshipping: bool
     dropship_price: int | None = None
+    suggested_retail_price: int | None = None
+    suggested_retail_below_wholesale: bool = False
     partners_listing_count: int
     units_awaiting_partner: int
     units_sent: int

@@ -4,12 +4,14 @@ import math
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any, Literal
 
 from fastapi import UploadFile
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings as app_settings
 from app.core.exceptions import (
     ConflictError,
     NotFoundError,
@@ -1133,6 +1135,7 @@ async def list_catalog(
         for row in v_rows:
             variants_by_product.setdefault(row.product_id, []).append(row)
 
+    ds_settings = await get_settings_row(db)
     result_items: list[DropshipperCatalogProduct] = []
     for p in products:
         assert p.dropship_price is not None
@@ -1154,6 +1157,13 @@ async def list_catalog(
             )
             for v in variants_by_product.get(p.id, [])
         ]
+        default_sell, min_profitable, est_fees, est_profit = compute_default_catalog_selling_price(
+            p.dropship_price,
+            suggested_retail=p.price,
+            min_sell_price=p.min_sell_price,
+            platform_fee_percent=ds_settings.platform_fee_percent,
+            packaging_fee_flat=ds_settings.packaging_fee_flat,
+        )
         result_items.append(
             DropshipperCatalogProduct(
                 id=p.id,
@@ -1165,6 +1175,11 @@ async def list_catalog(
                 category_name=cat_node.name if cat_node else "",
                 dropship_price=p.dropship_price,
                 suggested_retail_price=p.price,
+                default_selling_price=default_sell,
+                min_profitable_price=min_profitable,
+                estimated_fees=est_fees,
+                estimated_profit=est_profit,
+                suggested_retail_below_wholesale=bool(p.price < p.dropship_price),
                 min_sell_price=p.min_sell_price,
                 max_sell_price=p.max_sell_price,
                 stock_quantity=p.quantity,
@@ -1184,6 +1199,42 @@ async def list_catalog(
         page_size=page_size,
         pages=pages,
     )
+
+
+def compute_default_catalog_selling_price(
+    wholesale: int,
+    *,
+    suggested_retail: int | None,
+    min_sell_price: int | None,
+    platform_fee_percent: Decimal | float | int,
+    packaging_fee_flat: int,
+    default_margin_percent: int | None = None,
+) -> tuple[int, int, int, int]:
+    """Compute (default_selling_price, min_profitable_price, estimated_fees, estimated_profit).
+
+    Uses suggested_retail when it is strictly above (wholesale + fees); otherwise
+    adds default_margin_percent (default from config) on top of (wholesale + fees).
+    Never drops below min_sell_price when configured.
+    """
+    margin_pct = (
+        app_settings.dropship_default_catalog_margin_percent
+        if default_margin_percent is None
+        else default_margin_percent
+    )
+    platform_fee_only = int(round(wholesale * float(platform_fee_percent) / 100.0))
+    estimated_fees = platform_fee_only + int(packaging_fee_flat)
+    min_profitable = wholesale + estimated_fees
+    if suggested_retail is not None and suggested_retail > min_profitable:
+        default_sell = int(suggested_retail)
+    else:
+        margin_amount = int(round(wholesale * float(margin_pct) / 100.0))
+        if margin_pct > 0 and margin_amount < 1:
+            margin_amount = 1
+        default_sell = min_profitable + margin_amount
+    if min_sell_price is not None and min_sell_price > default_sell:
+        default_sell = int(min_sell_price)
+    estimated_profit = default_sell - min_profitable
+    return default_sell, min_profitable, estimated_fees, estimated_profit
 
 
 async def _notify_partner_status(

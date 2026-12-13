@@ -327,6 +327,10 @@ async def _collect_demand_vs_stock(
                 category=p.category,
                 allow_dropshipping=bool(p.allow_dropshipping),
                 dropship_price=p.dropship_price,
+                suggested_retail_price=p.price,
+                suggested_retail_below_wholesale=bool(
+                    p.dropship_price is not None and p.price < p.dropship_price
+                ),
                 partners_listing_count=listing_counts.get(p.id, 0),
                 units_awaiting_partner=awaiting_map[p.id],
                 units_sent=sent_map[p.id],
