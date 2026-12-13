@@ -425,6 +425,7 @@ class DropshipperStoreRead(BaseModel):
     published_at: datetime | None = None
     publish_readiness: StorePublishReadiness | None = None
     template_id: StoreTemplateId
+    default_language: Literal["bn", "en"] = "bn"
     theme_config: StoreThemeConfig
     brand_config: StoreBrandConfig
     hero_config: StoreHeroConfig
@@ -454,6 +455,7 @@ class DropshipperStoreUpdate(BaseModel):
     slug: str | None = Field(default=None, min_length=3, max_length=80)
     is_published: bool | None = None
     template_id: StoreTemplateId | None = None
+    default_language: Literal["bn", "en"] | None = None
     theme_config: StoreThemeConfig | None = None
     brand_config: StoreBrandConfig | None = None
     hero_config: StoreHeroConfig | None = None
@@ -636,6 +638,7 @@ class PublicStorefrontRead(BaseModel):
 
     slug: str
     template_id: StoreTemplateId
+    default_language: Literal["bn", "en"] = "bn"
     theme_config: StoreThemeConfig
     brand_config: StoreBrandConfig
     hero_config: StoreHeroConfig
