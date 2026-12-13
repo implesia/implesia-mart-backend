@@ -322,3 +322,77 @@ async def test_ux06_incomplete_auto_link_idempotent_and_window(
     assert linked_again == 0
     await db_session.refresh(recent)
     assert recent.converted_order_number == "IM-UX06-001"
+
+
+# ---------------------------------------------------------------------------
+# UX-07: Locked plan hides incomplete counts and disables alert toggle
+# ---------------------------------------------------------------------------
+
+
+async def test_ux07_locked_plan_hides_incomplete_counts_and_disables_alert_pref(
+    db_session: AsyncSession,
+) -> None:
+    from app.models.dropshipper_hybrid import DropshipperIncompleteOrder, IncompleteOrderStatus
+    from app.schemas.dropshipping import (
+        PartnerNotificationPreferencesUpdate,
+        PartnerNotificationPrefPatchItem,
+    )
+    from app.services import dropship_subscription_service, dropshipper_hybrid_service
+
+    # Ensure Starter plan exists with allow_incomplete_recovery=False and launch mode OFF
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    ds_settings = await dropshipping_service.get_settings_row(db_session)
+    ds_settings.launch_free_mode = False
+    await db_session.flush()
+
+    user, profile = await _make_approved_partner(
+        db_session, email="ux07-starter@example.com", slug="ux07-shop"
+    )
+    store = DropshipperStore(
+        dropshipper_id=user.id,
+        profile_id=profile.id,
+        slug=profile.shop_slug,
+        is_published=True,
+    )
+    db_session.add(store)
+    await db_session.flush()
+
+    db_session.add(
+        DropshipperIncompleteOrder(
+            store_id=store.id,
+            dropshipper_id=user.id,
+            customer_name="Starter Visitor",
+            phone="01722334455",
+            district="Dhaka",
+            area="Dhanmondi",
+            address="Road 4",
+            items_json=[],
+            estimated_total=570,
+            status=IncompleteOrderStatus.OPEN.value,
+        )
+    )
+    await db_session.commit()
+
+    overview = await dropshipper_hybrid_service.get_partner_analytics_overview(db_session, user)
+    assert overview.incomplete_open_count == 0
+    assert overview.incomplete_converted_count == 0
+
+    prefs = await dropshipping_service.get_notification_preferences(db_session, user)
+    inc_pref = next(i for i in prefs.items if i.category == "incomplete_checkouts")
+    assert inc_pref.in_app is False
+    assert inc_pref.push is False
+
+    updated = await dropshipping_service.update_notification_preferences(
+        db_session,
+        user,
+        PartnerNotificationPreferencesUpdate(
+            items=[
+                PartnerNotificationPrefPatchItem(
+                    category="incomplete_checkouts", in_app=True, push=True
+                )
+            ]
+        ),
+    )
+    inc_after = next(i for i in updated.items if i.category == "incomplete_checkouts")
+    assert inc_after.in_app is False
+    assert inc_after.push is False

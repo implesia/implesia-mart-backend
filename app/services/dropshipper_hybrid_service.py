@@ -1314,24 +1314,31 @@ async def get_partner_analytics_overview(
         or 0
     )
 
-    incomplete_open = int(
-        await db.scalar(
-            select(func.count(DropshipperIncompleteOrder.id)).where(
-                DropshipperIncompleteOrder.dropshipper_id == user.id,
-                DropshipperIncompleteOrder.status == IncompleteOrderStatus.OPEN.value,
+    from app.services import dropship_subscription_service
+
+    eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
+    if eff.plan.allow_incomplete_recovery:
+        incomplete_open = int(
+            await db.scalar(
+                select(func.count(DropshipperIncompleteOrder.id)).where(
+                    DropshipperIncompleteOrder.dropshipper_id == user.id,
+                    DropshipperIncompleteOrder.status == IncompleteOrderStatus.OPEN.value,
+                )
             )
+            or 0
         )
-        or 0
-    )
-    incomplete_converted = int(
-        await db.scalar(
-            select(func.count(DropshipperIncompleteOrder.id)).where(
-                DropshipperIncompleteOrder.dropshipper_id == user.id,
-                DropshipperIncompleteOrder.status == IncompleteOrderStatus.CONVERTED.value,
+        incomplete_converted = int(
+            await db.scalar(
+                select(func.count(DropshipperIncompleteOrder.id)).where(
+                    DropshipperIncompleteOrder.dropshipper_id == user.id,
+                    DropshipperIncompleteOrder.status == IncompleteOrderStatus.CONVERTED.value,
+                )
             )
+            or 0
         )
-        or 0
-    )
+    else:
+        incomplete_open = 0
+        incomplete_converted = 0
 
     return DropshipperAnalyticsOverview(
         gross_profit_bdt=gross_profit,

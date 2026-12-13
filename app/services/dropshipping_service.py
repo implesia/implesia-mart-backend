@@ -968,14 +968,22 @@ async def get_notification_preferences(
     db: AsyncSession,
     user: User,
 ) -> PartnerNotificationPreferencesRead:
+    from app.services import dropship_subscription_service
+
     profile = await db.scalar(
         select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
     )
     if profile is None:
         raise NotFoundError("Dropshipper profile not found")
+    eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
     items = dropship_notification_service.preferences_response_payload(
         profile.notification_preferences
     )
+    if not eff.plan.allow_incomplete_recovery:
+        for item in items:
+            if item["category"] == "incomplete_checkouts":
+                item["in_app"] = False
+                item["push"] = False
     return PartnerNotificationPreferencesRead(
         items=[PartnerNotificationPrefItem(**item) for item in items]
     )
@@ -986,16 +994,21 @@ async def update_notification_preferences(
     user: User,
     payload: PartnerNotificationPreferencesUpdate,
 ) -> PartnerNotificationPreferencesRead:
+    from app.services import dropship_subscription_service
+
     profile = await db.scalar(
         select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
     )
     if profile is None:
         raise NotFoundError("Dropshipper profile not found")
+    eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
     current = dropship_notification_service.resolve_partner_preferences(
         profile.notification_preferences
     )
     for item in payload.items:
         if item.category in dropship_notification_service.LOCKED_CATEGORIES:
+            continue
+        if item.category == "incomplete_checkouts" and not eff.plan.allow_incomplete_recovery:
             continue
         if item.in_app is not None:
             current[item.category]["in_app"] = item.in_app
@@ -1009,6 +1022,11 @@ async def update_notification_preferences(
     items = dropship_notification_service.preferences_response_payload(
         profile.notification_preferences
     )
+    if not eff.plan.allow_incomplete_recovery:
+        for item in items:
+            if item["category"] == "incomplete_checkouts":
+                item["in_app"] = False
+                item["push"] = False
     return PartnerNotificationPreferencesRead(
         items=[PartnerNotificationPrefItem(**item) for item in items]
     )
