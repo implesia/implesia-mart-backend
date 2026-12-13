@@ -153,3 +153,141 @@ async def test_dashboard_lists_logged_in_and_anonymous_carts(
 
     anonymous = await client.get("/api/v1/admin/carts")
     assert anonymous.status_code == 401
+
+
+async def _register_customer(client: AsyncClient, phone: str) -> dict[str, str]:
+    res = await client.post(
+        "/api/v1/customer/auth/register",
+        json={
+            "full_name": "Checkout Tester",
+            "phone": phone,
+            "email": f"cust_{phone}@example.com",
+            "password": "Password123!",
+        },
+    )
+    assert res.status_code == 201, res.text
+    token = res.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def test_authenticated_customer_cart_persists_across_merge_and_checkout_quote(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    """Logged-in customer adds item, merges empty guest cart, and reloads cart/checkout quote."""
+    product = await _create(client, auth_headers, title="Checkout Dress", price=1200, quantity=10)
+    customer_headers = await _register_customer(client, "01700001234")
+
+    added = await client.post(
+        "/api/v1/cart/items",
+        headers=customer_headers,
+        json={"product_id": product["id"], "quantity": 2},
+    )
+    assert added.status_code == 200, added.text
+    body = added.json()
+    assert body["anonymous"] is False
+    assert body["cart_token"] is None
+    assert body["item_count"] == 2
+
+    # Create a real guest cart and empty it so we have a valid token for an empty guest cart.
+    guest_add = await client.post(
+        "/api/v1/cart/items",
+        json={"product_id": product["id"], "quantity": 1},
+    )
+    empty_guest_token = guest_add.json()["cart_token"]
+    cleared = await client.delete("/api/v1/cart", headers=_guest(empty_guest_token))
+    assert cleared.status_code == 200
+    assert cleared.json()["items"] == []
+
+    # Merging empty string, unknown token, or an empty guest cart must NEVER clear server cart.
+    for candidate in ("", "z" * 32, empty_guest_token):
+        merged = await client.post(
+            "/api/v1/customer/cart/merge",
+            headers=customer_headers,
+            json={"guest_token": candidate},
+        )
+        assert merged.status_code == 200, merged.text
+        assert merged.json()["item_count"] == 2
+        assert len(merged.json()["items"]) == 1
+
+    # Reloading cart and checkout quote with customer auth (and no X-Cart-Token) sees the item.
+    reloaded = await client.get("/api/v1/cart", headers=customer_headers)
+    assert reloaded.status_code == 200, reloaded.text
+    assert reloaded.json()["item_count"] == 2
+
+    quoted = await client.post(
+        "/api/v1/orders/quote",
+        headers=customer_headers,
+        json={"source": "cart", "district": "Dhaka", "area": "Mirpur"},
+    )
+    assert quoted.status_code == 200, quoted.text
+    quote_body = quoted.json()
+    assert quote_body["item_count"] == 2
+    assert len(quote_body["items"]) == 1
+    assert quote_body["items"][0]["product_id"] == product["id"]
+
+    # Placing order from cart works for the authenticated customer and clears their server cart.
+    placed = await client.post(
+        "/api/v1/orders",
+        headers={**customer_headers, "Idempotency-Key": f"cust-cart-{uuid.uuid4().hex}"},
+        json={
+            "source": "cart",
+            "customer_name": "Checkout Tester",
+            "phone": "01700001234",
+            "email": "cust_01700001234@example.com",
+            "district": "Dhaka",
+            "area": "Mirpur",
+            "address": "House 12, Road 4",
+            "notes": "",
+            "payment_method": "cod",
+        },
+    )
+    assert placed.status_code == 201, placed.text
+    assert len(placed.json()["items"]) == 1
+
+    after = await client.get("/api/v1/cart", headers=customer_headers)
+    assert after.status_code == 200
+    assert after.json()["items"] == []
+
+
+async def test_customer_cart_merge_combines_guest_items_without_losing_server_cart(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    prod_a = await _create(client, auth_headers, title="Server Item A", price=500, quantity=10)
+    prod_b = await _create(client, auth_headers, title="Guest Item B", price=700, quantity=10)
+    customer_headers = await _register_customer(client, "01700005678")
+
+    res_a = await client.post(
+        "/api/v1/cart/items",
+        headers=customer_headers,
+        json={"product_id": prod_a["id"], "quantity": 1},
+    )
+    assert res_a.status_code == 200, res_a.text
+
+    guest_1 = await client.post(
+        "/api/v1/cart/items",
+        json={"product_id": prod_b["id"], "quantity": 2},
+    )
+    guest_token = guest_1.json()["cart_token"]
+    guest_2 = await client.post(
+        "/api/v1/cart/items",
+        headers=_guest(guest_token),
+        json={"product_id": prod_a["id"], "quantity": 1},
+    )
+    assert guest_2.status_code == 200, guest_2.text
+
+    merged = await client.post(
+        "/api/v1/customer/cart/merge",
+        headers=customer_headers,
+        json={"guest_token": guest_token},
+    )
+    assert merged.status_code == 200, merged.text
+    by_prod = {item["product_id"]: item["quantity"] for item in merged.json()["items"]}
+    assert by_prod == {prod_a["id"]: 2, prod_b["id"]: 2}
+
+    quoted = await client.post(
+        "/api/v1/orders/quote",
+        headers=customer_headers,
+        json={"source": "cart", "district": "Dhaka", "area": "Dhanmondi"},
+    )
+    assert quoted.status_code == 200, quoted.text
+    assert quoted.json()["item_count"] == 4

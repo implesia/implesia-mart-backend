@@ -2,6 +2,13 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Staging E2E P0/P1 fix — authenticated customer cart & checkout quote persistence (2026-12-13). Branch `fix/staging-e2e-turnstile-and-cart-merge` → `testing`. No migrations.**
+  - Updated `ShopperDep` (`app/api/v1/endpoints/cart.py`) to resolve `UserRole.CUSTOMER` and `UserRole.DROPSHIPPER` Bearer tokens via `OptionalUser` into `Shopper(user=user, guest_token=x_cart_token)` while keeping admin/staff tokens on guest carts (`test_an_admin_token_does_not_claim_the_shopper_cart` preserved). Fixes the staging bug where adding items while logged in created a guest cart that `POST /api/v1/customer/cart/merge` migrated to `user_id`, causing subsequent `/api/v1/cart` and `/api/v1/orders/quote` requests to return empty.
+  - Hardened `cart_service._merge` and `_open` (`app/services/cart_service.py`) so merging an empty guest cart cleanly deletes the empty guest row without modifying or clearing an authenticated customer's existing server cart.
+  - Added regression tests in `tests/test_cart.py` covering authenticated customer add → empty/unknown/populated merge → reload `/api/v1/cart` + `/api/v1/orders/quote` + `/api/v1/orders`.
+  - **Frontend (`implesia-mart`):** Paired with `fix/staging-e2e-turnstile-and-cart-merge` (customer BFF routes for `/api/customer/orders/quote` and `POST /api/customer/orders`, `CheckoutFormProvider` waiting for `authLoading`, plus `/register` runtime Turnstile sitekey).
+  - Files touched: `app/api/v1/endpoints/cart.py`, `app/services/cart_service.py`, `tests/test_cart.py`, `docs/CHANGELOG.md`.
+
 - **QA Fix Phase 8 — Final regression and staging verification (2026-12-13). Branch `fix/qa-phase-8-regression` → `testing`. No migrations, no behaviour change.**
   - Added automated regression coverage for audit TC-12 (IDOR partner isolation), TC-13 (pending partner 403), TC-14 (payout edge values), TC-17 (draft preview token guard), and TC-18 (Turnstile bilingual error), plus full Phase 1–7 Alembic migration chain round-trip (`0147 → 0152 → 0147 → 0152`) on both SQLite and Postgres 16.
   - **Frontend (`implesia-mart`):** Paired with `fix/qa-phase-8-regression` (`docs/qa-staging-checklist.md` + local production build & route smoke verification).
