@@ -396,3 +396,37 @@ async def test_ux07_locked_plan_hides_incomplete_counts_and_disables_alert_pref(
     inc_after = next(i for i in updated.items if i.category == "incomplete_checkouts")
     assert inc_after.in_app is False
     assert inc_after.push is False
+
+
+# ---------------------------------------------------------------------------
+# UX-09: Context-aware upload validation message (Logo vs NID image)
+# ---------------------------------------------------------------------------
+
+
+async def test_ux09_logo_upload_error_says_logo_not_nid(db_session: AsyncSession) -> None:
+    import io
+
+    import pytest
+    from fastapi import UploadFile
+
+    from app.core.exceptions import UnprocessableError
+    from app.services import private_kyc_storage
+
+    user, _ = await _make_approved_partner(
+        db_session, email="ux09-partner@example.com", slug="ux09-shop"
+    )
+    await db_session.commit()
+
+    txt_logo = UploadFile(filename="bad.txt", file=io.BytesIO(b"not an image"))
+    with pytest.raises(UnprocessableError) as exc_info:
+        await dropshipping_service.upload_partner_asset(db_session, user, txt_logo, "shop_logo")
+    assert "Logo must be a JPEG, PNG, or WEBP file" in exc_info.value.message
+    assert "NID" not in exc_info.value.message
+    assert exc_info.value.code == "invalid_logo_file_type"
+
+    # NID default message & code stay unchanged for backward compatibility
+    txt_nid = UploadFile(filename="bad.txt", file=io.BytesIO(b"not an image"))
+    with pytest.raises(UnprocessableError) as nid_exc:
+        await private_kyc_storage.read_kyc_image(txt_nid)
+    assert "NID image must be a JPEG, PNG, or WEBP file" in nid_exc.value.message
+    assert nid_exc.value.code == "invalid_kyc_file_type"

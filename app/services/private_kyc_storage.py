@@ -87,7 +87,12 @@ class KycStorageUnavailableError(AppError):
         super().__init__(message)
 
 
-def sniff_kyc_image(data: bytes) -> str:
+def sniff_kyc_image(
+    data: bytes,
+    *,
+    label: str = "NID image",
+    code: str = "invalid_kyc_file_type",
+) -> str:
     """Allow only JPEG, PNG, or WEBP magic bytes (reject GIF/SVG/HTML/PDF/etc.)."""
     if data[:4] == b"RIFF" and len(data) >= 12 and data[8:12] == b"WEBP":
         return ".webp"
@@ -95,13 +100,19 @@ def sniff_kyc_image(data: bytes) -> str:
         if data.startswith(signature):
             return suffix
     raise UnprocessableError(
-        "NID image must be a JPEG, PNG, or WEBP file",
-        code="invalid_kyc_file_type",
+        f"{label} must be a JPEG, PNG, or WEBP file",
+        code=code,
     )
 
 
-async def read_kyc_image(upload: UploadFile) -> bytes:
-    """Read and validate an uploaded KYC image against size and magic-byte rules."""
+async def read_kyc_image(
+    upload: UploadFile,
+    *,
+    label: str = "NID image",
+    type_code: str = "invalid_kyc_file_type",
+    size_code: str = "kyc_file_too_large",
+) -> bytes:
+    """Read and validate an uploaded image against size and magic-byte rules."""
     chunks: list[bytes] = []
     total = 0
     limit = settings.max_kyc_image_bytes
@@ -112,14 +123,14 @@ async def read_kyc_image(upload: UploadFile) -> bytes:
         total += len(chunk)
         if total > limit:
             raise UnprocessableError(
-                f"Image exceeds maximum size of {limit // (1024 * 1024)} MB",
-                code="kyc_file_too_large",
+                f"{label} exceeds maximum size of {limit // (1024 * 1024)} MB",
+                code=size_code,
             )
         chunks.append(chunk)
     data = b"".join(chunks)
     if not data:
-        raise UnprocessableError("Image is empty", code="invalid_kyc_file_type")
-    sniff_kyc_image(data)
+        raise UnprocessableError(f"{label} is empty", code=type_code)
+    sniff_kyc_image(data, label=label, code=type_code)
     return data
 
 

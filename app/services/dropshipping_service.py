@@ -762,7 +762,12 @@ async def upload_partner_asset(
             code="account_suspended",
         )
 
-    data = await private_kyc_storage.read_kyc_image(file)
+    data = await private_kyc_storage.read_kyc_image(
+        file,
+        label="Logo",
+        type_code="invalid_logo_file_type",
+        size_code="logo_file_too_large",
+    )
     url = image_storage.store_image(data, folder="dropshippers")
     return DropshipperUploadResponse(field="shop_logo", url=url)
 
