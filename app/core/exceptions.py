@@ -104,6 +104,46 @@ def _envelope(code: str, message: str, details: Any = None) -> dict[str, Any]:
     return {"error": {"code": code, "message": message, "details": details}}
 
 
+_VALIDATION_LOC_ROOTS = frozenset({"body", "query", "path", "header", "cookie"})
+
+
+def _validation_field(loc: Any) -> str:
+    """Field path from a FastAPI/Pydantic `loc`, without the body/query/path root."""
+    if not isinstance(loc, list | tuple):
+        return "request"
+    parts = list(loc)
+    if parts and str(parts[0]) in _VALIDATION_LOC_ROOTS:
+        parts = parts[1:]
+    if not parts:
+        return "request"
+    label = ""
+    for part in parts:
+        if isinstance(part, int):
+            label = f"{label}[{part}]"
+            continue
+        text = str(part)
+        label = f"{label}.{text}" if label else text
+    return label or "request"
+
+
+def _validation_message(errors: Any) -> str:
+    """Join each invalid field with its validation message for ``error.message``."""
+    if not isinstance(errors, list):
+        return "Request payload is invalid"
+    pieces: list[str] = []
+    for error in errors:
+        if not isinstance(error, dict):
+            continue
+        raw_msg = error.get("msg")
+        msg = raw_msg.strip() if isinstance(raw_msg, str) else ""
+        if not msg:
+            continue
+        pieces.append(f"{_validation_field(error.get('loc'))}: {msg}")
+    if not pieces:
+        return "Request payload is invalid"
+    return "; ".join(pieces)
+
+
 def _jsonable(value: Any) -> Any:
     """Validation errors can carry raw request bytes. JSON cannot."""
     if isinstance(value, bytes):
@@ -153,12 +193,13 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+        details = _jsonable(exc.errors())
         return JSONResponse(
             status_code=422,
             content=_envelope(
                 "validation_error",
-                "Request payload is invalid",
-                _jsonable(exc.errors()),
+                _validation_message(details),
+                details,
             ),
         )
 

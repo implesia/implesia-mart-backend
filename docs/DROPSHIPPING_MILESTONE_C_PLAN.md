@@ -13,13 +13,13 @@
 
 1. **2-Mode Dropshipping:**
    - **Implesia Mart Products (`allow_dropshipping=True`):** Unlimited & 0% commission across all plans (Implesia earns wholesale margin `dropship_price - cost_price`).
-   - **Partner's Own / External Products (`dropshipper_external_products`):** Added cleanly via Direct Form (plan-limited on Free, expanded on Pro/Business). Mixed carts split cleanly into `fulfillment_owner="implesia"` vs `fulfillment_owner="partner"`.
+   - **Partner's Own / External Products (`dropshipper_external_products`):** Added cleanly via Direct Form (plan-limited on Free, expanded on Growth and Business). Mixed carts split cleanly into `fulfillment_owner="implesia"` vs `fulfillment_owner="partner"`.
 2. **1-Click Fulfillment Flow:**
    - Storefront orders land as `pending_partner` (with Steadfast Fraud Check) so partner can verify and click **`Confirm & Send to Implesia`** (or enable `auto_forward_orders=True` in settings for trusted high-volume sellers).
    - Offline Orders (`Create Offline Order`) support both Implesia products (`Send to Implesia Now`) and External products (`self_fulfilled`).
 3. **Dynamic SaaS Subscription Plans (Admin-Configurable):**
    - **Starter (Free — `৳0`):** Unlimited Implesia products, up to 5 external products, 30 monthly offline orders, 3 templates, Meta Pixel + GA4.
-   - **Growth (Pro — `৳499/mo` or `৳4,990/yr`):** Up to 100 external products, unlimited offline orders, Single-Product Landing Page Funnel (`/s/[slug]/lp/[productSlug]`), Incomplete Checkout Recovery, Server-Side Meta CAPI + GTM, hide `"Powered by Implesia"`.
+   - **Growth (`৳499/mo` or `৳4,990/yr`):** Up to 100 external products, unlimited offline orders, Single-Product Landing Page Funnel (`/s/[slug]/lp/[productSlug]`), Incomplete Checkout Recovery, Server-Side Meta CAPI + GTM, hide `"Powered by Implesia"`.
    - **Business (Scale — `৳999/mo` or `৳9,990/yr`):** Unlimited external products, custom domain ready, own courier API ready, TikTok Pixel, priority support.
    - **Billing & Soft Downgrade:** Pay via 1-Click Wallet Auto-Pay/Auto-Renew OR manual bKash/Bangla QR + TrxID approval. Automated **7d / 3d / 1d** expiry warnings (In-App + WS + Web Push), **3-day Grace Period**, then **Soft Downgrade to Starter (Free)** — NEVER lock accounts or block Implesia orders / wallet withdrawals!
 4. **Dropshipper Dashboard UX Standard:**
@@ -114,7 +114,7 @@ CRITICAL BUSINESS & SAFETY RULES:
 2. Subscription Lifecycle, Auto-Renew & Warning Engine (`app/services/dropship_subscription_service.py`):
    - `resolve_effective_plan(db, dropshipper_id)`:
      * Lazily checks active subscription:
-       - Within 7d / 3d / 1d of `current_period_end`: stamp `warned_*_at` once and send in-app notification + WS + Web Push (`"Your <Plan> plan expires in X day(s) — renew to keep Pro features active"`).
+       - Within 7d / 3d / 1d of `current_period_end`: stamp `warned_*_at` once and send in-app notification + WS + Web Push (`"Your <Plan> plan expires in X day(s) — renew to keep paid plan features active"`).
        - Past `current_period_end`:
          * If `auto_renew=True` and `profile.available_balance >= renewal_price`: atomically lock profile (`SELECT ... FOR UPDATE`), debit wallet (`idempotency_key=f"sub_renew:{sub.id}:{period_end.date()}"`), extend period (+30d / +365d), reset warning timestamps, and notify dropshipper!
          * Else if `now <= grace_ends_at` (3 days after expiry): set `status="grace"` (features stay active with warning banner).
@@ -158,7 +158,7 @@ CRITICAL DESIGN & SAFETY MANDATE:
    - Sections:
      * **Hero:** Bold value prop ("Start Dropshipping With ৳0 Capital & Get a Free Branded Website"), CTAs **"Start Free Now"** (`/dropshipper/apply`) & **"View Plans"** (`#plans`).
      * **How It Works (4 Steps):** Free Sign Up & KYC → Customize Free Website (3 Templates) → Sell Implesia or Own Products → Fast bKash/Nagad/Bank Payouts (T+3).
-     * **Live Dynamic Plans & Comparison (`#plans`):** Monthly / Yearly (`Save 2 Months`) switcher, cards for `Starter (Free)`, `Growth (Pro — Most Popular)`, `Business (Scale)`, full comparison table, and **"Get Started"** buttons linking to `/dropshipper/apply?plan=<slug>`.
+     * **Live Dynamic Plans & Comparison (`#plans`):** Monthly / Yearly (`Save 2 Months`) switcher, cards for `Starter (Free)`, `Growth (Popular)`, `Business (Best value)`, full comparison table, and **"Get Started"** buttons linking to `/dropshipper/apply?plan=<slug>`.
      * **3 Templates + 1-Page Landing Funnel Preview** + **FAQ Accordion**.
    - Add clean `"Dropshipping"` link to default storefront navigation (`lib/header-view.ts`, `lib/footer-view.ts`) and ensure `/dropshipper/apply` reads optional `?plan=` query param.
 

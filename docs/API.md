@@ -15,6 +15,7 @@ Generated from the FastAPI routers (`app/api/v1/router.py` and `app/api/v1/endpo
 ## Errors
 
 - Default envelope: `{"error": {"code", "message", "details"}}` (422 validation, 404 not found, 409 conflict, 401/403 auth).
+- `422` `validation_error` from a rejected request body, query, or path: `error.message` lists each invalid field and that field's validation message (`email: …; password: …`). `error.code` stays `validation_error`. `error.details` stays the FastAPI/Pydantic error list (`type`, `loc`, `msg`, and the rest of each item).
 - `POST /admin/products` only: `{"errors": [{"field", "message", "fix"}]}` with Bengali text, status 400 / 409 / 500. See BUSINESS_LOGIC.md.
 - Admin routers mounted with `audit_admin_write` record successful writes in the audit log.
 
