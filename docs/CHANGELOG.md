@@ -2,6 +2,11 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **QA Fix Phase 8 — Final regression and staging verification (2026-12-13). Branch `fix/qa-phase-8-regression` → `testing`. No migrations, no behaviour change.**
+  - Added automated regression coverage for audit TC-12 (IDOR partner isolation), TC-13 (pending partner 403), TC-14 (payout edge values), TC-17 (draft preview token guard), and TC-18 (Turnstile bilingual error), plus full Phase 1–7 Alembic migration chain round-trip (`0147 → 0152 → 0147 → 0152`) on both SQLite and Postgres 16.
+  - **Frontend (`implesia-mart`):** Paired with `fix/qa-phase-8-regression` (`docs/qa-staging-checklist.md` + local production build & route smoke verification).
+  - Files touched: `tests/test_qa_phase8_regression.py`, `tests/integration/test_phase8_migration_chain.py`, `docs/CHANGELOG.md`.
+
 - **QA Fix Phase 7 — Bangla/English Consistency & Bilingual Errors (B-10) (2026-12-13). Branch `fix/qa-phase-7-i18n-bangla-english` → `testing`. Additive migration `0152`.**
   - **Store default language (migration `0152_store_default_language.py`):** Added `dropshipper_stores.default_language VARCHAR(5) NOT NULL DEFAULT 'bn'` (instant on Postgres 11+, full `downgrade()`, single Alembic head **`0152`**). Exposed `default_language` (`"bn" | "en"`) on `DropshipperStoreRead`, `DropshipperStoreUpdate`, and `PublicStorefrontRead`.
   - **Bilingual API errors (`message` + `message_bn` + `code`):** Extended `AppError.__init__` in `app/core/exceptions.py` with optional `message_bn: str | None = None` and updated `_app_error` to serialize `error.message_bn` whenever set (backward-compatible; existing `detail` / `error.message` / `error.code` preserved). Updated Bangla-only and key English-only error raises across `turnstile.py`, `storefront_domain_service.py`, `storefront_pages_service.py`, `dropshipper_store_service.py`, `dropship_wallet_service.py`, `dropship_subscription_service.py`, and `dropshipper_hybrid_service.py`.
