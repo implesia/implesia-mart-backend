@@ -25,7 +25,8 @@ logger = get_logger("turnstile")
 
 SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 HTTP_TIMEOUT = httpx.Timeout(5.0)
-FAILED_MESSAGE = "নিরাপত্তা যাচাই ব্যর্থ হয়েছে, আবার চেষ্টা করুন"
+FAILED_MESSAGE = "Security check failed. Please try again."
+FAILED_MESSAGE_BN = "নিরাপত্তা যাচাই ব্যর্থ হয়েছে, আবার চেষ্টা করুন"
 _TOKEN_MAX = 2048
 
 
@@ -35,7 +36,7 @@ class TurnstileFailed(AppError):
     code = "turnstile_failed"
 
     def __init__(self) -> None:
-        super().__init__(FAILED_MESSAGE)
+        super().__init__(FAILED_MESSAGE, message_bn=FAILED_MESSAGE_BN)
 
 
 def _secret() -> str:

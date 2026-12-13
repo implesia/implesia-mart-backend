@@ -109,35 +109,67 @@ def normalize_and_validate_hostname(raw: str) -> tuple[str, bool]:
     """
     value = raw.strip().lower().rstrip(".")
     if not value:
-        raise UnprocessableError("ডোমেইন নাম খালি রাখা যাবে না। (Hostname is required.)")
+        raise UnprocessableError(
+            "Hostname is required.",
+            code="invalid_hostname",
+            message_bn="ডোমেইন নাম খালি রাখা যাবে না।",
+        )
 
     if "://" in value or "/" in value or ":" in value or " " in value or "@" in value:
-        raise UnprocessableError("শুধু ডোমেইন নাম দিন, যেমন shop.yourbrand.com (https:// বা path ছাড়া)।")
+        raise UnprocessableError(
+            "Enter only the domain name, e.g. shop.yourbrand.com (without https:// or path).",
+            code="invalid_hostname",
+            message_bn="শুধু ডোমেইন নাম দিন, যেমন shop.yourbrand.com (https:// বা path ছাড়া)।",
+        )
 
     if len(value) > 253:
-        raise UnprocessableError("ডোমেইন নাম অত্যন্ত বড়। (Hostname exceeds 253 characters.)")
+        raise UnprocessableError(
+            "Hostname exceeds 253 characters.",
+            code="invalid_hostname",
+            message_bn="ডোমেইন নাম ২৫৩ অক্ষরের বেশি হতে পারবে না।",
+        )
 
     # Reject IPv4 / IPv6 addresses
     try:
         ipaddress.ip_address(value.strip("[]"))
-        raise UnprocessableError("IP অ্যাড্রেস ব্যবহার করা যাবে না। একটি বৈধ ডোমেইন নাম দিন।")
+        raise UnprocessableError(
+            "IP addresses are not allowed. Enter a valid domain name.",
+            code="invalid_hostname",
+            message_bn="IP অ্যাড্রেস ব্যবহার করা যাবে না। একটি বৈধ ডোমেইন নাম দিন।",
+        )
     except ValueError:
         pass
 
     labels = value.split(".")
     if len(labels) < 2:
-        raise UnprocessableError("সঠিক ডোমেইন নাম দিন, যেমন shop.yourbrand.com।")
+        raise UnprocessableError(
+            "Enter a valid domain name, e.g. shop.yourbrand.com.",
+            code="invalid_hostname",
+            message_bn="সঠিক ডোমেইন নাম দিন, যেমন shop.yourbrand.com।",
+        )
 
     if any(not _HOSTNAME_LABEL_RE.fullmatch(label) for label in labels):
-        raise UnprocessableError("ডোমেইন নামে শুধু ছোট হাতের অক্ষর, সংখ্যা এবং হাইফেন (-) ব্যবহার করা যাবে।")
+        raise UnprocessableError(
+            "Domain name may only contain lowercase letters, numbers, and hyphens (-).",
+            code="invalid_hostname",
+            message_bn="ডোমেইন নামে শুধু ছোট হাতের অক্ষর, সংখ্যা এবং হাইফেন (-) ব্যবহার করা যাবে।",
+        )
 
     tld = labels[-1]
     if tld.isdigit() or len(tld) < 2:
-        raise UnprocessableError("বৈধ টপ-লেভেল ডোমেইন (যেমন .com, .com.bd) দিন।")
+        raise UnprocessableError(
+            "Enter a valid top-level domain (e.g. .com, .com.bd).",
+            code="invalid_hostname",
+            message_bn="বৈধ টপ-লেভেল ডোমেইন (যেমন .com, .com.bd) দিন।",
+        )
 
     for suffix in _BLOCKED_SUFFIXES:
         if value.endswith(suffix):
-            raise UnprocessableError("এই ডোমেইনটি কাস্টম ডোমেইন হিসেবে ব্যবহার করা যাবে না।")
+            raise UnprocessableError(
+                "This domain cannot be used as a custom domain.",
+                code="invalid_hostname",
+                message_bn="এই ডোমেইনটি কাস্টম ডোমেইন হিসেবে ব্যবহার করা যাবে না।",
+            )
 
     reserved = {
         d.strip().lower().rstrip(".") for d in settings.cf_saas_reserved_domains if d.strip()
@@ -145,7 +177,9 @@ def normalize_and_validate_hostname(raw: str) -> tuple[str, bool]:
     for own in reserved:
         if value == own or value.endswith(f".{own}"):
             raise UnprocessableError(
-                "Implesia Mart-এর নিজস্ব ডোমেইন কাস্টম ডোমেইন হিসেবে যোগ করা যাবে না।"
+                "Implesia Mart's own domain cannot be added as a custom domain.",
+                code="invalid_hostname",
+                message_bn="Implesia Mart-এর নিজস্ব ডোমেইন কাস্টম ডোমেইন হিসেবে যোগ করা যাবে না।",
             )
 
     last_two = ".".join(labels[-2:])
@@ -219,7 +253,11 @@ async def _get_owned_domain(
         )
     )
     if row is None:
-        raise NotFoundError("ডোমেইনটি পাওয়া যায়নি। (Domain not found.)")
+        raise NotFoundError(
+            "Domain not found.",
+            code="domain_not_found",
+            message_bn="ডোমেইনটি পাওয়া যায়নি।",
+        )
     return row
 
 
@@ -279,13 +317,21 @@ async def add_partner_domain(
         ).all()
     )
     if active_count >= _MAX_DOMAINS_PER_STORE:
-        raise UnprocessableError(f"সর্বোচ্চ {_MAX_DOMAINS_PER_STORE}টি কাস্টম ডোমেইন যুক্ত করা যাবে।")
+        raise UnprocessableError(
+            f"You can connect up to {_MAX_DOMAINS_PER_STORE} custom domains per store.",
+            code="max_domains_reached",
+            message_bn=f"সর্বোচ্চ {_MAX_DOMAINS_PER_STORE}টি কাস্টম ডোমেইন যুক্ত করা যাবে।",
+        )
 
     existing = await db.scalar(
         select(StorefrontCustomDomain).where(StorefrontCustomDomain.hostname == hostname)
     )
     if existing is not None and existing.status != CustomDomainStatus.REMOVED.value:
-        raise ConflictError("এই ডোমেইনটি ইতিমধ্যেই অন্য একটি স্টোরে বা আপনার স্টোরে যুক্ত আছে।")
+        raise ConflictError(
+            "This domain is already connected to a store.",
+            code="domain_already_in_use",
+            message_bn="এই ডোমেইনটি ইতিমধ্যেই অন্য একটি স্টোরে বা আপনার স্টোরে যুক্ত আছে।",
+        )
 
     prov = provider or get_custom_hostname_provider()
     res = await prov.create_custom_hostname(hostname)
@@ -350,7 +396,11 @@ async def check_partner_domain_now(
     store = await _require_business_custom_domain(db, user)
     row = await _get_owned_domain(db, store.id, domain_id)
     if row.status == CustomDomainStatus.SUSPENDED.value:
-        raise UnprocessableError("ডোমেইনটি স্থগিত আছে। প্ল্যান সক্রিয় হলে এটি পুনরায় চালু হবে।")
+        raise UnprocessableError(
+            "This domain is suspended and will reactivate once your Business plan is active.",
+            code="domain_suspended",
+            message_bn="ডোমেইনটি স্থগিত আছে। প্ল্যান সক্রিয় হলে এটি পুনরায় চালু হবে।",
+        )
 
     prov = provider or get_custom_hostname_provider()
     res = await prov.get_custom_hostname(row.provider_hostname_id or "", row.hostname)
@@ -391,7 +441,11 @@ async def set_partner_primary_domain(
     store = await _require_business_custom_domain(db, user)
     row = await _get_owned_domain(db, store.id, domain_id)
     if row.status != CustomDomainStatus.ACTIVE.value:
-        raise UnprocessableError("শুধু সক্রিয় (Live) ডোমেইনকে প্রাইমারি হিসেবে সেট করা যাবে।")
+        raise UnprocessableError(
+            "Only a Live (active) domain can be set as primary.",
+            code="domain_not_live",
+            message_bn="শুধু সক্রিয় (Live) ডোমেইনকে প্রাইমারি হিসেবে সেট করা যাবে।",
+        )
 
     others = (
         await db.scalars(

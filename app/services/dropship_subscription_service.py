@@ -1202,6 +1202,7 @@ async def subscribe_with_wallet(
             raise ConflictError(
                 "A subscription purchase for this plan was just processed. Please wait a moment.",
                 code="duplicate_subscription_attempt",
+                message_bn="এই প্ল্যানের সাবস্ক্রিপশন পেমেন্ট এইমাত্র সম্পন্ন হয়েছে। অনুগ্রহ করে একটু অপেক্ষা করুন।",
             )
         if amount > 0:
             idem = f"sub_wallet:{user.id}:{plan.id}:{uuid.uuid4().hex[:12]}"
@@ -1210,7 +1211,12 @@ async def subscribe_with_wallet(
         if profile.available_balance < amount:
             raise UnprocessableError(
                 f"Insufficient wallet balance (available: ৳{profile.available_balance}, "
-                f"required: ৳{amount}). Top up your wallet or pay via bKash/Bangla QR."
+                f"required: ৳{amount}). Top up your wallet or pay via bKash/Bangla QR.",
+                code="insufficient_available_balance",
+                message_bn=(
+                    f"ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই (আছে: ৳{profile.available_balance}, "
+                    f"প্রয়োজন: ৳{amount})। ওয়ালেট টপ-আপ করুন বা bKash/Bangla QR দিয়ে পেমেন্ট করুন।"
+                ),
             )
         assert idem is not None
         profile.available_balance -= amount

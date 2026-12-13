@@ -510,11 +510,12 @@ def _raise_for_publish_blockers(user: User, readiness: StorePublishReadiness) ->
     if readiness.can_publish:
         return
     primary = readiness.blockers[0]
-    msg = primary.message if user.preferred_language == "en" else primary.message_bn
+    _ = user
     raise UnprocessableError(
-        msg,
+        primary.message,
         details={"blockers": [b.model_dump() for b in readiness.blockers]},
         code=primary.code,
+        message_bn=primary.message_bn,
     )
 
 

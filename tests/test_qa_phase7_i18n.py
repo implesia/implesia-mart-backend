@@ -134,3 +134,61 @@ async def test_b10_store_default_language_round_trip(db_session: AsyncSession) -
         db_session, user, DropshipperStoreUpdate(default_language="bn")
     )
     assert reverted.default_language == "bn"
+
+
+async def test_b10_bilingual_errors_across_services(db_session: AsyncSession) -> None:
+    import pytest
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from app.core.exceptions import (
+        NotFoundError,
+        UnprocessableError,
+        register_exception_handlers,
+    )
+    from app.services import storefront_domain_service, storefront_pages_service, turnstile
+
+    # 1) Domain validation error carries EN message, BN message_bn, and code
+    with pytest.raises(UnprocessableError) as dom_exc:
+        storefront_domain_service.normalize_and_validate_hostname("https://bad/domain")
+    assert dom_exc.value.code == "invalid_hostname"
+    assert dom_exc.value.message.startswith("Enter only")
+    assert dom_exc.value.message_bn and "ডোমেইন" in dom_exc.value.message_bn
+
+    # 2) Storefront contact inquiry on missing store carries EN + BN + code
+    with pytest.raises(NotFoundError) as page_exc:
+        await storefront_pages_service.submit_public_contact_inquiry(
+            db_session,
+            "nonexistent-store-xyz",
+            storefront_pages_service.StorefrontContactCreateRequest(
+                sender_name="Test Buyer",
+                sender_phone="01700000000",
+                sender_email="buyer@example.com",
+                message="Hello from test",
+            ),
+        )
+    assert page_exc.value.code == "store_not_found"
+    assert "unavailable" in page_exc.value.message.lower()
+    assert page_exc.value.message_bn and "স্টোর" in page_exc.value.message_bn
+
+    # 3) TurnstileFailed carries EN + BN + code
+    ts_err = turnstile.TurnstileFailed()
+    assert ts_err.code == "turnstile_failed"
+    assert "Security check failed" in ts_err.message
+    assert ts_err.message_bn == turnstile.FAILED_MESSAGE_BN
+
+    # 4) HTTP exception handler serializes code, message, and message_bn on any AppError
+    mini = FastAPI()
+    register_exception_handlers(mini)
+
+    @mini.get("/boom-domain")
+    async def _boom() -> None:
+        storefront_domain_service.normalize_and_validate_hostname("192.168.1.1")
+
+    async with AsyncClient(transport=ASGITransport(app=mini), base_url="http://test") as client:
+        resp = await client.get("/boom-domain")
+    assert resp.status_code == 422
+    err = resp.json()["error"]
+    assert err["code"] == "invalid_hostname"
+    assert "IP addresses" in err["message"]
+    assert "IP অ্যাড্রেস" in err["message_bn"]

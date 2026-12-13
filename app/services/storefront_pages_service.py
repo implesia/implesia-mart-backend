@@ -109,7 +109,11 @@ async def create_custom_page(
 
     slug = payload.slug.strip().lower()
     if not _SLUG_RE.match(slug) or slug in RESERVED_PAGE_SLUGS:
-        raise UnprocessableError(f"Page slug '{slug}' is invalid or reserved.")
+        raise UnprocessableError(
+            f"Page slug '{slug}' is invalid or reserved.",
+            code="invalid_page_slug",
+            message_bn=f"পেজ স্লাগ '{slug}' অবৈধ অথবা সংরক্ষিত।",
+        )
 
     store = await engine_svc._get_partner_store(db, user)
     draft = await engine_svc._get_or_create_draft(db, store, user.id)
@@ -123,7 +127,11 @@ async def create_custom_page(
         )
     )
     if existing is not None:
-        raise ConflictError(f"A page with slug '{slug}' already exists.")
+        raise ConflictError(
+            f"A page with slug '{slug}' already exists.",
+            code="duplicate_page_slug",
+            message_bn=f"'{slug}' স্লাগ দিয়ে ইতিমধ্যেই একটি পেজ রয়েছে।",
+        )
 
     from app.services import dropship_subscription_service
 
@@ -290,7 +298,11 @@ async def submit_public_contact_inquiry(
         )
     )
     if store is None:
-        raise NotFoundError("এই স্টোরটি বর্তমানে উপলব্ধ নয়।")
+        raise NotFoundError(
+            "This store is currently unavailable.",
+            code="store_not_found",
+            message_bn="এই স্টোরটি বর্তমানে উপলব্ধ নয়।",
+        )
 
     inquiry = StorefrontContactInquiry(
         store_id=store.id,
