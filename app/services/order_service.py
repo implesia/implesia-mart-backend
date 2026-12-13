@@ -39,12 +39,16 @@ from app.schemas.order import (
     NewOrderItem,
     NewOrderQuery,
     OrderActivityRead,
+    OrderClosureReason,
+    OrderCourierRiskSummary,
     OrderCreate,
     OrderItemRead,
     OrderLookup,
+    OrderPartnerSummary,
     OrderQuoteRequest,
     OrderRead,
     OrderUpdate,
+    OrderWalletSettlement,
     PublicOrderItemRead,
     PublicOrderRead,
     PublicTimelineEvent,
@@ -187,6 +191,10 @@ def _read(
     activity: list[OrderActivityRead] | None = None,
     call_to_confirm_flag: bool = False,
     needs_admin_review: bool = False,
+    partner_summary: OrderPartnerSummary | None = None,
+    wallet_settlement: OrderWalletSettlement | None = None,
+    courier_risk_summary: OrderCourierRiskSummary | None = None,
+    closure_reason: OrderClosureReason | None = None,
 ) -> OrderRead:
     paid = effective_paid(order)
     return OrderRead(
@@ -261,6 +269,10 @@ def _read(
         white_label_shop_name=order.white_label_shop_name,
         white_label_shop_phone=order.white_label_shop_phone,
         white_label_logo_url=order.white_label_logo_url,
+        partner_summary=partner_summary,
+        wallet_settlement=wallet_settlement,
+        courier_risk_summary=courier_risk_summary,
+        closure_reason=closure_reason,
     )
 
 
@@ -982,10 +994,15 @@ async def list_orders(
             conditions.append(before(placed, end, dialect))
     if query.q:
         pattern = _like(query.q)
-        title_match = (
+        item_match = (
             select(OrderItem.id)
             .where(OrderItem.order_id == Order.id)
-            .where(func.lower(OrderItem.title).like(pattern, escape="\\"))
+            .where(
+                or_(
+                    func.lower(OrderItem.title).like(pattern, escape="\\"),
+                    func.lower(OrderItem.sku).like(pattern, escape="\\"),
+                )
+            )
             .exists()
         )
         conditions.append(
@@ -994,7 +1011,8 @@ async def list_orders(
                 func.lower(Order.customer_name).like(pattern, escape="\\"),
                 func.lower(Order.phone).like(pattern, escape="\\"),
                 func.lower(Order.address).like(pattern, escape="\\"),
-                title_match,
+                func.lower(Order.tracking_number).like(pattern, escape="\\"),
+                item_match,
             )
         )
 
@@ -1053,6 +1071,10 @@ async def list_orders(
             db, [o.id for o in rows if o.dropshipper_id is not None]
         )
 
+    from app.services import order_ops_enrichment
+
+    enriched = await order_ops_enrichment.enrich_admin_orders(db, rows, held_ids=held_ids)
+
     return AdminOrderList(
         items=[
             _read(
@@ -1065,6 +1087,10 @@ async def list_orders(
                     and ds_delivered_map.get(order.dropshipper_id, 0) < call_confirm_threshold
                 ),
                 needs_admin_review=order.id in held_ids,
+                partner_summary=enriched[order.id].partner_summary,
+                wallet_settlement=enriched[order.id].wallet_settlement,
+                courier_risk_summary=enriched[order.id].courier_risk_summary,
+                closure_reason=enriched[order.id].closure_reason,
             )
             for order in rows
         ],
@@ -1362,16 +1388,41 @@ async def present(db: AsyncSession, order: Order, *, with_activity: bool = False
     histories, duplicates = await _histories(db, [order])
     activity = await _activities(db, order.id) if with_activity else []
     needs_review = False
+    call_to_confirm = False
+    held_ids: set[uuid.UUID] = set()
     if order.dropshipper_id is not None:
+        from app.models.dropshipping import DropshipperProfile, DropshippingSettings
         from app.services import dropship_routing_service
 
         needs_review = await dropship_routing_service.is_order_held_for_admin_review(db, order.id)
+        if needs_review:
+            held_ids.add(order.id)
+        ds_settings = await db.get(DropshippingSettings, 1)
+        threshold = ds_settings.new_partner_call_confirm_orders if ds_settings else 3
+        if threshold > 0:
+            delivered_cnt = await db.scalar(
+                select(DropshipperProfile.delivered_count).where(
+                    DropshipperProfile.user_id == order.dropshipper_id
+                )
+            )
+            call_to_confirm = int(delivered_cnt or 0) < threshold
+
+    from app.services import order_ops_enrichment
+
+    enriched = (await order_ops_enrichment.enrich_admin_orders(db, [order], held_ids=held_ids))[
+        order.id
+    ]
     return _read(
         order,
         history=histories[order.id],
         duplicate=order.id in duplicates,
         activity=activity,
+        call_to_confirm_flag=call_to_confirm,
         needs_admin_review=needs_review,
+        partner_summary=enriched.partner_summary,
+        wallet_settlement=enriched.wallet_settlement,
+        courier_risk_summary=enriched.courier_risk_summary,
+        closure_reason=enriched.closure_reason,
     )
 
 
@@ -1517,6 +1568,7 @@ async def change_status(
     target: str,
     *,
     actor_id: uuid.UUID | None,
+    reason: str | None = None,
 ) -> bool:
     """Move one order. Returns whether it became cancelled.
 
@@ -1547,13 +1599,19 @@ async def change_status(
     if target == OrderStatus.CANCELLED.value:
         # The use comes back. A return leaves the redemption counted.
         await coupon_service.cancel_for_order(db, order.id)
+    clean_reason = (reason or "").strip() or None
+    audit_meta: dict[str, Any] = {"number": order.number, "from": current, "to": target}
+    activity_detail: dict[str, Any] = {"from": current, "to": target}
+    if clean_reason:
+        audit_meta["reason"] = clean_reason
+        activity_detail["reason"] = clean_reason
     await audit_service.record(
         db,
         actor_id=actor_id,
         action=AuditAction.ORDER_STATUS_CHANGED,
         target_type="order",
         target_id=order.id,
-        metadata={"number": order.number, "from": current, "to": target},
+        metadata=audit_meta,
     )
     log_activity(
         db,
@@ -1561,7 +1619,7 @@ async def change_status(
         actor_id,
         ActivityAction.STATUS_CHANGED,
         f"Status {current} to {target}",
-        {"from": current, "to": target},
+        activity_detail,
     )
     if order.dropshipper_id is not None:
         from app.services import dropship_wallet_service
@@ -1599,7 +1657,9 @@ async def update_order(
                 pending_paid_amount=payload.paid_amount,
             )
         try:
-            became_cancelled = await change_status(db, order, target, actor_id=actor_id)
+            became_cancelled = await change_status(
+                db, order, target, actor_id=actor_id, reason=payload.status_reason
+            )
         except ConflictError:
             await db.rollback()
             raise

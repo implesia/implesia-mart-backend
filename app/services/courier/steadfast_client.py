@@ -418,13 +418,7 @@ class SteadfastClient:
 
     async def list_return_requests(self) -> list[dict[str, Any]]:
         body = await self._request("GET", "/get_return_requests")
-        if isinstance(body, list):
-            return [item for item in body if isinstance(item, dict)]
-        if isinstance(body, dict):
-            for key in ("data", "return_requests", "requests"):
-                if isinstance(body.get(key), list):
-                    return [item for item in body[key] if isinstance(item, dict)]
-        return []
+        return _extract_dict_list(body, ("data", "return_requests", "requests", "items"))
 
     async def get_return_request(self, request_id: str) -> dict[str, Any]:
         rid = sanitize_steadfast_text(request_id, 64)
@@ -458,13 +452,7 @@ class SteadfastClient:
 
     async def list_payments(self) -> list[dict[str, Any]]:
         body = await self._request("GET", "/payments")
-        if isinstance(body, list):
-            return [item for item in body if isinstance(item, dict)]
-        if isinstance(body, dict):
-            for key in ("data", "payments"):
-                if isinstance(body.get(key), list):
-                    return [item for item in body[key] if isinstance(item, dict)]
-        return []
+        return _extract_dict_list(body, ("data", "payments", "items"))
 
     async def get_payment_detail(self, payment_id: str) -> dict[str, Any]:
         pid = sanitize_steadfast_text(payment_id, 64)
@@ -502,18 +490,65 @@ class SteadfastClient:
 
     async def get_police_stations(self) -> list[dict[str, Any]]:
         body = await self._request("GET", "/police_stations")
-        if isinstance(body, list):
-            return [item for item in body if isinstance(item, dict)]
-        if isinstance(body, dict):
-            for key in ("data", "police_stations", "stations"):
-                if isinstance(body.get(key), list):
-                    return [item for item in body[key] if isinstance(item, dict)]
+        rows = _extract_dict_list(
+            body,
+            ("data", "police_stations", "stations", "districts", "locations", "items", "result"),
+        )
+        if rows:
+            return rows
+        # Handle dict-of-lists shape: {"Dhaka": ["Uttara", ...]} or {"data": {"Dhaka": [...]}}
+        mapping = (
+            body.get("data")
+            if isinstance(body, dict) and isinstance(body.get("data"), dict)
+            else body
+        )
+        if isinstance(mapping, dict):
+            normalized: list[dict[str, Any]] = []
+            for district_key, val in mapping.items():
+                if not isinstance(district_key, str) or district_key.lower() in {
+                    "status",
+                    "message",
+                }:
+                    continue
+                if isinstance(val, list):
+                    for entry in val:
+                        if isinstance(entry, str) and entry.strip():
+                            normalized.append(
+                                {"district": district_key, "police_station": entry.strip()}
+                            )
+                        elif isinstance(entry, dict):
+                            normalized.append({"district": district_key, **entry})
+            if normalized:
+                return normalized
         return []
 
     async def get_fraud_score(self, phone: str) -> dict[str, Any]:
         clean_phone = sanitize_steadfast_text(phone, MAX_RECIPIENT_PHONE_LEN)
         body = await self._request("GET", f"/fraud_check/score/{clean_phone}")
         return body if isinstance(body, dict) else {"data": body}
+
+
+def _extract_dict_list(body: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
+    if isinstance(body, list):
+        return [item for item in body if isinstance(item, dict)]
+    if isinstance(body, dict):
+        for key in keys:
+            val = body.get(key)
+            if isinstance(val, list):
+                return [item for item in val if isinstance(item, dict)]
+            if isinstance(val, dict):
+                for inner in (
+                    "data",
+                    "items",
+                    "police_stations",
+                    "stations",
+                    "payments",
+                    "requests",
+                ):
+                    inner_val = val.get(inner)
+                    if isinstance(inner_val, list):
+                        return [item for item in inner_val if isinstance(item, dict)]
+    return []
 
 
 def _extract_tracking_events(body: Any) -> list[dict[str, Any]]:

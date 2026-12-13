@@ -350,6 +350,68 @@ class PublicOrderRead(BaseModel):
     created_at: datetime
 
 
+class OrderPartnerSummary(BaseModel):
+    """Compact dropshipping partner summary for admin order ops (1-click call/profile)."""
+
+    profile_id: uuid.UUID
+    user_id: uuid.UUID
+    partner_name: str
+    shop_name: str
+    shop_slug: str
+    partner_phone: str
+    partner_plan: str = "Starter"
+    partner_plan_slug: str = "starter"
+    partner_status: str = "pending"
+    kyc_verified: bool = False
+    profile_url: str
+
+
+class OrderWalletSettlement(BaseModel):
+    """Per-order dropshipper wallet settlement & pricing-review status."""
+
+    status: Literal["unsettled", "pending", "credited", "clawed_back"] = "unsettled"
+    pricing_review_required: bool = False
+    pricing_review_reason: str | None = None
+    ledger_entry_id: uuid.UUID | None = None
+    amount: int | None = None
+    unlock_at: datetime | None = None
+    unlocked_at: datetime | None = None
+    note: str | None = None
+
+
+class OrderCourierProviderStat(BaseModel):
+    """Cached per-courier delivery outcome counts for a customer phone."""
+
+    name: str
+    total: int = 0
+    delivered: int = 0
+    cancelled: int = 0
+    success_rate: float | None = None
+
+
+class OrderCourierRiskSummary(BaseModel):
+    """Cached cross-courier delivery ratio summary from F1 risk checks (read-only)."""
+
+    risk_level: Literal["low", "medium", "high", "unknown"] = "unknown"
+    overall_success_rate: float | None = None
+    total_parcels: int = 0
+    delivered_parcels: int = 0
+    cancelled_parcels: int = 0
+    checked_at: datetime | None = None
+    stale: bool = False
+    providers: list[OrderCourierProviderStat] = Field(default_factory=list)
+
+
+class OrderClosureReason(BaseModel):
+    """Highlighted return or cancellation reason shown above the activity timeline."""
+
+    type: Literal["cancelled", "returned"]
+    code: str = ""
+    label: str
+    reported_by: str | None = None
+    reported_at: datetime | None = None
+
+
 class OrderRead(BaseModel):
     id: uuid.UUID
     number: str
@@ -413,12 +475,17 @@ class OrderRead(BaseModel):
     white_label_shop_name: str | None = None
     white_label_shop_phone: str | None = None
     white_label_logo_url: str | None = None
+    partner_summary: OrderPartnerSummary | None = None
+    wallet_settlement: OrderWalletSettlement | None = None
+    courier_risk_summary: OrderCourierRiskSummary | None = None
+    closure_reason: OrderClosureReason | None = None
 
 
 class OrderUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     status: OrderStatus | None = None
+    status_reason: str | None = Field(default=None, max_length=300)
     call_status: CallStatus | None = None
     courier_name: str | None = Field(default=None, max_length=120)
     tracking_number: str | None = Field(default=None, max_length=120)
@@ -443,7 +510,7 @@ class OrderUpdate(BaseModel):
             raise ValueError("Nothing to update")
         return self
 
-    @field_validator("courier_name", "tracking_number", "notes")
+    @field_validator("courier_name", "tracking_number", "notes", "status_reason")
     @classmethod
     def _strip_optional(cls, value: str | None) -> str | None:
         if value is None:

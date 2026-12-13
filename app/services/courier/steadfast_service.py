@@ -603,11 +603,12 @@ async def get_overview(
     balance_body = await client.get_balance()
     balance_raw = balance_body.get("current_balance")
     balance = float(balance_raw) if isinstance(balance_raw, (int, float)) else None
-    stats = (
-        await client.get_stats(start_date=start_date, end_date=end_date)
-        if (start_date or end_date)
-        else None
-    )
+    stats: dict[str, Any] | None = None
+    if start_date or end_date:
+        try:
+            stats = await client.get_stats(start_date=start_date, end_date=end_date)
+        except SteadfastError:
+            stats = None
     return SteadfastOverviewResponse(
         balance=balance,
         parcel_states=parcel_states,
@@ -616,24 +617,73 @@ async def get_overview(
     )
 
 
+def _extract_name(val: Any) -> str | None:
+    if isinstance(val, dict):
+        return _str_or_none(val.get("name") or val.get("title") or val.get("label"))
+    return _str_or_none(val)
+
+
+def _extract_location_pairs(raw_rows: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    pairs: set[tuple[str, str]] = set()
+    for row in raw_rows:
+        district = _extract_name(
+            row.get("district")
+            or row.get("district_name")
+            or row.get("city")
+            or row.get("city_name")
+            or row.get("zone_name")
+        )
+        # Nested child list shape: {"name": "Dhaka", "police_stations": [{"name": "Uttara"}, ...]}
+        children: list[Any] | None = None
+        for child_key in ("police_stations", "thanas", "upazilas", "areas", "stations"):
+            if isinstance(row.get(child_key), list):
+                children = row[child_key]
+                break
+        if children is not None:
+            parent_district = district or _extract_name(row.get("name") or row.get("title"))
+            if parent_district:
+                for child in children:
+                    ps_name = (
+                        _extract_name(child)
+                        if not isinstance(child, dict)
+                        else _extract_name(
+                            child.get("police_station")
+                            or child.get("police_station_name")
+                            or child.get("thana")
+                            or child.get("thana_name")
+                            or child.get("upazila")
+                            or child.get("name")
+                            or child.get("area")
+                        )
+                    )
+                    if ps_name:
+                        pairs.add((parent_district[:120], ps_name[:160]))
+            continue
+
+        ps = _extract_name(
+            row.get("police_station")
+            or row.get("police_station_name")
+            or row.get("thana")
+            or row.get("thana_name")
+            or row.get("upazila")
+            or row.get("upazila_name")
+            or row.get("station_name")
+            or row.get("area")
+            or row.get("area_name")
+            or row.get("name")
+        )
+        if district and ps:
+            pairs.add((district[:120], ps[:160]))
+    return pairs
+
+
 async def sync_locations(
     db: AsyncSession,
     *,
     client: SteadfastClient = steadfast_client,
 ) -> SyncLocationsResponse:
     raw_rows = await client.get_police_stations()
-    pairs: set[tuple[str, str]] = set()
-    for row in raw_rows:
-        district = _str_or_none(row.get("district") or row.get("district_name") or row.get("city"))
-        ps = _str_or_none(
-            row.get("police_station")
-            or row.get("police_station_name")
-            or row.get("thana")
-            or row.get("name")
-            or row.get("area")
-        )
-        if district and ps:
-            pairs.add((district[:120], ps[:160]))
+    pairs = _extract_location_pairs(raw_rows)
 
     existing_rows = (
         await db.scalars(select(CourierLocation).where(CourierLocation.provider == _PROVIDER))

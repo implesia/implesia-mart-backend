@@ -767,3 +767,81 @@ def test_migration_0109_is_additive_on_current_head() -> None:
     assert "drop_" not in source
     assert "rename_" not in source
     assert "op.f(" in source
+
+
+async def test_steadfast_ratio_payload_and_cache_roundtrip(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "courier_check_enabled", True)
+    monkeypatch.setattr(settings, "steadfast_api_key", SecretStr("test-steadfast-key"))
+    monkeypatch.setattr(settings, "steadfast_secret_key", SecretStr("test-steadfast-secret"))
+    monkeypatch.setattr(settings, "steadfast_base_url", "https://steadfast.test/api/v1")
+
+    ratio_payload = {
+        "delivery_ratio": 84,
+        "cancellation_ratio": 15,
+        "volume_band": "high",
+        "volume_range": "25+",
+        "fraud_reports": 0,
+        "fraud_categories": [],
+        "fraud_keywords": [],
+        "frauds": [],
+        "delivered_count": None,
+        "cancelled_count": None,
+        "reported_by_you": False,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "steadfast.test"
+        return httpx.Response(200, json=ratio_payload)
+
+    def factory(timeout: float) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=timeout)
+
+    monkeypatch.setattr("app.services.courier.service.open_client", factory)
+    refreshed = await client.post(REFRESH, headers=auth_headers, params={"phone": "01701577158"})
+    assert refreshed.status_code == 200, refreshed.text
+    body = refreshed.json()
+    assert body["risk_level"] == "low"
+    assert body["totals"]["success_rate"] == 0.84
+    sf = next(row for row in body["providers"] if row["provider"] == "steadfast")
+    assert sf["status"] == "ok"
+    assert sf["success_rate"] == 0.84
+    assert sf["delivery_ratio"] == 84.0
+    assert sf["cancellation_ratio"] == 15.0
+    assert sf["volume_band"] == "high"
+    assert sf["volume_range"] == "25+"
+    assert sf["fraud_reports_count"] == 0
+    assert sf["reported_by_you"] is False
+
+    # Verify cached GET report returns the same ratio metadata without making network calls.
+    monkeypatch.setattr("app.services.courier.service.open_client", _boom)
+    cached = await client.get(REPORT, headers=auth_headers, params={"phone": "01701577158"})
+    assert cached.status_code == 200, cached.text
+    cached_check = cached.json()["courier_check"]
+    assert cached_check["risk_level"] == "low"
+    assert cached_check["totals"]["success_rate"] == 0.84
+    cached_sf = next(row for row in cached_check["providers"] if row["provider"] == "steadfast")
+    assert cached_sf["delivery_ratio"] == 84.0
+    assert cached_sf["cancellation_ratio"] == 15.0
+    assert cached_sf["volume_range"] == "25+"
+
+    # Zero-history phone (0% delivery, 0% cancel) stays unknown instead of high risk.
+    provider = SteadfastProvider()
+    zero_payload = {
+        "delivery_ratio": 0,
+        "cancellation_ratio": 0,
+        "volume_band": "none",
+        "volume_range": "0",
+        "fraud_reports": 0,
+        "delivered_count": None,
+        "cancelled_count": None,
+        "reported_by_you": False,
+    }
+    async with _http(lambda _req: httpx.Response(200, json=zero_payload)) as http:
+        zero_result = await provider.check(ADAPTER_PHONE, http)
+    assert zero_result.status == "ok"
+    assert zero_result.success_rate is None
+    assert risk_level(zero_result.success_rate) == "unknown"

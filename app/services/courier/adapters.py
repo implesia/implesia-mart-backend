@@ -17,6 +17,7 @@ from app.services.courier.provider import (
     ProviderResult,
     as_count,
     as_dict,
+    as_percentage,
     bearer,
     counted,
     failed,
@@ -29,6 +30,7 @@ from app.services.courier.provider import (
 _DELIVERED_KEYS = (
     "total_delivered",
     "delivered",
+    "delivered_count",
     "deliveredParcels",
     "success",
     "successful_delivery",
@@ -38,6 +40,7 @@ _FAILED_KEYS = (
     "total_cancelled",
     "returned_or_cancelled",
     "cancelled",
+    "cancelled_count",
     "cancel",
     "total_cancel",
 )
@@ -107,15 +110,7 @@ class SteadfastProvider:
         parsed = _parse_steadfast_score_response(response)
         if parsed is None:
             return failed(self.name, "Unexpected response")
-        total, delivered, cancelled, reports = parsed
-        return counted(
-            self.name,
-            status="ok",
-            total=total,
-            delivered=delivered,
-            failed_count=cancelled,
-            merchant_reports=reports,
-        )
+        return parsed
 
 
 class PathaoProvider:
@@ -316,9 +311,7 @@ def _json(response: httpx.Response) -> dict[str, Any] | None:
         return None
 
 
-def _parse_steadfast_score_response(
-    response: httpx.Response,
-) -> tuple[int, int, int, tuple[dict[str, Any], ...]] | None:
+def _parse_steadfast_score_response(response: httpx.Response) -> ProviderResult | None:
     body = _json(response)
     if body is None:
         return None
@@ -326,28 +319,91 @@ def _parse_steadfast_score_response(
     block = (
         data
         if data is not None
-        and any(k in data for k in ("total_parcels", "total_delivered", "delivered"))
+        and any(
+            k in data
+            for k in (
+                "total_parcels",
+                "total_delivered",
+                "delivered",
+                "delivered_count",
+                "delivery_ratio",
+            )
+        )
         else body
     )
 
     delivered = first_count(block, _DELIVERED_KEYS)
     cancelled = first_count(block, _FAILED_KEYS)
     total = first_count(block, _TOTAL_KEYS)
-    if delivered is None or cancelled is None:
+    delivery_ratio = as_percentage(block.get("delivery_ratio"))
+    cancellation_ratio = as_percentage(block.get("cancellation_ratio"))
+
+    has_counts = delivered is not None and cancelled is not None
+    has_ratios = delivery_ratio is not None or cancellation_ratio is not None
+    if not has_counts and not has_ratios:
         return None
-    if total is None:
+    if has_counts and total is None:
+        assert delivered is not None and cancelled is not None
         total = delivered + cancelled
 
+    volume_band_raw = block.get("volume_band")
+    volume_band = (
+        volume_band_raw.strip()[:32]
+        if isinstance(volume_band_raw, str) and volume_band_raw.strip()
+        else None
+    )
+    volume_range_raw = block.get("volume_range")
+    volume_range = (
+        volume_range_raw.strip()[:32]
+        if isinstance(volume_range_raw, str) and volume_range_raw.strip()
+        else None
+    )
+
     reports_list: list[dict[str, Any]] = []
-    for source in (body, data or {}):
-        for key in ("merchant_reports", "fraud_reports", "reports", "frauds"):
-            raw = source.get(key)
-            if isinstance(raw, list):
-                reports_list = [item for item in raw if isinstance(item, dict)]
-                break
-        if reports_list:
-            break
-    return total, delivered, cancelled, tuple(reports_list)
+    fraud_reports_count: int | None = None
+    for source in (block, body, data or {}):
+        raw_count = as_count(source.get("fraud_reports"))
+        if raw_count is not None and fraud_reports_count is None:
+            fraud_reports_count = raw_count
+        if not reports_list:
+            for key in ("merchant_reports", "frauds", "fraud_reports", "reports"):
+                raw = source.get(key)
+                if isinstance(raw, list):
+                    reports_list = [item for item in raw if isinstance(item, dict)]
+                    break
+    if fraud_reports_count is None and reports_list:
+        fraud_reports_count = len(reports_list)
+
+    raw_categories = block.get("fraud_categories")
+    fraud_categories = tuple(
+        item.strip()
+        for item in (raw_categories if isinstance(raw_categories, list) else [])
+        if isinstance(item, str) and item.strip()
+    )
+    raw_keywords = block.get("fraud_keywords")
+    fraud_keywords = tuple(
+        item.strip()
+        for item in (raw_keywords if isinstance(raw_keywords, list) else [])
+        if isinstance(item, str) and item.strip()
+    )
+    reported_by_you = block.get("reported_by_you") is True
+
+    return counted(
+        "steadfast",
+        status="ok",
+        total=total if has_counts else None,
+        delivered=delivered if has_counts else None,
+        failed_count=cancelled if has_counts else None,
+        merchant_reports=tuple(reports_list),
+        delivery_ratio=delivery_ratio,
+        cancellation_ratio=cancellation_ratio,
+        volume_band=volume_band,
+        volume_range=volume_range,
+        fraud_reports_count=fraud_reports_count,
+        fraud_categories=fraud_categories,
+        fraud_keywords=fraud_keywords,
+        reported_by_you=reported_by_you,
+    )
 
 
 def _pathao_token(response: httpx.Response) -> str:
