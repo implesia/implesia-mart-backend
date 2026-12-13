@@ -169,3 +169,64 @@ async def test_ux01_bulk_add_and_catalog_and_admin_report_flag(
     assert rep_by_pid[p_below.id].suggested_retail_price == 800
     assert rep_by_pid[p_below.id].suggested_retail_below_wholesale is True
     assert rep_by_pid[p_zero.id].suggested_retail_below_wholesale is False
+
+
+# ---------------------------------------------------------------------------
+# UX-02: Catalog bulk-add preserves per-product descriptions & exact slugs
+# ---------------------------------------------------------------------------
+
+
+async def test_ux02_bulk_add_preserves_distinct_descriptions_and_slugs(
+    db_session: AsyncSession,
+) -> None:
+    from app.services import dropshipper_store_service
+
+    user, _ = await _make_approved_partner(
+        db_session, email="ux02-partner@example.com", slug="ux02-shop"
+    )
+    p1 = Product(
+        slug=f"ux02-kettle-{uuid.uuid4().hex[:6]}",
+        title="Electric Kettle 2L",
+        price=1500,
+        dropship_price=1000,
+        allow_dropshipping=True,
+        published=True,
+        quantity=10,
+        status="available",
+        content={"description": "Unique kettle description 2L stainless steel."},
+    )
+    p2 = Product(
+        slug=f"ux02-heater-{uuid.uuid4().hex[:6]}",
+        title="Room Heater 2000W",
+        price=2500,
+        dropship_price=1800,
+        allow_dropshipping=True,
+        published=True,
+        quantity=8,
+        status="available",
+        content={"description": "Unique heater description 2000W ceramic."},
+    )
+    db_session.add_all([p1, p2])
+    await db_session.commit()
+
+    res = await dropshipper_portal_ux_service.bulk_add_catalog_products(
+        db_session, user, [p1.id, p2.id]
+    )
+    assert res.added == 2
+
+    store = await db_session.scalar(
+        select(DropshipperStore).where(DropshipperStore.dropshipper_id == user.id)
+    )
+    assert store is not None
+    store.is_published = True
+    await db_session.commit()
+
+    pub1 = await dropshipper_store_service.public_get_product(db_session, store.slug, p1.slug)
+    pub2 = await dropshipper_store_service.public_get_product(db_session, store.slug, p2.slug)
+    assert pub1.slug == p1.slug
+    assert pub1.title == "Electric Kettle 2L"
+    assert pub1.description == "Unique kettle description 2L stainless steel."
+    assert pub2.slug == p2.slug
+    assert pub2.title == "Room Heater 2000W"
+    assert pub2.description == "Unique heater description 2000W ceramic."
+    assert pub1.description != pub2.description

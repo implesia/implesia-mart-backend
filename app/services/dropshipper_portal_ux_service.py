@@ -214,6 +214,10 @@ async def bulk_add_catalog_products(
         added += 1
 
     skipped += max(0, len(set(product_ids)) - len(prods))
+    if added > 0:
+        from app.services import storefront_revalidation
+
+        storefront_revalidation.mark_store_changed(db, store_id=store.id, slug=store.slug)
     await db.commit()
     return BulkAddCatalogResponse(added=added, skipped=skipped)
 
