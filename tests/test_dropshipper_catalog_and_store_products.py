@@ -248,3 +248,95 @@ async def test_store_product_price_edit_publish_toggle_and_preview_public_routes
     assert (
         await client.get(f"/api/v1/public/stores/partner-publish-shop/products/{prod_slug}")
     ).status_code == 200
+
+
+async def test_draft_preview_product_routes_enforce_token_and_cross_store_security(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+) -> None:
+    user_a, headers_a = await _create_approved_dropshipper(
+        client, db_session, phone="01712000003", shop_slug="draft-sec-store-a"
+    )
+    user_b, headers_b = await _create_approved_dropshipper(
+        client, db_session, phone="01712000004", shop_slug="draft-sec-store-b"
+    )
+    prod = await _create_dropship_product(
+        client,
+        auth_headers,
+        db_session,
+        title="Security Test Blender",
+        price=1600,
+        dropship_price=900,
+        min_sell_price=1000,
+    )
+    prod_id = str(prod["id"])
+    prod_slug = str(prod["slug"])
+
+    # Provision both draft stores and add product to Store B
+    assert (
+        await client.get("/api/v1/dropshipper/store/preview", headers=headers_a)
+    ).status_code == 200
+    assert (
+        await client.get("/api/v1/dropshipper/store/preview", headers=headers_b)
+    ).status_code == 200
+    added_b = await client.post(
+        "/api/v1/dropshipper/catalog/bulk-add",
+        headers=headers_b,
+        json={"product_ids": [prod_id]},
+    )
+    assert added_b.status_code == 200, added_b.text
+
+    token_a = str(
+        (await storefront_engine_service.create_draft_preview_token(db_session, user_a))["token"]
+    )
+    token_b = str(
+        (await storefront_engine_service.create_draft_preview_token(db_session, user_b))["token"]
+    )
+
+    # 1. Invalid / tampered token -> 403 on both list and detail endpoints
+    tampered = f"{token_b[:-4]}xxxx"
+    for bad_token in ("not-a-valid-token", tampered):
+        list_res = await client.get(
+            "/api/v1/public/stores/draft-sec-store-b/draft-preview/products",
+            params={"token": bad_token},
+        )
+        assert list_res.status_code == 403, list_res.text
+
+        detail_res = await client.get(
+            f"/api/v1/public/stores/draft-sec-store-b/draft-preview/products/{prod_slug}",
+            params={"token": bad_token},
+        )
+        assert detail_res.status_code == 403, detail_res.text
+
+    # 2. Valid token minted for Store A cannot access Store B (cross-store IDOR) -> 403
+    idor_list = await client.get(
+        "/api/v1/public/stores/draft-sec-store-b/draft-preview/products",
+        params={"token": token_a},
+    )
+    assert idor_list.status_code == 403, idor_list.text
+
+    idor_detail = await client.get(
+        f"/api/v1/public/stores/draft-sec-store-b/draft-preview/products/{prod_slug}",
+        params={"token": token_a},
+    )
+    assert idor_detail.status_code == 403, idor_detail.text
+
+    # 3. Valid token for Store B succeeds and sets no-store + noindex headers
+    ok_list = await client.get(
+        "/api/v1/public/stores/draft-sec-store-b/draft-preview/products",
+        params={"token": token_b},
+    )
+    assert ok_list.status_code == 200, ok_list.text
+    assert ok_list.headers.get("cache-control") == "no-store"
+    assert ok_list.headers.get("x-robots-tag") == "noindex, nofollow"
+    assert [p["slug"] for p in ok_list.json()["items"]] == [prod_slug]
+
+    ok_detail = await client.get(
+        f"/api/v1/public/stores/draft-sec-store-b/draft-preview/products/{prod_slug}",
+        params={"token": token_b},
+    )
+    assert ok_detail.status_code == 200, ok_detail.text
+    assert ok_detail.headers.get("cache-control") == "no-store"
+    assert ok_detail.headers.get("x-robots-tag") == "noindex, nofollow"
+    assert ok_detail.json()["slug"] == prod_slug
