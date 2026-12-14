@@ -3,10 +3,10 @@
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
 - **Admin realtime order status sync (2026-12-13). Branch `fix/realtime-order-sync` → `testing`. No migrations.**
-  - Published `order.status_changed` to `STAFF_ORDERS_CHANNEL` in `order_service.update_order` (`app/services/order_service.py`) and `order_admin_service.bulk_status` (`app/services/order_admin_service.py`) whenever an admin changes an order's status, so `/admin/orders` KPIs and Recent Orders table update live without page refresh.
-  - Added tests in `tests/test_admin_order_realtime_status.py` covering single status change, no-op note-only update, and bulk status updates.
+  - Published `order.status_changed` to `STAFF_ORDERS_CHANNEL` and `user_channel(order.user_id)` (when present, independent of `notify_customer`) in `order_service.update_order` (`app/services/order_service.py`), `order_admin_service.bulk_status` (`app/services/order_admin_service.py`), and `dropshipper_hybrid_service.py` (partner confirm and self-fulfilled status updates) after commit, so both admin `/admin/orders` and customer My Orders update live without refresh.
+  - Added tests in `tests/test_admin_order_realtime_status.py` covering single status change, no-op note-only update, bulk status updates & bulk no-op, customer `user_channel` delivery with `notify_customer=False`, and 401/403 non-admin rejection with zero publishes.
   - **Frontend (`implesia-mart`):** Paired with PR #64 (`fix/realtime-order-sync`).
-  - Files touched: `app/services/order_service.py`, `app/services/order_admin_service.py`, `tests/test_admin_order_realtime_status.py`, `docs/CHANGELOG.md`.
+  - Files touched: `app/services/order_service.py`, `app/services/order_admin_service.py`, `app/services/dropshipper_hybrid_service.py`, `tests/test_admin_order_realtime_status.py`, `docs/CHANGELOG.md`.
 
 - **QA Fix Phase 8 — Final regression and staging verification (2026-12-13). Branch `fix/qa-phase-8-regression` → `testing`. No migrations, no behaviour change.**
   - Added automated regression coverage for audit TC-12 (IDOR partner isolation), TC-13 (pending partner 403), TC-14 (payout edge values), TC-17 (draft preview token guard), and TC-18 (Turnstile bilingual error), plus full Phase 1–7 Alembic migration chain round-trip (`0147 → 0152 → 0147 → 0152`) on both SQLite and Postgres 16.

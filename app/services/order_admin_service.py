@@ -600,7 +600,7 @@ async def bulk_status(
         )
     telegram_notify.flush_low_stock(db, background)
     if changed_ids:
-        from app.services.realtime_hub import STAFF_ORDERS_CHANNEL, realtime_hub
+        from app.services.realtime_hub import STAFF_ORDERS_CHANNEL, realtime_hub, user_channel
 
         loaded_changed = [await order_service._load(db, oid) for oid in changed_ids]
         if payload.notify_customer:
@@ -612,16 +612,23 @@ async def bulk_status(
                     language=payload.notification_language,
                 )
         for loaded_order in loaded_changed:
+            event_payload = {
+                "order_id": str(loaded_order.id),
+                "order_number": loaded_order.number,
+                "status": loaded_order.status,
+                "source": "admin_bulk_status",
+            }
             await realtime_hub.publish(
                 STAFF_ORDERS_CHANNEL,
                 "order.status_changed",
-                {
-                    "order_id": str(loaded_order.id),
-                    "order_number": loaded_order.number,
-                    "status": loaded_order.status,
-                    "source": "admin_bulk_status",
-                },
+                event_payload,
             )
+            if loaded_order.user_id is not None:
+                await realtime_hub.publish(
+                    user_channel(loaded_order.user_id),
+                    "order.status_changed",
+                    event_payload,
+                )
         if target.lower() in {"confirmed", "packed", "shipped", "cancelled"}:
             from app.services import dropship_notification_service
 
