@@ -3,8 +3,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Request
 
-from app.api.deps import DbSession, OptionalUser, no_store
+from app.api.deps import DbSession, get_current_user, no_store, oauth2_scheme_optional
 from app.core.config import settings
+from app.core.exceptions import AuthenticationError
 from app.models.user import UserRole
 from app.rate_limit import limiter
 from app.schemas.cart import CartItemCreate, CartItemUpdate, CartRead
@@ -17,12 +18,18 @@ _SHOPPER_ROLES: frozenset[str] = frozenset({UserRole.CUSTOMER.value, UserRole.DR
 
 
 async def shopper(
-    user: OptionalUser,
+    db: DbSession,
+    token: Annotated[str | None, Depends(oauth2_scheme_optional)] = None,
     x_cart_token: Annotated[str | None, Header()] = None,
 ) -> Shopper:
-    """Customer/dropshipper tokens use their server cart; staff tokens stay on the guest token."""
-    if user is not None and str(user.role) in _SHOPPER_ROLES:
-        return Shopper(user=user, guest_token=x_cart_token)
+    """Use server cart for customer/dropshipper tokens; fall back to guest otherwise."""
+    if token:
+        try:
+            user = await get_current_user(db, token)
+        except AuthenticationError:
+            user = None
+        if user is not None and str(user.role) in _SHOPPER_ROLES:
+            return Shopper(user=user, guest_token=x_cart_token)
     return Shopper(guest_token=x_cart_token)
 
 

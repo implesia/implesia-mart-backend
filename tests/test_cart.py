@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.cart import Cart, CartItem
-from app.models.user import User
+from app.models.user import User, UserRole
 from tests.test_products import _create
 
 
@@ -291,3 +291,110 @@ async def test_customer_cart_merge_combines_guest_items_without_losing_server_ca
     )
     assert quoted.status_code == 200, quoted.text
     assert quoted.json()["item_count"] == 4
+
+
+async def test_invalid_or_expired_bearer_token_falls_back_to_guest_on_cart_and_orders(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    """An invalid or expired Bearer token on /cart and /orders* must fall back to guest, not 401."""
+    product = await _create(
+        client, auth_headers, title="Guest Fallback Item", price=900, quantity=5
+    )
+    guest_added = await client.post(
+        "/api/v1/cart/items",
+        json={"product_id": product["id"], "quantity": 2},
+    )
+    assert guest_added.status_code == 200
+    guest_token = guest_added.json()["cart_token"]
+
+    bad_headers = {"Authorization": "Bearer expired.or.invalid.jwt", "X-Cart-Token": guest_token}
+
+    cart_res = await client.get("/api/v1/cart", headers=bad_headers)
+    assert cart_res.status_code == 200, cart_res.text
+    assert cart_res.json()["anonymous"] is True
+    assert cart_res.json()["item_count"] == 2
+
+    quote_res = await client.post(
+        "/api/v1/orders/quote",
+        headers=bad_headers,
+        json={"source": "cart", "district": "Dhaka", "area": "Mirpur"},
+    )
+    assert quote_res.status_code == 200, quote_res.text
+    assert quote_res.json()["item_count"] == 2
+
+    order_res = await client.post(
+        "/api/v1/orders",
+        headers={**bad_headers, "Idempotency-Key": f"bad-tok-{uuid.uuid4().hex}"},
+        json={
+            "source": "cart",
+            "customer_name": "Guest Buyer",
+            "phone": "01700009911",
+            "email": "guest_fallback@example.com",
+            "district": "Dhaka",
+            "area": "Mirpur",
+            "address": "House 1, Road 2",
+            "notes": "",
+            "payment_method": "cod",
+        },
+    )
+    assert order_res.status_code == 201, order_res.text
+    assert len(order_res.json()["items"]) == 1
+
+
+async def test_dropshipper_bearer_token_uses_server_cart(
+    client: AsyncClient, auth_headers: dict[str, str], db_session: AsyncSession
+) -> None:
+    """Approved dropshipper tokens resolve to their authenticated server cart."""
+    product = await _create(client, auth_headers, title="Partner Cart Item", price=1100, quantity=6)
+    headers = await _register_customer(client, "01700007788")
+
+    user = (
+        await db_session.execute(select(User).where(User.email == "cust_01700007788@example.com"))
+    ).scalar_one()
+    user.role = UserRole.DROPSHIPPER
+    await db_session.commit()
+
+    added = await client.post(
+        "/api/v1/cart/items",
+        headers=headers,
+        json={"product_id": product["id"], "quantity": 3},
+    )
+    assert added.status_code == 200, added.text
+    assert added.json()["anonymous"] is False
+    assert added.json()["cart_token"] is None
+    assert added.json()["item_count"] == 3
+
+    reloaded = await client.get("/api/v1/cart", headers=headers)
+    assert reloaded.status_code == 200
+    assert reloaded.json()["anonymous"] is False
+    assert reloaded.json()["item_count"] == 3
+
+
+async def test_staff_bearer_token_with_guest_token_stays_on_guest_cart(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    """Staff tokens must NOT attach to a server user cart; they stay on the guest X-Cart-Token."""
+    product = await _create(
+        client, auth_headers, title="Staff Guest Cart Item", price=650, quantity=5
+    )
+    guest_add = await client.post(
+        "/api/v1/cart/items",
+        json={"product_id": product["id"], "quantity": 1},
+    )
+    assert guest_add.status_code == 200
+    guest_token = guest_add.json()["cart_token"]
+
+    staff_plus_guest = {**auth_headers, "X-Cart-Token": guest_token}
+    read = await client.get("/api/v1/cart", headers=staff_plus_guest)
+    assert read.status_code == 200, read.text
+    assert read.json()["anonymous"] is True
+    assert read.json()["cart_token"] == guest_token
+    assert read.json()["item_count"] == 1
+
+    quoted = await client.post(
+        "/api/v1/orders/quote",
+        headers=staff_plus_guest,
+        json={"source": "cart", "district": "Dhaka", "area": "Banani"},
+    )
+    assert quoted.status_code == 200, quoted.text
+    assert quoted.json()["item_count"] == 1
