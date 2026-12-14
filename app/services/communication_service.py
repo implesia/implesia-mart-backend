@@ -990,23 +990,58 @@ async def mark_customer_conversation_read(
 # ---------------------------------------------------------------------------
 
 
+def _effective_channel_group(
+    conv_type: str,
+    dropshipper_id: uuid.UUID | None,
+    customer_role: str | None,
+) -> Literal["customer", "seller", "dropshipper"]:
+    if conv_type in ("seller_support", "customer_seller"):
+        return "seller"
+    if (
+        conv_type in ("dropshipper_support", "customer_dropshipper")
+        or dropshipper_id is not None
+        or (
+            conv_type == ConversationType.CUSTOMER_SUPPORT.value
+            and (customer_role or "").strip().lower() == UserRole.DROPSHIPPER.value
+        )
+    ):
+        return "dropshipper"
+    return "customer"
+
+
 async def get_admin_summary(
     db: AsyncSession,
     staff: User,
 ) -> AdminCommunicationSummaryResponse:
-    # Query 1: Aggregated status & unassigned counts grouped by conversation type.
-    status_stmt = select(
-        Conversation.type,
-        Conversation.status,
-        func.count(Conversation.id),
-        func.sum(case((Conversation.assigned_staff_id.is_(None), 1), else_=0)),
-    ).group_by(Conversation.type, Conversation.status)
+    customer_alias = aliased(User)
+    # Query 1: Aggregated status & unassigned counts grouped by type + effective channel group.
+    status_stmt = (
+        select(
+            Conversation.type,
+            Conversation.dropshipper_id.is_not(None),
+            customer_alias.role,
+            Conversation.status,
+            func.count(Conversation.id),
+            func.sum(case((Conversation.assigned_staff_id.is_(None), 1), else_=0)),
+        )
+        .outerjoin(customer_alias, Conversation.customer_id == customer_alias.id)
+        .group_by(
+            Conversation.type,
+            Conversation.dropshipper_id.is_not(None),
+            customer_alias.role,
+            Conversation.status,
+        )
+    )
     status_rows = (await db.execute(status_stmt)).all()
 
     buckets: dict[str, ChannelSummaryCount] = {
         t: ChannelSummaryCount(type=t) for t in _ALL_CONVERSATION_TYPES
     }
-    for conv_type, conv_status, cnt_raw, unassigned_raw in status_rows:
+    group_open: dict[str, int] = {"customer": 0, "seller": 0, "dropshipper": 0}
+    group_unread_convs: dict[str, int] = {"customer": 0, "seller": 0, "dropshipper": 0}
+    group_unread_msgs: dict[str, int] = {"customer": 0, "seller": 0, "dropshipper": 0}
+
+    for conv_type, has_dropshipper, cust_role, conv_status, cnt_raw, unassigned_raw in status_rows:
         bucket = buckets.get(str(conv_type))
         if bucket is None:
             continue
@@ -1016,6 +1051,12 @@ async def get_admin_summary(
         bucket.unassigned += unassigned
         if conv_status == ConversationStatus.OPEN.value:
             bucket.open += cnt
+            eff_group = _effective_channel_group(
+                str(conv_type),
+                uuid.UUID(int=1) if has_dropshipper else None,
+                str(cust_role) if cust_role is not None else None,
+            )
+            group_open[eff_group] += cnt
         elif conv_status == ConversationStatus.PENDING.value:
             bucket.pending += cnt
         elif conv_status == ConversationStatus.RESOLVED.value:
@@ -1035,10 +1076,13 @@ async def get_admin_summary(
     unread_stmt = (
         select(
             Conversation.type,
+            Conversation.dropshipper_id.is_not(None),
+            customer_alias.role,
             Message.conversation_id,
             func.count(Message.id),
         )
         .join(Conversation, Conversation.id == Message.conversation_id)
+        .outerjoin(customer_alias, Conversation.customer_id == customer_alias.id)
         .outerjoin(read_sq, read_sq.c.conv_id == Message.conversation_id)
         .where(
             or_(Message.sender_id.is_(None), Message.sender_id != staff.id),
@@ -1047,13 +1091,17 @@ async def get_admin_summary(
                 Message.created_at > read_sq.c.last_read_at,
             ),
         )
-        .group_by(Conversation.type, Message.conversation_id)
+        .group_by(
+            Conversation.type,
+            Conversation.dropshipper_id.is_not(None),
+            customer_alias.role,
+            Message.conversation_id,
+        )
     )
     unread_rows = (await db.execute(unread_stmt)).all()
 
     total_unread_messages = 0
-    unread_messages_by_type: dict[str, int] = dict.fromkeys(_ALL_CONVERSATION_TYPES, 0)
-    for conv_type, _conv_id, unread_cnt_raw in unread_rows:
+    for conv_type, has_dropshipper, cust_role, _conv_id, unread_cnt_raw in unread_rows:
         unread_cnt = int(unread_cnt_raw or 0)
         if unread_cnt <= 0:
             continue
@@ -1062,21 +1110,32 @@ async def get_admin_summary(
         bucket = buckets.get(key)
         if bucket is not None:
             bucket.unread_conversations += 1
-            unread_messages_by_type[key] = unread_messages_by_type.get(key, 0) + unread_cnt
+        eff_group = _effective_channel_group(
+            key,
+            uuid.UUID(int=1) if has_dropshipper else None,
+            str(cust_role) if cust_role is not None else None,
+        )
+        group_unread_convs[eff_group] += 1
+        group_unread_msgs[eff_group] += unread_cnt
 
     by_type = [buckets[t] for t in _ALL_CONVERSATION_TYPES]
 
-    def _channel_summary(types: tuple[ConversationTypeLiteral, ...]) -> ChannelGroupSummary:
-        return ChannelGroupSummary(
-            open_count=sum(buckets[t].open for t in types),
-            unread_conversations=sum(buckets[t].unread_conversations for t in types),
-            total_unread_messages=sum(unread_messages_by_type[t] for t in types),
-        )
-
     by_channel = ByChannelSummary(
-        customer=_channel_summary(_CHANNEL_GROUP_TYPES["customer"]),
-        seller=_channel_summary(_CHANNEL_GROUP_TYPES["seller"]),
-        dropshipper=_channel_summary(_CHANNEL_GROUP_TYPES["dropshipper"]),
+        customer=ChannelGroupSummary(
+            open_count=group_open["customer"],
+            unread_conversations=group_unread_convs["customer"],
+            total_unread_messages=group_unread_msgs["customer"],
+        ),
+        seller=ChannelGroupSummary(
+            open_count=group_open["seller"],
+            unread_conversations=group_unread_convs["seller"],
+            total_unread_messages=group_unread_msgs["seller"],
+        ),
+        dropshipper=ChannelGroupSummary(
+            open_count=group_open["dropshipper"],
+            unread_conversations=group_unread_convs["dropshipper"],
+            total_unread_messages=group_unread_msgs["dropshipper"],
+        ),
     )
 
     return AdminCommunicationSummaryResponse(
@@ -1113,9 +1172,30 @@ async def list_admin_conversations(
     if conv_type is not None:
         filters.append(Conversation.type == conv_type)
     if channel_group is not None and channel_group != "all":
-        group_types = _CHANNEL_GROUP_TYPES.get(channel_group)
-        if group_types:
-            filters.append(Conversation.type.in_(group_types))
+        if channel_group == "dropshipper":
+            filters.append(
+                or_(
+                    Conversation.type.in_(_CHANNEL_GROUP_TYPES["dropshipper"]),
+                    Conversation.dropshipper_id.is_not(None),
+                    and_(
+                        Conversation.type == ConversationType.CUSTOMER_SUPPORT.value,
+                        customer_alias.role == UserRole.DROPSHIPPER.value,
+                    ),
+                )
+            )
+        elif channel_group == "customer":
+            filters.append(Conversation.type.in_(_CHANNEL_GROUP_TYPES["customer"]))
+            filters.append(Conversation.dropshipper_id.is_(None))
+            filters.append(
+                or_(
+                    customer_alias.role.is_(None),
+                    customer_alias.role != UserRole.DROPSHIPPER.value,
+                )
+            )
+        else:
+            group_types = _CHANNEL_GROUP_TYPES.get(channel_group)
+            if group_types:
+                filters.append(Conversation.type.in_(group_types))
     if status is not None:
         filters.append(Conversation.status == status)
     if assigned_staff_id is not None:
