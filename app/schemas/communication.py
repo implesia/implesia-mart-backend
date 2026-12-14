@@ -52,6 +52,7 @@ class ProductContextBrief(BaseModel):
 
 
 class ConversationCreateRequest(BaseModel):
+    type: Literal["customer_support", "dropshipper_support"] = "customer_support"
     order_id: uuid.UUID | None = None
     product_id: uuid.UUID | None = None
     subject: str = Field(default="", max_length=200)
