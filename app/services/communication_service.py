@@ -261,8 +261,13 @@ async def _unread_counts_for_conversations(
     return {conv_id: int(cnt) for conv_id, cnt in rows}
 
 
-async def _customer_total_unread(db: AsyncSession, customer_id: uuid.UUID) -> int:
-    """Single aggregated SQL query for total unread messages across all customer conversations."""
+async def _customer_total_unread(
+    db: AsyncSession,
+    customer_id: uuid.UUID,
+    *,
+    conversation_type: ConversationTypeLiteral | None = None,
+) -> int:
+    """Single aggregated SQL query for total unread messages across customer conversations."""
     read_sq = (
         select(
             ConversationReadState.conversation_id.label("conv_id"),
@@ -272,19 +277,23 @@ async def _customer_total_unread(db: AsyncSession, customer_id: uuid.UUID) -> in
         .subquery()
     )
 
+    conditions = [
+        Conversation.customer_id == customer_id,
+        Message.is_internal_note.is_(False),
+        or_(Message.sender_id.is_(None), Message.sender_id != customer_id),
+        or_(
+            read_sq.c.last_read_at.is_(None),
+            Message.created_at > read_sq.c.last_read_at,
+        ),
+    ]
+    if conversation_type is not None:
+        conditions.append(Conversation.type == conversation_type)
+
     stmt = (
         select(func.count(Message.id))
         .join(Conversation, Conversation.id == Message.conversation_id)
         .outerjoin(read_sq, read_sq.c.conv_id == Message.conversation_id)
-        .where(
-            Conversation.customer_id == customer_id,
-            Message.is_internal_note.is_(False),
-            or_(Message.sender_id.is_(None), Message.sender_id != customer_id),
-            or_(
-                read_sq.c.last_read_at.is_(None),
-                Message.created_at > read_sq.c.last_read_at,
-            ),
-        )
+        .where(*conditions)
     )
     return int((await db.scalar(stmt)) or 0)
 
@@ -756,25 +765,31 @@ async def upload_chat_attachment(file: UploadFile) -> str:
 # ---------------------------------------------------------------------------
 
 
+_PARTNER_SUPPORT_SUBJECT_SUFFIX = "Partner Support"
+
+
+def _is_partner_support_subject(subject: str | None) -> bool:
+    if not subject:
+        return False
+    return subject.strip().lower().endswith(_PARTNER_SUPPORT_SUBJECT_SUFFIX.lower())
+
+
 async def list_customer_conversations(
     db: AsyncSession,
     customer: User,
     *,
+    conversation_type: ConversationTypeLiteral | None = None,
     page: int = 1,
     page_size: int = 20,
 ) -> CustomerConversationListResponse:
-    total = int(
-        (
-            await db.scalar(
-                select(func.count(Conversation.id)).where(Conversation.customer_id == customer.id)
-            )
-        )
-        or 0
-    )
+    filters = [Conversation.customer_id == customer.id]
+    if conversation_type is not None:
+        filters.append(Conversation.type == conversation_type)
+    total = int((await db.scalar(select(func.count(Conversation.id)).where(*filters))) or 0)
     offset = (page - 1) * page_size
     stmt = (
         select(Conversation)
-        .where(Conversation.customer_id == customer.id)
+        .where(*filters)
         .order_by(
             func.coalesce(Conversation.last_message_at, Conversation.created_at).desc(),
             Conversation.id.desc(),
@@ -789,7 +804,11 @@ async def list_customer_conversations(
         customer.id,
         include_internal_notes=False,
     )
-    total_unread = await _customer_total_unread(db, customer.id)
+    total_unread = await _customer_total_unread(
+        db,
+        customer.id,
+        conversation_type=conversation_type,
+    )
 
     return CustomerConversationListResponse(
         items=items,
@@ -806,6 +825,23 @@ async def start_or_reuse_customer_conversation(
     customer: User,
     payload: ConversationCreateRequest,
 ) -> ConversationRead:
+    conv_type = payload.type
+    is_partner_channel = conv_type == ConversationType.DROPSHIPPER_SUPPORT.value
+
+    if is_partner_channel:
+        from app.models.dropshipping import DropshipperProfile, DropshipperStatus
+
+        profile_id = await db.scalar(
+            select(DropshipperProfile.id).where(
+                DropshipperProfile.user_id == customer.id,
+                DropshipperProfile.status.in_(
+                    [DropshipperStatus.APPROVED.value, DropshipperStatus.PENDING.value]
+                ),
+            )
+        )
+        if profile_id is None:
+            raise PermissionDeniedError("Active or pending dropshipper partner account is required")
+
     if payload.order_id is not None:
         order = await db.get(Order, payload.order_id)
         if order is None or order.user_id != customer.id:
@@ -816,9 +852,9 @@ async def start_or_reuse_customer_conversation(
         if product is None:
             raise NotFoundError("Product not found")
 
-    # Reuse an active open/pending customer_support conversation for the exact same context.
+    # Reuse an active open/pending conversation for the exact same channel type and context.
     reuse_filters = [
-        Conversation.type == ConversationType.CUSTOMER_SUPPORT.value,
+        Conversation.type == conv_type,
         Conversation.customer_id == customer.id,
         Conversation.status.in_([ConversationStatus.OPEN.value, ConversationStatus.PENDING.value]),
         Conversation.order_id == payload.order_id
@@ -828,6 +864,10 @@ async def start_or_reuse_customer_conversation(
         if payload.product_id is not None
         else Conversation.product_id.is_(None),
     ]
+    if not is_partner_channel:
+        # Never reuse legacy customer_support rows that were mistakenly titled with Partner Support.
+        reuse_filters.append(~Conversation.subject.ilike(f"%{_PARTNER_SUPPORT_SUBJECT_SUFFIX}"))
+
     existing = await db.scalar(
         select(Conversation)
         .where(*reuse_filters)
@@ -841,12 +881,17 @@ async def start_or_reuse_customer_conversation(
     conv = existing
     if conv is None:
         now = _now_utc()
+        default_subject = "Partner Support" if is_partner_channel else "Support Conversation"
+        chosen_subject = payload.subject or default_subject
+        if not is_partner_channel and _is_partner_support_subject(chosen_subject):
+            chosen_subject = default_subject
         conv = Conversation(
-            type=ConversationType.CUSTOMER_SUPPORT.value,
+            type=conv_type,
             customer_id=customer.id,
+            dropshipper_id=customer.id if is_partner_channel else None,
             order_id=payload.order_id,
             product_id=payload.product_id,
-            subject=payload.subject or "Support Conversation",
+            subject=chosen_subject,
             status=ConversationStatus.OPEN.value,
             last_message_at=now,
             last_message_preview="",
