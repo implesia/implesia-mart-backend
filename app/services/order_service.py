@@ -1752,9 +1752,20 @@ async def update_order(
     if sms_status is not None:
         await customer_notify.schedule(db, background, loaded, sms_status)
     telegram_notify.flush_low_stock(db, background)
-    if status_changed_to is not None and payload.notify_customer:
-        await notification_service.create_order_status_notification(
-            db, loaded, status_changed_to, language=payload.notification_language
+    if status_changed_to is not None:
+        if payload.notify_customer:
+            await notification_service.create_order_status_notification(
+                db, loaded, status_changed_to, language=payload.notification_language
+            )
+        await realtime_hub.publish(
+            STAFF_ORDERS_CHANNEL,
+            "order.status_changed",
+            {
+                "order_id": str(loaded.id),
+                "order_number": loaded.number,
+                "status": loaded.status,
+                "source": "admin_update",
+            },
         )
     if (
         status_changed_to is not None

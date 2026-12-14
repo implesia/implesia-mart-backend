@@ -2,6 +2,12 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Admin realtime order status sync (2026-12-13). Branch `fix/realtime-order-sync` → `testing`. No migrations.**
+  - Published `order.status_changed` to `STAFF_ORDERS_CHANNEL` in `order_service.update_order` (`app/services/order_service.py`) and `order_admin_service.bulk_status` (`app/services/order_admin_service.py`) whenever an admin changes an order's status, so `/admin/orders` KPIs and Recent Orders table update live without page refresh.
+  - Added tests in `tests/test_admin_order_realtime_status.py` covering single status change, no-op note-only update, and bulk status updates.
+  - **Frontend (`implesia-mart`):** Paired with PR #64 (`fix/realtime-order-sync`).
+  - Files touched: `app/services/order_service.py`, `app/services/order_admin_service.py`, `tests/test_admin_order_realtime_status.py`, `docs/CHANGELOG.md`.
+
 - **QA Fix Phase 8 — Final regression and staging verification (2026-12-13). Branch `fix/qa-phase-8-regression` → `testing`. No migrations, no behaviour change.**
   - Added automated regression coverage for audit TC-12 (IDOR partner isolation), TC-13 (pending partner 403), TC-14 (payout edge values), TC-17 (draft preview token guard), and TC-18 (Turnstile bilingual error), plus full Phase 1–7 Alembic migration chain round-trip (`0147 → 0152 → 0147 → 0152`) on both SQLite and Postgres 16.
   - **Frontend (`implesia-mart`):** Paired with `fix/qa-phase-8-regression` (`docs/qa-staging-checklist.md` + local production build & route smoke verification).
