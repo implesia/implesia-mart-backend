@@ -251,7 +251,8 @@ async def test_publish_readiness_explicit_publish_unpublish_audit_and_preview(
     assert preview_unauth.status_code == 401
 
     preview_other = await client.get("/api/v1/dropshipper/store/preview", headers=other_headers)
-    assert preview_other.status_code == 404  # other partner has not provisioned store yet
+    assert preview_other.status_code == 200, preview_other.text
+    assert preview_other.json()["slug"] != slug  # cross-partner isolation: only own draft store
 
     # Explicit publish fails with no_products + translated Bangla message (default)
     pub_blocked = await client.post("/api/v1/dropshipper/store/publish", headers=ds_headers)
