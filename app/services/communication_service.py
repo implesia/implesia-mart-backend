@@ -261,8 +261,13 @@ async def _unread_counts_for_conversations(
     return {conv_id: int(cnt) for conv_id, cnt in rows}
 
 
-async def _customer_total_unread(db: AsyncSession, customer_id: uuid.UUID) -> int:
-    """Single aggregated SQL query for total unread messages across all customer conversations."""
+async def _customer_total_unread(
+    db: AsyncSession,
+    customer_id: uuid.UUID,
+    *,
+    conversation_type: ConversationTypeLiteral | None = None,
+) -> int:
+    """Single aggregated SQL query for total unread messages across customer conversations."""
     read_sq = (
         select(
             ConversationReadState.conversation_id.label("conv_id"),
@@ -272,19 +277,23 @@ async def _customer_total_unread(db: AsyncSession, customer_id: uuid.UUID) -> in
         .subquery()
     )
 
+    conditions = [
+        Conversation.customer_id == customer_id,
+        Message.is_internal_note.is_(False),
+        or_(Message.sender_id.is_(None), Message.sender_id != customer_id),
+        or_(
+            read_sq.c.last_read_at.is_(None),
+            Message.created_at > read_sq.c.last_read_at,
+        ),
+    ]
+    if conversation_type is not None:
+        conditions.append(Conversation.type == conversation_type)
+
     stmt = (
         select(func.count(Message.id))
         .join(Conversation, Conversation.id == Message.conversation_id)
         .outerjoin(read_sq, read_sq.c.conv_id == Message.conversation_id)
-        .where(
-            Conversation.customer_id == customer_id,
-            Message.is_internal_note.is_(False),
-            or_(Message.sender_id.is_(None), Message.sender_id != customer_id),
-            or_(
-                read_sq.c.last_read_at.is_(None),
-                Message.created_at > read_sq.c.last_read_at,
-            ),
-        )
+        .where(*conditions)
     )
     return int((await db.scalar(stmt)) or 0)
 
@@ -795,7 +804,11 @@ async def list_customer_conversations(
         customer.id,
         include_internal_notes=False,
     )
-    total_unread = await _customer_total_unread(db, customer.id)
+    total_unread = await _customer_total_unread(
+        db,
+        customer.id,
+        conversation_type=conversation_type,
+    )
 
     return CustomerConversationListResponse(
         items=items,
@@ -816,13 +829,18 @@ async def start_or_reuse_customer_conversation(
     is_partner_channel = conv_type == ConversationType.DROPSHIPPER_SUPPORT.value
 
     if is_partner_channel:
-        from app.models.dropshipping import DropshipperProfile
+        from app.models.dropshipping import DropshipperProfile, DropshipperStatus
 
         profile_id = await db.scalar(
-            select(DropshipperProfile.id).where(DropshipperProfile.user_id == customer.id)
+            select(DropshipperProfile.id).where(
+                DropshipperProfile.user_id == customer.id,
+                DropshipperProfile.status.in_(
+                    [DropshipperStatus.APPROVED.value, DropshipperStatus.PENDING.value]
+                ),
+            )
         )
         if profile_id is None:
-            raise PermissionDeniedError("Dropshipper partner account is required")
+            raise PermissionDeniedError("Active or pending dropshipper partner account is required")
 
     if payload.order_id is not None:
         order = await db.get(Order, payload.order_id)

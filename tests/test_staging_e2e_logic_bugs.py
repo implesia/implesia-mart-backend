@@ -234,3 +234,99 @@ async def test_support_chat_thread_scoped_by_channel_never_leaks_partner_label(
     )
     assert filtered_partner.status_code == 200
     assert [c["id"] for c in filtered_partner.json()["items"]] == [partner_conv["id"]]
+
+    # 4. Filtering ?type=customer_support excludes dropshipper_support and scopes total_unread.
+    from datetime import UTC, datetime, timedelta
+
+    from app.models.communication import Message
+
+    db_session.add(
+        Message(
+            conversation_id=uuid.UUID(partner_conv["id"]),
+            sender_role="staff",
+            body="Partner-only unread update",
+            is_internal_note=False,
+            created_at=datetime.now(UTC) + timedelta(seconds=5),
+        )
+    )
+    await db_session.commit()
+
+    filtered_customer = await client.get(
+        "/api/v1/customer/conversations",
+        headers=cust_headers,
+        params={"type": "customer_support"},
+    )
+    assert filtered_customer.status_code == 200
+    cust_body = filtered_customer.json()
+    cust_ids = {c["id"] for c in cust_body["items"]}
+    assert support_conv["id"] in cust_ids
+    assert partner_conv["id"] not in cust_ids
+    assert cust_body["total_unread"] == 0
+
+    partner_again = await client.get(
+        "/api/v1/customer/conversations",
+        headers=cust_headers,
+        params={"type": "dropshipper_support"},
+    )
+    assert partner_again.status_code == 200
+    assert partner_again.json()["total_unread"] == 1
+
+
+async def test_dropshipper_support_forbidden_for_regular_rejected_and_suspended_users(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    # Regular customer without a DropshipperProfile -> 403
+    _, regular_headers = await _create_customer_and_login(
+        client, "01711116661", full_name="Regular Customer"
+    )
+    res_regular = await client.post(
+        "/api/v1/customer/conversations",
+        headers=regular_headers,
+        json={"type": "dropshipper_support", "subject": "Trying partner channel"},
+    )
+    assert res_regular.status_code == 403
+
+    # Rejected dropshipper profile -> 403
+    rejected_uid, rejected_headers = await _create_customer_and_login(
+        client, "01711116662", full_name="Rejected Applicant"
+    )
+    db_session.add(
+        DropshipperProfile(
+            user_id=rejected_uid,
+            shop_name="Rejected Shop",
+            shop_slug="rejected-shop-test",
+            shop_phone="01711116662",
+            status=DropshipperStatus.REJECTED.value,
+        )
+    )
+    await db_session.commit()
+
+    res_rejected = await client.post(
+        "/api/v1/customer/conversations",
+        headers=rejected_headers,
+        json={"type": "dropshipper_support", "subject": "Rejected partner"},
+    )
+    assert res_rejected.status_code == 403
+
+    # Suspended dropshipper profile -> 403
+    suspended_uid, suspended_headers = await _create_customer_and_login(
+        client, "01711116663", full_name="Suspended Partner"
+    )
+    db_session.add(
+        DropshipperProfile(
+            user_id=suspended_uid,
+            shop_name="Suspended Shop",
+            shop_slug="suspended-shop-test",
+            shop_phone="01711116663",
+            status=DropshipperStatus.SUSPENDED.value,
+        )
+    )
+    await db_session.commit()
+
+    res_suspended = await client.post(
+        "/api/v1/customer/conversations",
+        headers=suspended_headers,
+        json={"type": "dropshipper_support", "subject": "Suspended partner"},
+    )
+    assert res_suspended.status_code == 403
