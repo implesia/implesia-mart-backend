@@ -1233,12 +1233,7 @@ async def public_get_store(db: AsyncSession, slug: str) -> PublicStorefrontRead:
 
 
 async def _get_owner_store_for_preview(db: AsyncSession, user: User) -> DropshipperStore:
-    store = await db.scalar(
-        select(DropshipperStore).where(DropshipperStore.dropshipper_id == user.id)
-    )
-    if store is None:
-        raise NotFoundError("Store not found")
-    return store
+    return await _get_or_provision_store_row(db, user)
 
 
 async def preview_my_store(db: AsyncSession, user: User) -> PublicStorefrontRead:
@@ -1280,6 +1275,49 @@ async def public_get_draft_preview(
     )
     res.published_version = draft_ver.model_dump()
     return res
+
+
+async def public_list_draft_preview_products(
+    db: AsyncSession,
+    slug: str,
+    token: str,
+    *,
+    q: str | None = None,
+    category: str | None = None,
+    featured: bool | None = None,
+    page: int = 1,
+    page_size: int = 24,
+) -> PublicStoreProductListResponse:
+    """List active store products for a valid signed draft preview token (works on draft stores)."""
+    from app.services import storefront_engine_service
+
+    store, _draft_ver = await storefront_engine_service.verify_and_resolve_draft_preview_version(
+        db, slug, token
+    )
+    return await _list_products_for_store(
+        db,
+        store,
+        q=q,
+        category=category,
+        featured=featured,
+        page=page,
+        page_size=page_size,
+    )
+
+
+async def public_get_draft_preview_product(
+    db: AsyncSession,
+    slug: str,
+    product_slug: str,
+    token: str,
+) -> PublicStoreProductRead:
+    """Get one active store product for a signed draft preview token (works on draft stores)."""
+    from app.services import storefront_engine_service
+
+    store, _draft_ver = await storefront_engine_service.verify_and_resolve_draft_preview_version(
+        db, slug, token
+    )
+    return await _get_product_for_store(db, store, product_slug)
 
 
 async def public_list_reviews(
