@@ -75,7 +75,7 @@ from app.services import (
 from app.services.cart_service import Shopper, _cap, _purchasable, open_cart, shopper_actor
 from app.services.product_options import resolve_selection, selection_of, variant_label
 from app.services.product_service import content_of
-from app.services.realtime_hub import STAFF_ORDERS_CHANNEL, realtime_hub
+from app.services.realtime_hub import STAFF_ORDERS_CHANNEL, realtime_hub, user_channel
 from app.services.shop_sql import SHOP, at_or_after, before, dialect_name
 
 _KEY = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
@@ -1752,10 +1752,28 @@ async def update_order(
     if sms_status is not None:
         await customer_notify.schedule(db, background, loaded, sms_status)
     telegram_notify.flush_low_stock(db, background)
-    if status_changed_to is not None and payload.notify_customer:
-        await notification_service.create_order_status_notification(
-            db, loaded, status_changed_to, language=payload.notification_language
+    if status_changed_to is not None:
+        if payload.notify_customer:
+            await notification_service.create_order_status_notification(
+                db, loaded, status_changed_to, language=payload.notification_language
+            )
+        event_payload = {
+            "order_id": str(loaded.id),
+            "order_number": loaded.number,
+            "status": loaded.status,
+            "source": "admin_update",
+        }
+        await realtime_hub.publish(
+            STAFF_ORDERS_CHANNEL,
+            "order.status_changed",
+            event_payload,
         )
+        if loaded.user_id is not None:
+            await realtime_hub.publish(
+                user_channel(loaded.user_id),
+                "order.status_changed",
+                event_payload,
+            )
     if (
         status_changed_to is not None
         and loaded.dropshipper_id is not None

@@ -599,23 +599,44 @@ async def bulk_status(
             db, background, await order_service._load(db, order_id), target
         )
     telegram_notify.flush_low_stock(db, background)
-    if payload.notify_customer:
-        for order_id in changed_ids:
-            await notification_service.create_order_status_notification(
-                db,
-                await order_service._load(db, order_id),
-                target,
-                language=payload.notification_language,
-            )
-    if target.lower() in {"confirmed", "packed", "shipped", "cancelled"}:
-        from app.services import dropship_notification_service
+    if changed_ids:
+        from app.services.realtime_hub import STAFF_ORDERS_CHANNEL, realtime_hub, user_channel
 
-        for order_id in changed_ids:
-            loaded_order = await order_service._load(db, order_id)
-            if loaded_order.dropshipper_id is not None:
-                await dropship_notification_service.notify_partner_order_status(
-                    db, loaded_order, target, commit=True
+        loaded_changed = [await order_service._load(db, oid) for oid in changed_ids]
+        if payload.notify_customer:
+            for loaded_order in loaded_changed:
+                await notification_service.create_order_status_notification(
+                    db,
+                    loaded_order,
+                    target,
+                    language=payload.notification_language,
                 )
+        for loaded_order in loaded_changed:
+            event_payload = {
+                "order_id": str(loaded_order.id),
+                "order_number": loaded_order.number,
+                "status": loaded_order.status,
+                "source": "admin_bulk_status",
+            }
+            await realtime_hub.publish(
+                STAFF_ORDERS_CHANNEL,
+                "order.status_changed",
+                event_payload,
+            )
+            if loaded_order.user_id is not None:
+                await realtime_hub.publish(
+                    user_channel(loaded_order.user_id),
+                    "order.status_changed",
+                    event_payload,
+                )
+        if target.lower() in {"confirmed", "packed", "shipped", "cancelled"}:
+            from app.services import dropship_notification_service
+
+            for loaded_order in loaded_changed:
+                if loaded_order.dropshipper_id is not None:
+                    await dropship_notification_service.notify_partner_order_status(
+                        db, loaded_order, target, commit=True
+                    )
     return BulkStatusResult(results=results)
 
 

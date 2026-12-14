@@ -2,6 +2,12 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Admin realtime order status sync (2026-12-13). Branch `fix/realtime-order-sync` → `testing`. No migrations.**
+  - Published `order.status_changed` to `STAFF_ORDERS_CHANNEL` and `user_channel(order.user_id)` (when present, independent of `notify_customer`) in `order_service.update_order` (`app/services/order_service.py`), `order_admin_service.bulk_status` (`app/services/order_admin_service.py`), and `dropshipper_hybrid_service.py` (partner confirm and self-fulfilled status updates) after commit, so both admin `/admin/orders` and customer My Orders update live without refresh.
+  - Added tests in `tests/test_admin_order_realtime_status.py` covering single status change, no-op note-only update, bulk status updates & bulk no-op, customer `user_channel` delivery with `notify_customer=False`, and 401/403 non-admin rejection with zero publishes.
+  - **Frontend (`implesia-mart`):** Paired with PR #64 (`fix/realtime-order-sync`).
+  - Files touched: `app/services/order_service.py`, `app/services/order_admin_service.py`, `app/services/dropshipper_hybrid_service.py`, `tests/test_admin_order_realtime_status.py`, `docs/CHANGELOG.md`.
+
 - **Staging E2E logic bug fixes — support chat channel scoping & verification (2026-12-13). Branch `fix/staging-e2e-logic-bugs` → `testing`. No migrations.**
   - **Support chat channel scoping:** Added `type: Literal["customer_support", "dropshipper_support"] = "customer_support"` to `ConversationCreateRequest` (`app/schemas/communication.py`), optional `type` filter (including scoped `total_unread`) to `GET /api/v1/customer/conversations` (`app/api/v1/endpoints/customer_communication.py`), and updated `start_or_reuse_customer_conversation` (`app/services/communication_service.py`) to persist and reuse conversations strictly by `type` (restricting `dropshipper_support` creation to `APPROVED`/`PENDING` `DropshipperProfile` status and never reusing legacy `customer_support` threads titled with `Partner Support`).
   - Added regression tests in `tests/test_staging_e2e_logic_bugs.py` covering `GET /api/v1/users?role=staff&is_active=true` excluding dropshippers/customers + 403 on assigning dropshipper, `pricing_service.price_line` zero-discount below min tier threshold & exact rounding, customer vs partner support thread & unread count isolation, and 403 rejection of `dropshipper_support` for non-partner/rejected/suspended users.
