@@ -1,0 +1,100 @@
+meta {
+  name: Apply with NID check
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{BASE_URL}}/api/v1/dropshipper/apply
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{ACCESS_TOKEN}}
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "shop_name": "Demo Shop",
+    "shop_phone": "01700000000",
+    "nid_number": "1234567890",
+    "payout_method": "bkash",
+    "payout_account_number": "01700000000",
+    "nid_check_status": "passed",
+    "nid_check_details": {
+      "keywords_found": ["NID"],
+      "keyword_match": true,
+      "number_match": true,
+      "extracted_numbers": ["1234567890"],
+      "typed_nid_length": 10,
+      "engine": "tesseract.js",
+      "langs": "eng+ben",
+      "confidence": 86.5,
+      "checked_at": "2026-12-13T12:00:00Z"
+    }
+  }
+}
+
+docs {
+  # POST /api/v1/dropshipper/apply
+
+  Signed-in applicant. `nid_check_status` and `nid_check_details` are optional.
+  Older clients omit them and still receive `201`. The server does not run OCR.
+  A spoofed `passed` is stored as `needs_review`. The response does **not**
+  echo `nid_check_status` or `nid_check_details`.
+
+  ## Example response `201`
+
+  The body is `DropshipperProfileRead` (no NID check fields).
+
+  ## Errors
+
+  `422` `validation_error` when `nid_number` is not 10, 13, or 17 digits.
+  `error.message` is English and `error.message_bn` is Bangla.
+}
+
+example {
+  name: 201 Created
+  description: Application accepted. Check fields are not in this response.
+
+  request: {
+    url: {{BASE_URL}}/api/v1/dropshipper/apply
+    method: POST
+    headers: {
+      Accept: application/json
+      Content-Type: application/json
+      Authorization: Bearer {{ACCESS_TOKEN}}
+    }
+    body: json
+  }
+
+  response: {
+    headers: {
+      content-type: application/json
+    }
+
+    status: {
+      code: 201
+      text: Created
+    }
+
+    body: {
+      type: json
+      content: '''
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "status": "pending",
+          "nid_number": "1234567890",
+          "has_nid_front": false,
+          "has_nid_back": false
+        }
+      '''
+    }
+  }
+}

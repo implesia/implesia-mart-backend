@@ -134,6 +134,25 @@ def _validation_field(loc: Any) -> str:
     return label or "request"
 
 
+def _validation_message_bn(errors: Any) -> str | None:
+    """Bangla text attached by a field validator via ``ctx['message_bn']``."""
+    if not isinstance(errors, list):
+        return None
+    pieces: list[str] = []
+    for error in errors:
+        if not isinstance(error, dict):
+            continue
+        ctx = error.get("ctx")
+        if not isinstance(ctx, dict):
+            continue
+        raw = ctx.get("message_bn")
+        if isinstance(raw, str) and raw.strip():
+            pieces.append(raw.strip())
+    if not pieces:
+        return None
+    return "; ".join(pieces)
+
+
 def _validation_message(errors: Any) -> str:
     """Join each invalid field with its validation message for ``error.message``."""
     if not isinstance(errors, list):
@@ -204,14 +223,15 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
         details = _jsonable(exc.errors())
-        return JSONResponse(
-            status_code=422,
-            content=_envelope(
-                "validation_error",
-                _validation_message(details),
-                details,
-            ),
+        payload = _envelope(
+            "validation_error",
+            _validation_message(details),
+            details,
         )
+        message_bn = _validation_message_bn(details)
+        if message_bn:
+            payload["error"]["message_bn"] = message_bn
+        return JSONResponse(status_code=422, content=payload)
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:

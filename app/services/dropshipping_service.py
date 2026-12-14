@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from fastapi import UploadFile
+from pydantic import ValidationError
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,6 +35,8 @@ from app.models.notification import CustomerNotification
 from app.models.product import Product, ProductVariant
 from app.models.user import User, UserRole
 from app.schemas.dropshipping import (
+    NID_INVALID_MESSAGE_BN,
+    NID_INVALID_MESSAGE_EN,
     AdminDropshipperListResponse,
     AdminDropshipperPartnerRead,
     AdminDropshippingOverview,
@@ -50,12 +53,14 @@ from app.schemas.dropshipping import (
     DropshippingSettingsRead,
     DropshippingSettingsSummary,
     DropshippingSettingsUpdate,
+    NidCheckDetails,
     PartnerNotificationPreferencesRead,
     PartnerNotificationPreferencesUpdate,
     PartnerNotificationPrefItem,
     PublicCatalogPreviewItem,
     PublicCatalogPreviewResponse,
     PublicDropshippingSettingsRead,
+    normalize_bd_nid,
 )
 from app.services import (
     audit_service,
@@ -108,6 +113,58 @@ def _rto_rate(delivered: int, returned: int) -> float:
     if total <= 0:
         return 0.0
     return round((returned / total) * 100.0, 2)
+
+
+def _nid_digits(value: str) -> str:
+    return "".join(ch for ch in value if ch.isdigit())
+
+
+def _extracted_matches_typed_nid(typed_nid: str, extracted: list[str]) -> bool:
+    typed_digits = _nid_digits(typed_nid)
+    if len(typed_digits) not in (10, 13, 17):
+        return False
+    return any(_nid_digits(item) == typed_digits for item in extracted)
+
+
+def _resolve_nid_check(
+    payload: DropshipperApplyRequest,
+) -> tuple[Literal["passed", "needs_review"], dict[str, Any] | None]:
+    """Store the browser OCR result, but never trust a bare ``passed``.
+
+    A missing payload, a failed flag, or extracted numbers that do not contain
+    the typed NID are stored as ``needs_review``. The application is still accepted.
+    """
+    details = payload.nid_check_details
+    stored = details.model_dump(mode="json") if details is not None else None
+    trusted = (
+        payload.nid_check_status == "passed"
+        and details is not None
+        and details.keyword_match
+        and details.number_match
+        and _extracted_matches_typed_nid(payload.nid_number, details.extracted_numbers)
+    )
+    if trusted:
+        return "passed", stored
+    return "needs_review", stored
+
+
+def _stored_nid_check_status(
+    value: str | None,
+) -> Literal["passed", "needs_review"] | None:
+    if value == "passed":
+        return "passed"
+    if value == "needs_review":
+        return "needs_review"
+    return None
+
+
+def _stored_nid_check_details(raw: object) -> NidCheckDetails | None:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return NidCheckDetails.model_validate(raw)
+    except ValidationError:
+        return None
 
 
 def _has_legacy_unmigrated_nid(profile: DropshipperProfile) -> bool:
@@ -204,6 +261,8 @@ def _partner_read(
         cancelled_count=cancelled_count,
         cancel_rate=cancel_rate,
         auto_forward_eligible=eligible,
+        nid_check_status=_stored_nid_check_status(profile.nid_check_status),
+        nid_check_details=_stored_nid_check_details(profile.nid_check_details),
     )
 
 
@@ -497,8 +556,6 @@ async def apply_dropshipper(
     # email in profile.contact_email). If a phone-only user has no login email yet and
     # supplies one on apply, set user.email (unverified) subject to uniqueness check so
     # email verification and password reset continue to work.
-    from app.schemas.dropshipping import normalize_bd_nid
-
     provided_email = str(payload.contact_email or payload.email or "").strip().lower() or None
     login_email = (user.email or "").strip().lower() or None
     if not login_email:
@@ -520,7 +577,15 @@ async def apply_dropshipper(
         contact_email = None
     else:
         contact_email = provided_email if provided_email and provided_email != login_email else None
-    nid_norm = normalize_bd_nid(payload.nid_number)
+    try:
+        nid_norm = normalize_bd_nid(payload.nid_number)
+    except ValueError:
+        raise UnprocessableError(
+            NID_INVALID_MESSAGE_EN,
+            code="invalid_nid_number",
+            message_bn=NID_INVALID_MESSAGE_BN,
+        ) from None
+    nid_check_status, nid_check_details = _resolve_nid_check(payload)
 
     existing = await db.scalar(
         select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
@@ -576,6 +641,8 @@ async def apply_dropshipper(
         existing.business_url = payload.business_url
         existing.nid_number = payload.nid_number
         existing.nid_number_normalized = nid_norm
+        existing.nid_check_status = nid_check_status
+        existing.nid_check_details = nid_check_details
         # Never write public nid_front_url / nid_back_url; only store private keys.
         existing.nid_front_key = nid_front_key
         existing.nid_back_key = nid_back_key
@@ -631,6 +698,8 @@ async def apply_dropshipper(
         business_url=payload.business_url,
         nid_number=payload.nid_number,
         nid_number_normalized=nid_norm,
+        nid_check_status=nid_check_status,
+        nid_check_details=nid_check_details,
         nid_front_key=nid_front_key,
         nid_back_key=nid_back_key,
         payout_method=payload.payout_method.value,
@@ -731,6 +800,7 @@ async def upload_partner_asset(
                 code="nid_upload_not_allowed",
             )
         data = await private_kyc_storage.read_kyc_image(file)
+        private_kyc_storage.assert_nid_image_content_type(file.content_type, data)
         key = private_kyc_storage.store_kyc_image(data, user_id=user.id, side=field)
         upload_token = private_kyc_storage.create_upload_token(
             key,
