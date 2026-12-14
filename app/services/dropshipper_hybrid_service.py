@@ -616,7 +616,8 @@ async def send_order_to_implesia(
     order.partner_fulfillment_status = "sent_to_implesia"
     order.sent_to_implesia_at = now
     order.forwarded_source = "partner"
-    if order.status == OrderStatus.NEW.value:
+    status_changed = order.status == OrderStatus.NEW.value
+    if status_changed:
         order.status = OrderStatus.CONFIRMED.value
     order_service.log_activity(
         db,
@@ -637,6 +638,27 @@ async def send_order_to_implesia(
             select(Order).options(selectinload(Order.items)).where(Order.id == order_id)
         )
     ).scalar_one()
+
+    if status_changed:
+        from app.services.realtime_hub import STAFF_ORDERS_CHANNEL, realtime_hub, user_channel
+
+        event_payload = {
+            "order_id": str(reloaded.id),
+            "order_number": reloaded.number,
+            "status": reloaded.status,
+            "source": "partner_confirm",
+        }
+        await realtime_hub.publish(
+            STAFF_ORDERS_CHANNEL,
+            "order.status_changed",
+            event_payload,
+        )
+        if reloaded.user_id is not None:
+            await realtime_hub.publish(
+                user_channel(reloaded.user_id),
+                "order.status_changed",
+                event_payload,
+            )
 
     await dropship_routing_service.notify_implesia_dropship_order(
         db,
@@ -856,6 +878,26 @@ async def update_self_fulfilled_order_status(
             select(Order).options(selectinload(Order.items)).where(Order.id == order_id)
         )
     ).scalar_one()
+    if payload.status != old_status:
+        from app.services.realtime_hub import STAFF_ORDERS_CHANNEL, realtime_hub, user_channel
+
+        event_payload = {
+            "order_id": str(reloaded.id),
+            "order_number": reloaded.number,
+            "status": reloaded.status,
+            "source": "partner_self_fulfilled",
+        }
+        await realtime_hub.publish(
+            STAFF_ORDERS_CHANNEL,
+            "order.status_changed",
+            event_payload,
+        )
+        if reloaded.user_id is not None:
+            await realtime_hub.publish(
+                user_channel(reloaded.user_id),
+                "order.status_changed",
+                event_payload,
+            )
     return dropship_order_service._order_to_detail(reloaded)
 
 

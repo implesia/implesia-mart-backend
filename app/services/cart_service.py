@@ -291,6 +291,10 @@ def _touch(cart: Cart) -> None:
 
 
 async def _merge(db: AsyncSession, user_cart: Cart, guest: Cart) -> None:
+    if not guest.items:
+        await db.delete(guest)
+        await db.commit()
+        return
     limit = (await pricing_service.store_rules(db)).max_quantity
     for item in list(guest.items):
         existing = next(
@@ -336,6 +340,10 @@ async def _open(
         guest = await _find_guest(db, token)
         if guest is not None and (cart is None or guest.id != cart.id):
             if cart is None:
+                if not guest.items and not create:
+                    await db.delete(guest)
+                    await db.commit()
+                    return None, None
                 guest.user_id = shopper.user.id
                 guest.guest_token_hash = None
                 _touch(guest)
