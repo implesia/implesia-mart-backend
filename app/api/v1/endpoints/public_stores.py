@@ -336,6 +336,53 @@ async def get_public_store_draft_preview(
     return await dropshipper_store_service.public_get_draft_preview(db, slug, token)
 
 
+@router.get("/{slug}/draft-preview/products", response_model=PublicStoreProductListResponse)
+@limiter.limit("30/minute")
+async def list_public_store_draft_preview_products(
+    slug: str,
+    request: Request,
+    response: Response,
+    db: DbSession,
+    token: str = Query(min_length=16, max_length=1024),
+    q: str | None = Query(default=None, max_length=120),
+    category: str | None = Query(default=None, max_length=120),
+    featured: bool | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=24, ge=1, le=60),
+) -> PublicStoreProductListResponse:
+    del request
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return await dropshipper_store_service.public_list_draft_preview_products(
+        db,
+        slug,
+        token,
+        q=q,
+        category=category,
+        featured=featured,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get("/{slug}/draft-preview/products/{product_slug}", response_model=PublicStoreProductRead)
+@limiter.limit("30/minute")
+async def get_public_store_draft_preview_product(
+    slug: str,
+    product_slug: str,
+    request: Request,
+    response: Response,
+    db: DbSession,
+    token: str = Query(min_length=16, max_length=1024),
+) -> PublicStoreProductRead:
+    del request
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return await dropshipper_store_service.public_get_draft_preview_product(
+        db, slug, product_slug, token
+    )
+
+
 @router.post("/{slug}/order-tracking", response_model=PublicOrderTrackingResponse)
 @limiter.limit("20/minute")
 async def lookup_public_store_order_tracking(
