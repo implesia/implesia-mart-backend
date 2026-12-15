@@ -188,11 +188,14 @@ async def _count(db: AsyncSession, conditions: list[_Expr]) -> int:
     return int(await db.scalar(stmt) or 0)
 
 
-async def allocate_slug(db: AsyncSession, title: str) -> str:
+async def allocate_slug(db: AsyncSession, title: str, *, ignore_id: uuid.UUID | None = None) -> str:
     base = slug_from_title(title)[:140].strip("-") or "product"
     candidate = base
     for number in range(2, 100):
-        taken = await db.scalar(select(Product.id).where(Product.slug == candidate).limit(1))
+        stmt = select(Product.id).where(Product.slug == candidate)
+        if ignore_id is not None:
+            stmt = stmt.where(Product.id != ignore_id)
+        taken = await db.scalar(stmt.limit(1))
         if taken is None:
             return candidate
         suffix = f"-{number}"
@@ -630,10 +633,20 @@ async def _apply_update(
         compare_at_price = product.compare_at_price
     _prices_ok(int(price), compare_at_price)
 
-    if fields.get("slug") is None or fields["slug"] == product.slug:
-        fields.pop("slug", None)
-    else:
-        await _change_slug(db, product, str(fields.pop("slug")))
+    explicit_slug = fields.pop("slug", None)
+    new_title_val = fields.get("title")
+    if explicit_slug is not None and explicit_slug != product.slug:
+        await _change_slug(db, product, str(explicit_slug))
+    elif (
+        isinstance(new_title_val, str)
+        and new_title_val.strip()
+        and new_title_val.strip() != product.title.strip()
+        and _is_copy_slug(product.slug)
+        and not _COPY_TITLE_SUFFIX.search(new_title_val.strip())
+    ):
+        regenerated_slug = await allocate_slug(db, new_title_val, ignore_id=product.id)
+        if regenerated_slug != product.slug:
+            await _change_slug(db, product, regenerated_slug)
     for field in ("seo_title", "seo_description", "seo_keywords"):
         if field in fields and fields[field] is None:
             fields.pop(field)
@@ -793,6 +806,11 @@ async def delete_product(db: AsyncSession, product: Product) -> None:
 
 _COPY_TITLE_SUFFIX = re.compile(r"\s+\(Copy(?:\s+(\d+))?\)$")
 _COPY_SKU_SUFFIX = re.compile(r"-COPY(?:-(\d+))?$", re.IGNORECASE)
+_COPY_SLUG_SUFFIX = re.compile(r"-copy(?:-\d+)?$", re.IGNORECASE)
+
+
+def _is_copy_slug(slug: str) -> bool:
+    return bool(_COPY_SLUG_SUFFIX.search(slug.strip()))
 
 
 def _duplicate_title(title: str) -> str:

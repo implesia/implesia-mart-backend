@@ -1644,6 +1644,17 @@ async def admin_approve_partner(
             "এখন আপনি হোলসেল ক্যাটালগ থেকে অর্ডার দিতে পারবেন।"
         ),
     )
+    await realtime_hub.publish(
+        user_channel(user.id),
+        "dropshipper.status_changed",
+        {
+            "profile_id": str(profile.id),
+            "status": profile.status,
+            "shop_name": profile.shop_name,
+            "shop_slug": profile.shop_slug,
+            "rejection_reason": None,
+        },
+    )
     return _partner_read(profile, user)
 
 
@@ -1688,6 +1699,17 @@ async def admin_reject_partner(
         ),
         title_bn="ড্রপশিপার আবেদন অনুমোদিত হয়নি",
         message_bn=(f"আপনার “{profile.shop_name}” শপের আবেদন অনুমোদিত হয়নি। কারণ: {cleaned}"),
+    )
+    await realtime_hub.publish(
+        user_channel(user.id),
+        "dropshipper.status_changed",
+        {
+            "profile_id": str(profile.id),
+            "status": profile.status,
+            "shop_name": profile.shop_name,
+            "shop_slug": profile.shop_slug,
+            "rejection_reason": cleaned,
+        },
     )
     return _partner_read(profile, user)
 
