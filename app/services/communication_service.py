@@ -557,7 +557,7 @@ async def _dispatch_chat_push_and_fallback(
     excerpt = _preview_for(msg.body, msg.attachment_url) or "New message"
     sender_role = str(sender.role)
 
-    if sender_role in ("customer", "seller"):
+    if sender_role in ("customer", "seller", "dropshipper"):
         if push_service.is_configured():
             staff_ids = await push_service.staff_ids_with_module_read(
                 db,
@@ -576,7 +576,7 @@ async def _dispatch_chat_push_and_fallback(
                 )
                 push_service.schedule_push_to_users(background, staff_ids, "admin", payload)
 
-        if sender_role == "customer":
+        if sender_role in ("customer", "dropshipper"):
             order_number: str | None = None
             if conv.order_id is not None:
                 order_number = await db.scalar(
@@ -592,19 +592,21 @@ async def _dispatch_chat_push_and_fallback(
                 excerpt=excerpt,
             )
     elif (
-        not msg.is_internal_note and conv.customer_id is not None and sender.id != conv.customer_id
+        not msg.is_internal_note
+        and conv.customer_id is not None
+        and sender.id != conv.customer_id
+        and push_service.is_configured()
     ):
-        if push_service.is_configured():
-            payload = push_service.build_push_payload(
-                title=f"Reply from {sender.full_name or 'Implesia Support'}",
-                body=excerpt,
-                url=f"/dashboard/messages?id={conv.id}",
-                tag=f"implesia-chat-{conv.id}",
-                scope="customer",
-                conversation_id=str(conv.id),
-                can_quick_reply=True,
-            )
-            push_service.schedule_push_to_users(background, [conv.customer_id], "customer", payload)
+        payload = push_service.build_push_payload(
+            title=f"Reply from {sender.full_name or 'Implesia Support'}",
+            body=excerpt,
+            url=f"/dashboard/messages?id={conv.id}",
+            tag=f"implesia-chat-{conv.id}",
+            scope="customer",
+            conversation_id=str(conv.id),
+            can_quick_reply=True,
+        )
+        push_service.schedule_push_to_users(background, [conv.customer_id], "customer", payload)
 
 
 async def _create_message_and_commit(

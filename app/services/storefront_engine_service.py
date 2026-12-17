@@ -921,8 +921,12 @@ async def publish_draft(
     if note.strip():
         draft.note = note.strip()[:240]
 
+    was_published = bool(store.is_published)
     store.published_version_id = draft.id
     store.draft_version_id = None
+    store.is_published = True
+    if not was_published or store.published_at is None:
+        store.published_at = now
     await db.flush()
 
     # Prune oldest archived versions beyond plan retention limit (keep last N published/archived)

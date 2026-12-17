@@ -2,6 +2,15 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 1: Admin realtime dropshipper notifications, storefront unpublish → re-publish fix, and Business plan seed copy (2026-12-17). Branch `fix/phase1-realtime-republish-steadfast-noise` → `testing`. No migrations.**
+  - **Dropshipper message admin alerts (`app/services/communication_service.py`):** Updated `_dispatch_chat_push_and_fallback` to include `sender_role="dropshipper"` for staff Web Push notifications and unanswered-chat Telegram fallback alongside `customer`/`seller`.
+  - **Storefront unpublish → re-publish (`app/services/storefront_engine_service.py`):** Updated `publish_draft` (`POST /api/v1/dropshipper/store/builder/publish`) to set `store.is_published = True` and `store.published_at` (when previously unpublished) in addition to calling `storefront_revalidation.mark_store_changed`, so re-publishing from Customize Editor / Store Pages brings `/s/<slug>` back to HTTP 200 live.
+  - **Business plan seed copy (`app/services/dropship_subscription_service.py`):** Removed disallowed `"own courier API"` / `"নিজস্ব কুরিয়ার API"` copy from `_DEFAULT_PLANS` Business `description` and `description_bn`.
+  - **Steadfast courier check audit:** Confirmed `SteadfastProvider` and `courier/service.py` wiring is intact; `"not_configured"` occurs when VPS env vars `COURIER_CHECK_ENABLED=true`, `STEADFAST_API_KEY`, `STEADFAST_SECRET_KEY` (and `STEADFAST_BASE_URL`) are unset.
+  - Added regression tests in `tests/test_phase1_realtime_republish_steadfast.py`.
+  - **Frontend (`implesia-mart`):** Paired with `fix/phase1-realtime-republish-steadfast-noise` (admin bell/toast for `dropshipping.alert`, dropshipper chat alert role fix, billing card description sanitizer, and admin console 404/401 noise fixes).
+  - Files touched: `app/services/communication_service.py`, `app/services/storefront_engine_service.py`, `app/services/dropship_subscription_service.py`, `tests/test_phase1_realtime_republish_steadfast.py`, `docs/CHANGELOG.md`.
+
 - **Dropshipper realtime approval, admin chat role classification, and copy-slug regeneration + migration 0154 (2026-12-14). Branch `fix/dropshipper-ux-chat-slug-i18n` → `testing`. Additive migration `0154`.**
   - **Realtime partner status (`app/services/dropshipping_service.py`):** Published `dropshipper.status_changed` to `user_channel(user.id)` in `admin_approve_partner` and `admin_reject_partner` so applicants on `/dropshipper/apply` are notified in real time.
   - **Admin chat dropshipper classification (`app/services/communication_service.py`):** Updated `get_admin_summary` (`by_channel`) and `list_admin_conversations` (`channel_group`) to classify `customer_support` threads owned by `dropshipper`-role users (or with `dropshipper_id` set) under `dropshipper` instead of `customer`.
