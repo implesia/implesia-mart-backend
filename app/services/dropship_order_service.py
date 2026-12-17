@@ -537,8 +537,9 @@ async def create_order_with_meta(
         user_id=None,
         customer_name=payload.customer_name,
         phone=phone,
-        district=payload.district,
-        area=payload.area,
+        district=payload.district.strip()
+        or delivery_service.default_district_for_zone(quote.delivery_zone),
+        area=payload.area.strip(),
         address=payload.address,
         notes=payload.note,
         delivery_zone=quote.delivery_zone,

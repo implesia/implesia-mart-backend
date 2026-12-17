@@ -566,7 +566,7 @@ class DropshipOrderQuoteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     items: list[DropshipOrderItemInput] = Field(min_length=1, max_length=50)
-    district: str = Field(default="Dhaka", min_length=2, max_length=80)
+    district: str = Field(default="", max_length=80)
     area: str = Field(default="", max_length=120)
     delivery_zone: (
         Literal["inside", "suburban", "outside", "dhaka_inside", "dhaka_suburb", "outside_dhaka"]
