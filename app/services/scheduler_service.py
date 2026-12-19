@@ -156,6 +156,21 @@ JOB_REGISTRY: dict[str, JobHandler] = {
     "custom_domain_sync": _run_custom_domain_sync,
 }
 
+JOB_TITLES: dict[str, str] = {
+    "plan_expiry_reminders": "Plan Expiry Reminders & Order Hold",
+    "admin_expiry_digest": "Admin 7-Day Expiry Digest",
+    "pending_partner_orders": "Pending-Partner Order Reminders & Auto-Cancel",
+    "nightly_telegram_summary": "Nightly Telegram Operations Summary",
+    "wallet_ledger_reconciliation": "Wallet Ledger Reconciliation",
+    "premium_grace_sweep": "Premium Template Grace & Domain Sweep",
+    "custom_domain_sync": "Custom Domain Verification Sync",
+}
+
+
+def job_title(job_name: str) -> str:
+    """Return human-readable title for a registered job name."""
+    return JOB_TITLES.get(job_name, job_name.replace("_", " ").title())
+
 
 async def ensure_default_job_configs(db: AsyncSession) -> list[ScheduledJobConfig]:
     existing = {row.job_name: row for row in (await db.scalars(select(ScheduledJobConfig))).all()}

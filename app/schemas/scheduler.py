@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class ScheduledJobConfigRead(BaseModel):
     job_name: str
+    title: str = ""
     enabled: bool
     schedule_type: str
     interval_minutes: int | None
