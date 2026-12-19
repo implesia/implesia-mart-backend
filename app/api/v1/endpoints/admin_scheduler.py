@@ -29,6 +29,7 @@ router = APIRouter(dependencies=[Depends(no_store)])
 def _to_cfg_read(row: ScheduledJobConfig) -> ScheduledJobConfigRead:
     return ScheduledJobConfigRead(
         job_name=row.job_name,
+        title=scheduler_service.job_title(row.job_name),
         enabled=row.enabled,
         schedule_type=row.schedule_type,
         interval_minutes=row.interval_minutes,
@@ -109,10 +110,14 @@ async def trigger_scheduler_job_now(
     db: DbSession,
     actor: RequireDropshippingWrite,
 ) -> ScheduledJobRunRead:
+    # Capture actor_id before execute_job: if the job handler raises and triggers
+    # session.rollback(), the ORM `actor` instance on this session becomes expired
+    # and reading `actor.id` afterwards raises SQLAlchemy MissingGreenlet (500).
+    actor_id = actor.id
     run = await scheduler_service.execute_job(job_name, db=db)
     await audit_service.record(
         db,
-        actor_id=actor.id,
+        actor_id=actor_id,
         action=AuditAction.ADMIN_WRITE,
         target_type="scheduled_job_run",
         target_id=str(run.id),
