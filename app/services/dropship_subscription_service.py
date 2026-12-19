@@ -126,10 +126,11 @@ _DEFAULT_PLANS = (
         "name": "Business",
         "name_bn": "বিজনেস",
         "description": (
-            "Unlimited external products, custom domain, own courier API & full white-label."
+            "Unlimited external products, custom domain, "
+            "and shop name & logo on invoice and parcel."
         ),
         "description_bn": (
-            "আনলিমিটেড এক্সটার্নাল প্রোডাক্ট, কাস্টম ডোমেইন, নিজস্ব কুরিয়ার API ও সম্পূর্ণ হোয়াইট-লেবেল।"
+            "আনলিমিটেড এক্সটার্নাল প্রোডাক্ট, কাস্টম ডোমেইন এবং ইনভয়েস ও পার্সেলে শপের নাম ও লোগো।"
         ),
         "monthly_price": 999,
         "yearly_price": 9990,

@@ -43,6 +43,7 @@ from app.schemas.dropshipping import (
     DropshipperApplyRequest,
     DropshipperCatalogMediaItem,
     DropshipperCatalogProduct,
+    DropshipperCatalogProductDetail,
     DropshipperCatalogResponse,
     DropshipperCatalogVariant,
     DropshipperMeResponse,
@@ -1280,6 +1281,9 @@ async def list_catalog(
                 status=p.status,
                 has_variants=p.has_variants,
                 image_src=p.image_src,
+                is_verified=bool(p.is_verified),
+                warranty_months=int(p.warranty_months or 0),
+                warranty_type=p.warranty_type or "none",
                 media=_extract_catalog_media(p),
                 variants=v_items,
             )
@@ -1291,6 +1295,123 @@ async def list_catalog(
         page=page,
         page_size=page_size,
         pages=pages,
+    )
+
+
+async def get_catalog_product(
+    db: AsyncSession,
+    *,
+    product_ref: str,
+) -> DropshipperCatalogProductDetail:
+    """Return a single dropshippable catalog product by UUID or slug (read-only).
+
+    NEVER exposes internal cost_price or supplier_id.
+    """
+    ref = product_ref.strip()
+    if not ref:
+        raise NotFoundError("Catalog product not found")
+
+    conditions: list[Any] = [
+        Product.published.is_(True),
+        Product.allow_dropshipping.is_(True),
+        Product.dropship_price.is_not(None),
+    ]
+    parsed_uuid: uuid.UUID | None = None
+    try:
+        parsed_uuid = uuid.UUID(ref)
+    except ValueError:
+        parsed_uuid = None
+
+    if parsed_uuid is not None:
+        conditions.append(Product.id == parsed_uuid)
+    else:
+        conditions.append(Product.slug == ref)
+
+    p = await db.scalar(select(Product).where(*conditions).limit(1))
+    if p is None or p.dropship_price is None:
+        raise NotFoundError("Catalog product not found")
+
+    index = await category_service.load_index(db)
+    cat_node = index.by_id.get(p.category_id) if p.category_id else None
+    content = product_service.content_of(p)
+    v_rows = list(
+        (
+            await db.scalars(
+                select(ProductVariant)
+                .where(
+                    ProductVariant.product_id == p.id,
+                    ProductVariant.is_active.is_(True),
+                )
+                .order_by(ProductVariant.sort_order.asc())
+            )
+        ).all()
+    )
+    v_items = [
+        DropshipperCatalogVariant(
+            id=v.id,
+            options=dict(v.options),
+            label=variant_service.label_of(content, v.options),
+            sku=v.sku,
+            dropship_price=(
+                v.dropship_price if v.dropship_price is not None else p.dropship_price
+            ),
+            suggested_retail_price=v.price,
+            stock_quantity=v.quantity,
+            weight_grams=v.weight_grams if v.weight_grams is not None else p.weight_grams,
+            is_active=v.is_active,
+        )
+        for v in v_rows
+    ]
+    ds_settings = await get_settings_row(db)
+    default_sell, min_profitable, est_fees, est_profit = compute_default_catalog_selling_price(
+        p.dropship_price,
+        suggested_retail=p.price,
+        min_sell_price=p.min_sell_price,
+        platform_fee_percent=ds_settings.platform_fee_percent,
+        packaging_fee_flat=ds_settings.packaging_fee_flat,
+    )
+    return DropshipperCatalogProductDetail(
+        id=p.id,
+        slug=p.slug,
+        title=p.title,
+        subtitle=p.subtitle,
+        category_id=p.category_id,
+        category_slug=cat_node.slug if cat_node else (p.category or ""),
+        category_name=cat_node.name if cat_node else "",
+        dropship_price=p.dropship_price,
+        suggested_retail_price=p.price,
+        default_selling_price=default_sell,
+        min_profitable_price=min_profitable,
+        estimated_fees=est_fees,
+        estimated_profit=est_profit,
+        suggested_retail_below_wholesale=bool(p.price < p.dropship_price),
+        min_sell_price=p.min_sell_price,
+        max_sell_price=p.max_sell_price,
+        stock_quantity=p.quantity,
+        weight_grams=p.weight_grams,
+        status=p.status,
+        has_variants=p.has_variants,
+        image_src=p.image_src,
+        is_verified=bool(p.is_verified),
+        warranty_months=int(p.warranty_months or 0),
+        warranty_type=p.warranty_type or "none",
+        media=_extract_catalog_media(p),
+        variants=v_items,
+        tagline=content.tagline,
+        description=content.description,
+        highlights=list(content.highlights),
+        specs=[
+            {"label": item.label, "value": item.value, "group": item.group or ""}
+            for item in content.specs
+        ],
+        warranty_covered_bn=p.warranty_covered_bn or "",
+        warranty_covered_en=p.warranty_covered_en or "",
+        warranty_excluded_bn=p.warranty_excluded_bn or "",
+        warranty_excluded_en=p.warranty_excluded_en or "",
+        warranty_claim_window_days=int(p.warranty_claim_window_days or 7),
+        warranty_handler=p.warranty_handler or "implesia",
+        platform_fee_percent=float(ds_settings.platform_fee_percent),
+        packaging_fee_flat=int(ds_settings.packaging_fee_flat),
     )
 
 
