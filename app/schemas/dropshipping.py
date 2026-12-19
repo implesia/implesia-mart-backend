@@ -472,8 +472,28 @@ class DropshipperCatalogProduct(BaseModel):
     status: str
     has_variants: bool
     image_src: str
+    is_verified: bool = False
+    warranty_months: int = 0
+    warranty_type: str = "none"
     media: list[DropshipperCatalogMediaItem]
     variants: list[DropshipperCatalogVariant]
+
+
+class DropshipperCatalogProductDetail(DropshipperCatalogProduct):
+    """Full partner-facing catalog product detail. NEVER exposes cost_price or supplier_id."""
+
+    tagline: str = ""
+    description: str = ""
+    highlights: list[str] = Field(default_factory=list)
+    specs: list[dict[str, str]] = Field(default_factory=list)
+    warranty_covered_bn: str = ""
+    warranty_covered_en: str = ""
+    warranty_excluded_bn: str = ""
+    warranty_excluded_en: str = ""
+    warranty_claim_window_days: int = 7
+    warranty_handler: str = "implesia"
+    platform_fee_percent: float = 0.0
+    packaging_fee_flat: int = 0
 
 
 class DropshipperCatalogResponse(BaseModel):

@@ -1734,6 +1734,7 @@ All endpoints require an authenticated, approved dropshipper.
 - `GET /api/v1/dropshipper/onboarding` — 7-step onboarding checklist + progress + `help_video_url`.
 - `POST /api/v1/dropshipper/onboarding/dismiss` — Dismiss checklist.
 - `POST /api/v1/dropshipper/onboarding/mark-shared` — Mark store link shared.
+- `GET /api/v1/dropshipper/catalog/{product_id}` — Read-only approved-partner catalog product detail (accepts UUID or slug; returns gallery, variants, description, highlights, specs, pricing/fees, verified badge, and warranty terms; never exposes `cost_price` or `supplier_id`).
 - `POST /api/v1/dropshipper/catalog/bulk-add` — Bulk add Implesia catalog products to store.
 - `POST /api/v1/dropshipper/orders/bulk-confirm` — Bulk confirm & send `pending_partner` orders.
 - `GET /api/v1/dropshipper/billing/history` — Partner's payment & wallet subscription history.

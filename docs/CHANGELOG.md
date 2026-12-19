@@ -2,6 +2,12 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 4: Read-only Dropshipper Catalog Product Detail Endpoint (2026-12-19). Branch `feat/phase4-dropshipper-catalog-core-ui` → `testing`. No migrations.**
+  - **Catalog product detail (`app/api/v1/endpoints/dropshipper.py`, `app/services/dropshipping_service.py`, `app/schemas/dropshipping.py`):** Added read-only `GET /api/v1/dropshipper/catalog/{product_id}` (accepting UUID or slug, guarded by `RequireApprovedDropshipper`) returning `DropshipperCatalogProductDetail` with gallery media, variants, description/highlights/specs, pricing/fees/profit defaults, verified badge, and warranty terms — strictly excluding internal `cost_price` and `supplier_id`. Also included additive `is_verified`, `warranty_months`, and `warranty_type` summary fields on `DropshipperCatalogProduct` in `GET /api/v1/dropshipper/catalog`.
+  - Added regression test in `tests/test_phase4_catalog_detail.py`.
+  - **Frontend (`implesia-mart`):** Paired with `feat/phase4-dropshipper-catalog-core-ui` (4–5 column catalog grid, "Add to My Store" selling-price & live profit modal, `/dropshipper/catalog/[id]` detail page, and full-width core operational pages).
+  - Files touched: `app/api/v1/endpoints/dropshipper.py`, `app/services/dropshipping_service.py`, `app/schemas/dropshipping.py`, `tests/test_phase4_catalog_detail.py`, `docs/API.md`, `docs/CHANGELOG.md`.
+
 - **Phase 1: Admin realtime dropshipper notifications, storefront unpublish → re-publish fix, and Business plan seed copy (2026-12-17). Branch `fix/phase1-realtime-republish-steadfast-noise` → `testing`. No migrations.**
   - **Dropshipper message admin alerts (`app/services/communication_service.py`):** Updated `_dispatch_chat_push_and_fallback` to include `sender_role="dropshipper"` for staff Web Push notifications and unanswered-chat Telegram fallback alongside `customer`/`seller`.
   - **Storefront unpublish → re-publish (`app/services/storefront_engine_service.py`):** Updated `publish_draft` (`POST /api/v1/dropshipper/store/builder/publish`) to set `store.is_published = True` and `store.published_at` (when previously unpublished) in addition to calling `storefront_revalidation.mark_store_changed`, so re-publishing from Customize Editor / Store Pages brings `/s/<slug>` back to HTTP 200 live.
