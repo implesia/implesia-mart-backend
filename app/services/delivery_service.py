@@ -345,6 +345,18 @@ def _place(value: str, markers: tuple[str, ...]) -> bool:
     return False
 
 
+_ZONE_DEFAULT_DISTRICT: dict[str, str] = {
+    "inside": "Inside Dhaka",
+    "suburban": "Dhaka Suburban",
+    "outside": "Outside Dhaka",
+}
+
+
+def default_district_for_zone(zone: str) -> str:
+    """Clean DB-safe district label derived from delivery_zone when district is omitted."""
+    return _ZONE_DEFAULT_DISTRICT.get(zone, "Outside Dhaka")
+
+
 def classify(
     district: str,
     area: str = "",
@@ -354,6 +366,11 @@ def classify(
     district_text = district.strip()
     if not district_text:
         return "outside"
+    lowered = district_text.casefold()
+    if lowered in {"inside dhaka", "ঢাকার ভেতরে"}:
+        return "inside"
+    if lowered in {"dhaka suburban", "dhaka suburbs", "ঢাকার শহরতলি"}:
+        return "suburban"
     markers = _expand_markers(
         DEFAULT_SUBURBAN_PLACES if suburban_places is None else suburban_places
     )
@@ -378,8 +395,15 @@ def resolve(
     declared: str | None = None,
     rates: StoreFees | None = None,
 ) -> str:
-    """A customer can choose a farther open zone. They cannot choose a nearer, cheaper one."""
-    classified = classify(district, area, rates.suburban_places if rates is not None else None)
+    """A customer can choose a farther open zone. They cannot choose a nearer, cheaper one.
+
+    When district and area are both blank (simplified 3-zone checkout), the customer's
+    declared delivery_zone is honored directly if enabled.
+    """
+    if not district.strip() and not area.strip() and declared in _RANK:
+        classified = declared
+    else:
+        classified = classify(district, area, rates.suburban_places if rates is not None else None)
     if rates is None:
         if declared not in _RANK:
             return classified
@@ -402,10 +426,9 @@ def price_for(
     total_weight_grams: int = 0,
 ) -> tuple[str, int, bool]:
     """Zone, fee, and whether that zone is still offered. A closed zone is not a fee of zero."""
-    classified = classify(district, area, rates.suburban_places)
     zone = resolve(district, area, declared, rates)
     if not rates.enabled(zone):
-        return classified, 0, False
+        return zone, 0, False
     breakdown = calculate_weight_shipping(zone, total_weight_grams, rates)
     return zone, breakdown.total_fee, True
 
@@ -418,7 +441,6 @@ def breakdown_for(
     total_weight_grams: int = 0,
 ) -> tuple[str, ShippingBreakdown, bool]:
     """Zone, full weight shipping breakdown, and whether that zone is still offered."""
-    classified = classify(district, area, rates.suburban_places)
     zone = resolve(district, area, declared, rates)
     if not rates.enabled(zone):
         zero = ShippingBreakdown(
@@ -428,7 +450,7 @@ def breakdown_for(
             extra_steps=0,
             total_weight_grams=max(0, int(total_weight_grams)),
         )
-        return classified, zero, False
+        return zone, zero, False
     return zone, calculate_weight_shipping(zone, total_weight_grams, rates), True
 
 

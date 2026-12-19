@@ -114,8 +114,8 @@ class OrderCreate(OrderQuoteRequest):
     customer_name: str = Field(min_length=2, max_length=160)
     phone: str = Field(min_length=11, max_length=20)
     email: str = Field("", max_length=320)
-    district: str = Field(min_length=2, max_length=80)
-    area: str = Field(min_length=2, max_length=120)
+    district: str = Field("", max_length=80)
+    area: str = Field("", max_length=120)
     address: str = Field(min_length=8, max_length=500)
     notes: str = Field("", max_length=500)
     # "bangla_qr": pay advance_percent now by the admin's QR, the rest on delivery. The
