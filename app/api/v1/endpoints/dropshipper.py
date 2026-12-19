@@ -10,6 +10,7 @@ from app.core.config import settings
 from app.rate_limit import limiter
 from app.schemas.dropshipping import (
     DropshipperApplyRequest,
+    DropshipperCatalogProductDetail,
     DropshipperCatalogResponse,
     DropshipperMeResponse,
     DropshipperNidSignedUrlsRead,
@@ -133,3 +134,13 @@ async def get_dropshipper_catalog(
     return await dropshipping_service.list_catalog(
         db, q=q, category=category, page=page, page_size=page_size
     )
+
+
+@router.get("/catalog/{product_id}", response_model=DropshipperCatalogProductDetail)
+async def get_dropshipper_catalog_product(
+    product_id: str,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> DropshipperCatalogProductDetail:
+    _ = user
+    return await dropshipping_service.get_catalog_product(db, product_ref=product_id)
