@@ -73,7 +73,7 @@ async def _make_partner(
 
 
 def test_phase8_alembic_single_head_and_0147_to_0152_chain_sqlite(tmp_path: Path) -> None:
-    """Task 3: single head 0153 and full 0152 -> downgrade 0147 -> upgrade 0152 chain."""
+    """Task 3: single Alembic head and full 0152 -> downgrade 0147 -> upgrade 0152 chain."""
     from alembic.operations import Operations
     from alembic.runtime.migration import MigrationContext
 
@@ -82,7 +82,10 @@ def test_phase8_alembic_single_head_and_0147_to_0152_chain_sqlite(tmp_path: Path
     cfg.set_main_option("script_location", str(repo_root / "alembic"))
 
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0153"]
+    heads = script.get_heads()
+    assert len(heads) == 1, f"Expected a single Alembic head, got {heads}"
+    ancestors = {rev.revision for rev in script.walk_revisions(base="base", head=heads[0])}
+    assert "0152" in ancestors
     chain = [rev.revision for rev in script.iterate_revisions("0152", "0147")]
     assert chain == ["0152", "0151", "0150", "0149", "0148"]
 
@@ -123,7 +126,7 @@ def test_phase8_alembic_single_head_and_0147_to_0152_chain_sqlite(tmp_path: Path
             c["name"] for c in sa.inspect(engine).get_columns("dropshipper_topup_requests")
         }
 
-        # Re-upgrade 0148 -> 0149 -> 0150 -> 0151 -> 0152 cleanly back to head
+        # Re-upgrade 0148 -> 0149 -> 0150 -> 0151 -> 0152 cleanly
         with engine.begin() as conn:
             ctx = MigrationContext.configure(conn)
             with Operations.context(ctx):
