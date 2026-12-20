@@ -2,6 +2,10 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **CI: stop pinning Alembic single-head tests to a revision id (2026-12-20). Branch `cursor/fix-alembic-head-tests-c059` → `testing`. No migrations.**
+  - After migration `0154`, four tests still expected head `0153` and failed CI. They now assert that Alembic has exactly one head and that the revision under test is on that head's ancestry, matching the existing pattern in `tests/test_0110_migration.py` and later migration tests. Upgrade/downgrade, chain, and additive checks are unchanged. Migration files were not edited.
+  - Files touched: `tests/test_dropship_order_routing.py`, `tests/test_nid_soft_check.py`, `tests/test_qa_phase7_i18n.py`, `tests/test_qa_phase8_regression.py`, `docs/CHANGELOG.md`.
+
 - **Phase 8B: Admin Dropshipping Scheduler & Expiry Full Functional Audit & Fix (2026-12-19). Branch `feat/phase8b-admin-dropshipping-scheduler-audit` → `testing`. No migrations.**
   - **Fixed manual `Run Now` 500 `MissingGreenlet` crash on job error (`app/api/v1/endpoints/admin_scheduler.py`):** Captured `actor_id = actor.id` before calling `scheduler_service.execute_job(job_name, db=db)` so when a job handler fails and `execute_job` calls `session.rollback()`, recording the audit event no longer triggers a synchronous lazy-load on the expired `actor` ORM instance.
   - **Scheduler config read enrichment (`app/services/scheduler_service.py`, `app/schemas/scheduler.py`, `app/api/v1/endpoints/admin_scheduler.py`):** Audited all 7 registered jobs (`plan_expiry_reminders`, `admin_expiry_digest`, `pending_partner_orders`, `nightly_telegram_summary`, `wallet_ledger_reconciliation`, `premium_grace_sweep`, `custom_domain_sync`), Redis distributed locks (`skipped_lock`/`skipped_redis`), exception rollback, and expiry policy settings. Added additive human-readable `title` field (`JOB_TITLES` / `job_title()`) to `ScheduledJobConfigRead` so admin UI never renders blank/`undefined` job titles.

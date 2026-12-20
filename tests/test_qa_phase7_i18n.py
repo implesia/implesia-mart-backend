@@ -35,7 +35,10 @@ def test_0152_migration_single_head_and_upgrade_downgrade(tmp_path: Path) -> Non
     cfg = Config(str(BACKEND_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0153"]
+    heads = script.get_heads()
+    assert len(heads) == 1, f"Expected a single Alembic head, got {heads}"
+    ancestors = {r.revision for r in script.walk_revisions(base="base", head=heads[0])}
+    assert "0152" in ancestors
 
     mig = _load_0152()
     db_file = tmp_path / "mig_0152.db"
