@@ -7,8 +7,8 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.public_edge_cache import PUBLIC_EDGE_CACHE_CONTROL
 from app.services import category_service
-from app.services.public_cache import PUBLIC_CACHE_CONTROL
 from tests.test_products import _create as create_product
 
 ADMIN = "/api/v1/admin/categories"
@@ -74,7 +74,7 @@ async def test_tree_is_nested_ordered_and_sent_with_an_etag(
 ) -> None:
     response = await client.get(f"{PUBLIC}/tree")
     assert response.status_code == 200
-    assert response.headers["cache-control"] == PUBLIC_CACHE_CONTROL
+    assert response.headers["cache-control"] == PUBLIC_EDGE_CACHE_CONTROL
     etag = response.headers["etag"]
     items = response.json()["items"]
     assert [node["name"] for node in items] == ["Electronics", "Food and Grocery"]

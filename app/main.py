@@ -18,7 +18,11 @@ from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
 from app.core.media_files import MediaFiles
 from app.db.session import engine
-from app.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
+from app.middleware import (
+    PublicCatalogCacheMiddleware,
+    RequestContextMiddleware,
+    SecurityHeadersMiddleware,
+)
 from app.rate_limit import limiter
 from app.services import communication_service, storefront_revalidation
 from app.services.realtime_hub import realtime_hub
@@ -82,6 +86,8 @@ app.add_middleware(
     ],
     expose_headers=["X-Request-ID"],
 )
+# Outermost: sees CORS ``Vary: Origin`` and the finished status / Set-Cookie.
+app.add_middleware(PublicCatalogCacheMiddleware)
 
 register_exception_handlers(app)
 
