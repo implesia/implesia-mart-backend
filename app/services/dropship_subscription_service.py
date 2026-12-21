@@ -77,10 +77,11 @@ _DEFAULT_PLANS = (
         "yearly_price": 0,
         "monthly_price_tbd": False,
         "yearly_price_tbd": False,
-        "max_external_products": 5,
+        "max_external_products": 0,
         "max_monthly_offline_orders": 30,
         "max_templates": 1,
         "allow_landing_funnel": False,
+        "max_landing_pages": 0,
         "allow_incomplete_recovery": False,
         "allow_capi_and_gtm": False,
         "allow_ad_profit_analytics": False,
@@ -88,6 +89,7 @@ _DEFAULT_PLANS = (
         "allow_own_courier_api": False,
         "allow_priority_support": False,
         "hide_powered_by": False,
+        "allow_multi_page_templates": False,
         "is_public": True,
         "highlight_badge": None,
         "is_active": True,
@@ -98,24 +100,30 @@ _DEFAULT_PLANS = (
         "name": "Growth",
         "name_bn": "গ্রোথ",
         "description": (
-            "High-converting landing funnels, incomplete checkout recovery, Meta CAPI & GTM."
+            "3 storefront templates, 15 external products, 5 landing funnels, incomplete checkout "
+            "recovery, Meta Pixel/CAPI/GTM/GA4 & Ad Profit Analytics."
         ),
-        "description_bn": ("হাই-কনভার্টিং ল্যান্ডিং ফানেল, অসম্পূর্ণ চেকআউট রিকভারি, মেটা CAPI ও GTM।"),
+        "description_bn": (
+            "৩টি স্টোরফ্রন্ট টেমপ্লেট, ১৫টি এক্সটার্নাল প্রোডাক্ট, ৫টি ল্যান্ডিং ফানেল, অসম্পূর্ণ চেকআউট রিকভারি, "
+            "মেটা পিক্সেল/CAPI/GTM/GA4 ও অ্যাড প্রফিট অ্যানালিটিক্স।"
+        ),
         "monthly_price": 499,
         "yearly_price": 4990,
         "monthly_price_tbd": False,
         "yearly_price_tbd": False,
-        "max_external_products": 100,
+        "max_external_products": 15,
         "max_monthly_offline_orders": None,
-        "max_templates": None,
+        "max_templates": 3,
         "allow_landing_funnel": True,
+        "max_landing_pages": 5,
         "allow_incomplete_recovery": True,
         "allow_capi_and_gtm": True,
         "allow_ad_profit_analytics": True,
         "allow_custom_domain": False,
         "allow_own_courier_api": False,
         "allow_priority_support": False,
-        "hide_powered_by": True,
+        "hide_powered_by": False,
+        "allow_multi_page_templates": False,
         "is_public": True,
         "highlight_badge": "Popular",
         "is_active": True,
@@ -126,11 +134,12 @@ _DEFAULT_PLANS = (
         "name": "Business",
         "name_bn": "বিজনেস",
         "description": (
-            "Unlimited external products, custom domain, "
-            "and shop name & logo on invoice and parcel."
+            "All 5 storefront templates (including 2 premium multi-page), unlimited external "
+            "products & landing funnels, custom domain, and white-label footer."
         ),
         "description_bn": (
-            "আনলিমিটেড এক্সটার্নাল প্রোডাক্ট, কাস্টম ডোমেইন এবং ইনভয়েস ও পার্সেলে শপের নাম ও লোগো।"
+            "সব ৫টি স্টোরফ্রন্ট টেমপ্লেট (২টি প্রিমিয়াম মাল্টি-পেজসহ), "
+            "আনলিমিটেড এক্সটার্নাল প্রোডাক্ট ও ল্যান্ডিং ফানেল, কাস্টম ডোমেইন ও হোয়াইট-লেবেল ফুটার।"
         ),
         "monthly_price": 999,
         "yearly_price": 9990,
@@ -140,13 +149,15 @@ _DEFAULT_PLANS = (
         "max_monthly_offline_orders": None,
         "max_templates": None,
         "allow_landing_funnel": True,
+        "max_landing_pages": None,
         "allow_incomplete_recovery": True,
         "allow_capi_and_gtm": True,
         "allow_ad_profit_analytics": True,
         "allow_custom_domain": True,
-        "allow_own_courier_api": True,
+        "allow_own_courier_api": False,
         "allow_priority_support": True,
         "hide_powered_by": True,
+        "allow_multi_page_templates": True,
         "is_public": True,
         "highlight_badge": "Best value",
         "is_active": True,
@@ -221,6 +232,7 @@ def _apply_launch_free_overlay(plan_read: DropshipperPlanRead) -> DropshipperPla
             "max_monthly_offline_orders": None,
             "max_templates": None,
             "allow_landing_funnel": True,
+            "max_landing_pages": None,
             "allow_incomplete_recovery": True,
             "allow_capi_and_gtm": True,
             "allow_ad_profit_analytics": True,
@@ -228,6 +240,7 @@ def _apply_launch_free_overlay(plan_read: DropshipperPlanRead) -> DropshipperPla
             "allow_own_courier_api": True,
             "allow_priority_support": True,
             "hide_powered_by": True,
+            "allow_multi_page_templates": True,
         }
     )
 
@@ -248,6 +261,7 @@ def _to_plan_read(plan: DropshipperPlan) -> DropshipperPlanRead:
         max_monthly_offline_orders=plan.max_monthly_offline_orders,
         max_templates=plan.max_templates,
         allow_landing_funnel=plan.allow_landing_funnel,
+        max_landing_pages=getattr(plan, "max_landing_pages", None),
         allow_incomplete_recovery=plan.allow_incomplete_recovery,
         allow_capi_and_gtm=plan.allow_capi_and_gtm,
         allow_ad_profit_analytics=plan.allow_ad_profit_analytics,
@@ -706,6 +720,7 @@ class CachedStorePlanFeatures(BaseModel):
 
     plan_slug: str
     allow_landing_funnel: bool
+    max_landing_pages: int | None = None
     hide_powered_by: bool
     allow_capi_and_gtm: bool
     allow_custom_domain: bool
@@ -855,10 +870,12 @@ def _default_starter_plan_read() -> DropshipperPlanRead:
         description="",
         monthly_price=0,
         yearly_price=0,
-        max_external_products=5,
+        max_external_products=0,
         max_monthly_offline_orders=30,
+        max_templates=1,
         allow_incomplete_recovery=False,
         allow_landing_funnel=False,
+        max_landing_pages=0,
         allow_capi_and_gtm=False,
         allow_custom_domain=False,
         allow_own_courier_api=False,
@@ -1016,6 +1033,7 @@ async def get_cached_store_plan_features(
     features = CachedStorePlanFeatures(
         plan_slug=eff.plan.slug,
         allow_landing_funnel=eff.plan.allow_landing_funnel,
+        max_landing_pages=eff.plan.max_landing_pages,
         hide_powered_by=eff.plan.hide_powered_by,
         allow_capi_and_gtm=eff.plan.allow_capi_and_gtm,
         allow_custom_domain=eff.plan.allow_custom_domain,

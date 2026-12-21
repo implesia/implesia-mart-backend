@@ -178,6 +178,7 @@ class StorefrontEntitlements:
     allow_multi_page_templates: bool
     max_sections_per_page: int
     max_published_versions: int
+    max_templates: int | None = None
 
 
 async def resolve_storefront_entitlements(
@@ -194,16 +195,19 @@ async def resolve_storefront_entitlements(
         allow_multi_page_templates=bool(plan.allow_multi_page_templates or is_business),
         max_sections_per_page=max(1, int(plan.max_sections_per_page or 12)),
         max_published_versions=max(1, int(plan.max_published_versions or 10)),
+        max_templates=None if (eff.launch_free_active or is_business) else plan.max_templates,
     )
 
 
 def can_use_template(ent: StorefrontEntitlements, template: StoreTemplate) -> bool:
-    if template.tier == StoreTemplateTier.FREE.value:
-        return True
     if ent.is_launch_free_mode:
         return True
-    if template.tier == StoreTemplateTier.BUSINESS.value:
+    if template.tier == StoreTemplateTier.BUSINESS.value or template.is_multi_page:
         return ent.plan_slug == "business" or ent.allow_multi_page_templates
+    if template.tier == StoreTemplateTier.FREE.value:
+        return not (
+            ent.max_templates is not None and template.sort_order >= ent.max_templates
+        )
     return False
 
 
@@ -213,6 +217,18 @@ def assert_can_use_template(ent: StorefrontEntitlements, template: StoreTemplate
     from app.core.exceptions import PlanLimitError
 
     if not can_use_template(ent, template):
+        if template.tier == StoreTemplateTier.FREE.value and not template.is_multi_page:
+            raise PlanLimitError(
+                f"Your plan allows {ent.max_templates or 1} storefront template. "
+                "Upgrade to Growth (3 templates) or Business (all 5 templates).",
+                message_bn=(
+                    f"আপনার প্ল্যানে {ent.max_templates or 1}টি স্টোরফ্রন্ট টেমপ্লেট ব্যবহার করা যাবে। "
+                    "৩টি টেমপ্লেটের জন্য Growth অথবা সব ৫টির জন্য Business প্ল্যানে আপগ্রেড করুন।"
+                ),
+                required_plan="growth",
+                current_plan=ent.plan_slug,
+                limit=ent.max_templates,
+            )
         raise PlanLimitError(
             "This storefront template requires the Business plan. Upgrade on the Billing page.",
             message_bn="এই প্রিমিয়াম টেমপ্লেটটি ব্যবহার করতে Business প্ল্যানে আপগ্রেড করুন।",

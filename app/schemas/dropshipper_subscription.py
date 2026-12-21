@@ -26,6 +26,7 @@ class DropshipperPlanRead(BaseModel):
     max_monthly_offline_orders: int | None
     max_templates: int | None = 1
     allow_landing_funnel: bool
+    max_landing_pages: int | None = None
     allow_incomplete_recovery: bool
     allow_capi_and_gtm: bool
     allow_ad_profit_analytics: bool = False
@@ -68,6 +69,7 @@ class AdminDropshipperPlanUpdate(BaseModel):
     max_monthly_offline_orders: int | None = Field(default=None, ge=0, le=1_000_000)
     max_templates: int | None = Field(default=None, ge=1, le=100)
     allow_landing_funnel: bool | None = None
+    max_landing_pages: int | None = Field(default=None, ge=0, le=1000)
     allow_incomplete_recovery: bool | None = None
     allow_capi_and_gtm: bool | None = None
     allow_ad_profit_analytics: bool | None = None

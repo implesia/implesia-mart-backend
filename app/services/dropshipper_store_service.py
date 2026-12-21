@@ -806,21 +806,28 @@ async def update_my_store_seo_tracking(
     store = await _get_or_provision_store_row(db, user)
     data = payload.model_dump(exclude_unset=True)
 
-    wants_capi_or_gtm = bool(
-        (data.get("meta_capi_token") and str(data["meta_capi_token"]).strip())
-        or (data.get("gtm_id") and str(data["gtm_id"]).strip())
+    wants_tracking_pixels = any(
+        bool(data.get(field) and str(data[field]).strip())
+        for field in (
+            "meta_pixel_id",
+            "meta_capi_token",
+            "meta_test_event_code",
+            "gtm_id",
+            "ga4_measurement_id",
+            "tiktok_pixel_id",
+        )
     )
-    if wants_capi_or_gtm:
+    if wants_tracking_pixels:
         eff = await dropship_subscription_service.resolve_effective_plan(db, user.id)
         if not eff.plan.allow_capi_and_gtm:
             from app.core.exceptions import PlanLimitError
 
             raise PlanLimitError(
-                "Meta Conversions API (CAPI) and Google Tag Manager (GTM) require the Growth "
-                "or Business plan. Basic Meta Pixel & GA4 remain free on Starter.",
+                "Meta Pixel, Conversions API (CAPI), Google Tag Manager (GTM), GA4, and "
+                "TikTok Pixel require the Growth or Business plan.",
                 message_bn=(
-                    "Meta CAPI এবং Google Tag Manager (GTM) ব্যবহার করতে Growth বা Business প্ল্যানে "
-                    "আপগ্রেড করুন। বেসিক Meta Pixel ও GA4 Starter প্ল্যানে ফ্রি।"
+                    "Meta Pixel, CAPI, Google Tag Manager (GTM), GA4 এবং TikTok Pixel ব্যবহার করতে "
+                    "Growth বা Business প্ল্যানে আপগ্রেড করুন।"
                 ),
                 required_plan="growth",
                 current_plan=eff.plan.slug,
@@ -1218,7 +1225,10 @@ async def public_get_store(db: AsyncSession, slug: str) -> PublicStorefrontRead:
         db, store.id, store.dropshipper_id
     )
     if not plan_feats.allow_capi_and_gtm:
+        res.meta_pixel_id = None
         res.gtm_id = None
+        res.ga4_measurement_id = None
+        res.tiktok_pixel_id = None
     res.plan_features = PublicStorePlanFeatures(
         allow_landing_funnel=plan_feats.allow_landing_funnel,
         hide_powered_by=plan_feats.hide_powered_by,
@@ -1244,7 +1254,10 @@ async def preview_my_store(db: AsyncSession, user: User) -> PublicStorefrontRead
     res = _store_to_public(store)
     eff = await dropship_subscription_service.resolve_effective_plan(db, store.dropshipper_id)
     if not eff.plan.allow_capi_and_gtm:
+        res.meta_pixel_id = None
         res.gtm_id = None
+        res.ga4_measurement_id = None
+        res.tiktok_pixel_id = None
     res.plan_features = PublicStorePlanFeatures(
         allow_landing_funnel=eff.plan.allow_landing_funnel,
         hide_powered_by=eff.plan.hide_powered_by,
@@ -1268,7 +1281,10 @@ async def public_get_draft_preview(
         db, store.id, store.dropshipper_id
     )
     if not plan_feats.allow_capi_and_gtm:
+        res.meta_pixel_id = None
         res.gtm_id = None
+        res.ga4_measurement_id = None
+        res.tiktok_pixel_id = None
     res.plan_features = PublicStorePlanFeatures(
         allow_landing_funnel=plan_feats.allow_landing_funnel,
         hide_powered_by=plan_feats.hide_powered_by,
