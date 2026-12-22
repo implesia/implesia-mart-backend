@@ -48,6 +48,7 @@ Allowlisted paths: `/products`, `/products/{id}`, `/products/by-slug/{slug}`, `/
 | GET | `/health/ready` | public | checks the database and Redis |
 | GET | `/metrics` | metrics token (setting `METRICS_TOKEN`) | Prometheus metrics |
 | GET, HEAD | `/media/{folder}/{name}` | public | With R2 configured, `307` to `MEDIA_PUBLIC_BASE_URL/{folder}/{name}`. Otherwise the file on disk. Stored values stay `/media/...`. |
+| GET | `/docs`, `/redoc`, `/openapi.json` | public in `local` and `test` | Disabled (`404`) when `ENVIRONMENT` is `staging` or `production`. |
 
 ## Storefront Builder Engine (`/api/v1/dropshipper/store/builder/*`)
 
@@ -91,7 +92,7 @@ Allowlisted paths: `/products`, `/products/{id}`, `/products/by-slug/{slug}`, `/
 | Method | Path | Access | Notes |
 | --- | --- | --- | --- |
 | GET | `/dropshipper/marketing-kit/products/{product_id}` | approved dropshipper | Returns 3 Bangla caption templates, media list, store/price warnings, custom footer, and per-product stats. |
-| GET | `/dropshipper/marketing-kit/products/{product_id}/download.zip` | approved dropshipper | Rate-limited `12/minute`. Streams disk-spooled ZIP with UTF-8 BOM `caption.txt` + clean product media (25 MB cap). |
+| GET | `/dropshipper/marketing-kit/products/{product_id}/download.zip` | approved dropshipper | Rate-limited `12/minute`. Streams disk-spooled ZIP with UTF-8 BOM `caption.txt` + clean product media (25 MB cap). Zip media is read from contained `/media/...` files or the configured public media host only. |
 | POST | `/dropshipper/marketing-kit/products/{product_id}/share` | approved dropshipper | Rate-limited `60/minute`. Records share event (`facebook`/`whatsapp`/`messenger`/`copy_caption`/`copy_link`/`web_share`) and returns updated stats (202). |
 | PATCH | `/dropshipper/marketing-kit/footer` | approved dropshipper | Saves partner's remembered `marketing_footer` (max 300 chars). |
 | GET | `/dropshipper/marketing-kit/stats` | approved dropshipper | Returns `total_shares`, `total_visits`, `total_attributed_orders`, and `most_shared` top products. |

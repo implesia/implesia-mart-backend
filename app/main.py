@@ -33,6 +33,13 @@ from app.services.ws_manager import ws_manager
 logger = get_logger(__name__)
 
 
+def openapi_docs_urls() -> tuple[str | None, str | None, str | None]:
+    """Return FastAPI docs routes. Staging and production keep them disabled."""
+    if settings.openapi_docs_enabled:
+        return "/docs", "/redoc", "/openapi.json"
+    return None, None, None
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     configure_logging()
@@ -58,13 +65,14 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         logger.info("shutdown")
 
 
+_docs_url, _redoc_url, _openapi_url = openapi_docs_urls()
 app = FastAPI(
     title=settings.project_name,
     version=__version__,
     lifespan=lifespan,
-    docs_url="/docs" if not settings.is_production else None,
-    redoc_url="/redoc" if not settings.is_production else None,
-    openapi_url="/openapi.json" if not settings.is_production else None,
+    docs_url=_docs_url,
+    redoc_url=_redoc_url,
+    openapi_url=_openapi_url,
 )
 
 app.state.limiter = limiter
