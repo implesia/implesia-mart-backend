@@ -64,6 +64,7 @@ from app.services import (
     coupon_service,
     customer_notify,
     delivery_service,
+    email_service,
     inventory_service,
     meta_capi,
     notification_service,
@@ -826,6 +827,27 @@ async def create_order(
             user_agent=user_agent,
         )
         await telegram_notify.notify_new_order(db, background, loaded)
+        email_service.schedule_order_confirmation(
+            background,
+            to_email=loaded.email or "",
+            language="bn",
+            context={
+                "order_number": loaded.number,
+                "customer_name": loaded.customer_name,
+                "items": [
+                    {
+                        "name": item.title,
+                        "quantity": item.quantity,
+                        "price": item.unit_price,
+                    }
+                    for item in loaded.items
+                ],
+                "subtotal": loaded.subtotal,
+                "delivery_charge": loaded.shipping,
+                "total": loaded.total,
+                "payment_method": loaded.payment_method,
+            },
+        )
         from app.services import push_service
 
         if push_service.is_configured():
