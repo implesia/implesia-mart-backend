@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import func, select
@@ -17,6 +18,12 @@ from app.core.exceptions import ConflictError, PlanLimitError
 from app.core.security import hash_password
 from app.models.dropshipper_hybrid import DropshipperExternalProduct
 from app.models.dropshipper_store import DropshipperStore
+from app.models.dropshipper_subscription import (
+    BillingCycle,
+    DropshipperPlan,
+    DropshipperSubscription,
+    SubscriptionStatus,
+)
 from app.models.dropshipping import DropshipperProfile, DropshipperStatus
 from app.models.order import Order, OrderOrigin, OrderSource
 from app.models.user import User, UserRole
@@ -67,14 +74,72 @@ async def _seed_partner_and_store(
         return partner.id, profile.id, store.id
 
 
+async def _grant_growth(
+    pg: async_sessionmaker[AsyncSession],
+    partner_id: uuid.UUID,
+) -> None:
+    async with pg() as db:
+        growth = await db.scalar(select(DropshipperPlan).where(DropshipperPlan.slug == "growth"))
+        assert growth is not None
+        now = datetime.now(UTC)
+        db.add(
+            DropshipperSubscription(
+                dropshipper_id=partner_id,
+                plan_id=growth.id,
+                billing_cycle=BillingCycle.MONTHLY.value,
+                status=SubscriptionStatus.ACTIVE.value,
+                current_period_start=now - timedelta(days=1),
+                current_period_end=now + timedelta(days=29),
+            )
+        )
+        await db.commit()
+
+
 async def test_a04_parallel_external_product_creates_respect_starter_cap(
     pg: async_sessionmaker[AsyncSession],
 ) -> None:
-    partner_id, _profile_id, store_id = await _seed_partner_and_store(pg, tag="a04-ext")
+    starter_id, _starter_profile_id, _starter_store_id = await _seed_partner_and_store(
+        pg, tag="a04-ext-starter"
+    )
 
-    # Seed 4 existing external products (Starter cap = 5 -> exactly 1 slot left)
+    async def attempt_starter_create(idx: int) -> str:
+        async with pg() as db:
+            user = await db.get(User, starter_id)
+            assert user is not None
+            try:
+                await dropshipper_hybrid_service.create_external_product(
+                    db,
+                    user,
+                    ExternalProductCreate(
+                        title=f"Starter Race Ext {idx}",
+                        price=500,
+                        stock=5,
+                    ),
+                )
+                return "ok"
+            except PlanLimitError as exc:
+                assert exc.code == "plan_limit"
+                assert exc.limit == 0
+                return "plan_limit"
+
+    starter_results = await asyncio.gather(*(attempt_starter_create(i) for i in range(4)))
+    assert starter_results.count("ok") == 0
+    assert starter_results.count("plan_limit") == 4
+
     async with pg() as db:
-        for i in range(4):
+        starter_total = await db.scalar(
+            select(func.count(DropshipperExternalProduct.id)).where(
+                DropshipperExternalProduct.dropshipper_id == starter_id
+            )
+        )
+    assert starter_total == 0
+
+    partner_id, _profile_id, store_id = await _seed_partner_and_store(pg, tag="a04-ext")
+    await _grant_growth(pg, partner_id)
+
+    # Seed 14 existing external products (Growth cap = 15 -> exactly 1 slot left)
+    async with pg() as db:
+        for i in range(14):
             db.add(
                 DropshipperExternalProduct(
                     dropshipper_id=partner_id,
@@ -105,6 +170,7 @@ async def test_a04_parallel_external_product_creates_respect_starter_cap(
                 return "ok"
             except PlanLimitError as exc:
                 assert exc.code == "plan_limit"
+                assert exc.limit == 15
                 return "plan_limit"
 
     results = await asyncio.gather(*(attempt_create(i) for i in range(6)))
@@ -117,7 +183,7 @@ async def test_a04_parallel_external_product_creates_respect_starter_cap(
                 DropshipperExternalProduct.dropshipper_id == partner_id
             )
         )
-    assert total == 5
+    assert total == 15
 
 
 async def test_a04_parallel_offline_orders_respect_starter_monthly_cap(

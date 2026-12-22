@@ -3,8 +3,8 @@
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
 - **Tests: align dropshipper fixtures with the 3-plan matrix (2026-12-22). Branch `fix/starter-plan-external-products-tests` → `testing`. No migrations.**
-  - Updated the 12 unit tests that still assumed Starter `max_external_products = 5` (and two builder tests that applied a second free template on Starter). Starter now expects `0` external products and 1 template; Growth fixtures cover the `15` external-product cap and 3 templates. Application enforcement was not changed.
-  - Files touched: `tests/test_dropshipping_plans.py`, `tests/test_mp06_storefront_engine.py`, `tests/test_mp10_free_templates.py`, `tests/test_qa_phase2_plan_limits.py`, `tests/test_qa_phase3_security.py`, `tests/test_qa_phase4_scale.py`, `docs/CHANGELOG.md`.
+  - Updated the 12 unit tests that still assumed Starter `max_external_products = 5` (and two builder tests that applied a second free template on Starter). Starter now expects `0` external products and 1 template; Growth fixtures cover the `15` external-product cap and 3 templates. The Postgres concurrency test now asserts Starter rejects every parallel create and Growth allows exactly one create when 14 products already exist. Application enforcement was not changed.
+  - Files touched: `tests/test_dropshipping_plans.py`, `tests/test_mp06_storefront_engine.py`, `tests/test_mp10_free_templates.py`, `tests/test_qa_phase2_plan_limits.py`, `tests/test_qa_phase3_security.py`, `tests/test_qa_phase4_scale.py`, `tests/integration/test_qa_phase2_concurrency.py`, `docs/CHANGELOG.md`.
 
 - **Phase 7: Rejection notification deep link, verified-status alignment, and delivered-order alerts (2026-12-22). Branch `feat/rejection-notification-deep-link` → `testing`. Additive migration `0156`.**
   - **Additive migration `0156_customer_notification_action_url.py` (`app/models/notification.py`):** Adds nullable `customer_notifications.action_url` (`VARCHAR(500)`). Existing rows stay `NULL`. `downgrade()` drops only that column. No user data is modified or deleted.
