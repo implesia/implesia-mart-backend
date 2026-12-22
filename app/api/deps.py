@@ -221,9 +221,9 @@ def require_module_for_method(
 def no_store(response: Response) -> None:
     """Keep private responses out of shared caches.
 
-    Admin, cart, and order routes use this. Public CMS reads under ``/home``
-    and ``/pages`` are uncached for now. A later cache is only those public
-    GETs, for 30 seconds or with an ETag. Do not put that cache on these routes.
+    Admin, cart, order, and other private routes use this. Allowlisted public
+    catalog GETs may replace it later in ``PublicCatalogCacheMiddleware`` when
+    the request is anonymous. Do not put that cache on these private routes.
     """
     response.headers["Cache-Control"] = "no-store"
 

@@ -265,7 +265,7 @@ Code: `app/services/customer_report_service.py`, `app/services/courier/`, `app/m
 
 ## Bangla QR payment
 
-- One Bangla QR image for the whole store, in `payment_settings` (slug `main`, `bangla_qr_src`). Admin uploads, replaces (old file deleted) or deletes it at `admin/site/payment`. The public `GET /site/payment` is `no-store`, so a change shows at once.
+- One Bangla QR image for the whole store, in `payment_settings` (slug `main`, `bangla_qr_src`). Admin uploads, replaces (old file deleted) or deletes it at `admin/site/payment`. An anonymous public `GET /site/payment` 200 uses the public catalog cache header (shared cache up to 60s). Admin payment routes stay `no-store`.
 - No QR set → `bangla_qr_enabled: false`, the quote has no `bangla_qr_options`, and a `bangla_qr` order is refused with 422 "Bangla QR পেমেন্ট এখন চালু নেই। ক্যাশ অন ডেলিভারি বেছে নিন।".
 - Split (server only, from the order total incl. delivery, after any coupon and after free delivery has set shipping to 0): `advance = ceil(total × percent / 100)` in whole taka, `due = total − advance` (cash on delivery). Percent must be 25, 50, 75 or 100. Example: total 1001 → 25% = 251 + 750 due. A ৳1000 order with ৳100 off and ৳70 delivery is total 970 → 25% = 243 + 727 due.
 - `bangla_qr` needs a transaction ID / sender number (`payment_reference`); COD must not send a percent or reference. COD orders store advance 0, due = total. Orders placed before migration 0091 have `due_amount` NULL and read as due = total.
@@ -388,6 +388,15 @@ Every total is a SQL aggregate. Python only turns those totals into a ratio (mar
 
 The dashboard still counts revenue, orders, customers, pending, statuses, best sellers, areas, categories, and the chart by `created_at`, and it still leaves cancelled and returned orders out of revenue. Its delivered count is the number of orders whose `delivered_at` is in the window, including one that was later returned.
 
+## Public catalog cache
+
+Code: `app/core/public_edge_cache.py`, `app/middleware.py`.
+
+- `no-store` is set per route by `no_store` in `app/api/deps.py`, not by a global default.
+- An allowlisted public catalog/storefront `GET` returns `Cache-Control: public, max-age=0, s-maxage=60, stale-while-revalidate=300` only for HTTP 200 with no `Authorization` header, no API-key header, no `Cookie`, and no `Set-Cookie`. Any other case on those paths is `no-store`.
+- `/auth`, `/cart`, `/orders`, `/admin`, `/dropshipper`, `/customer`, checkout, mutating methods, and non-200 responses stay `no-store`.
+- Public store visibility JSON stays `private, no-store`. `/api/v1/dropshipper/*` stays private.
+
 ## Categories
 
 - Categories form a tree with a maximum depth (`MAX_DEPTH`) and a database cycle guard.
@@ -402,14 +411,14 @@ Code: `app/services/site_settings_service.py`, `app/schemas/site_settings.py`.
 - Lengths, counted in characters: `seo_title` ≤ 70, `seo_description` ≤ 170, `seo_title_template` ≤ 80. A template that is set contains `%s` exactly once and no other `%` (`%s | Implesia Mart`). The storefront replaces `%s` with that page's title.
 - Empty is stored and returned as `null`. The storefront then keeps its built-in copy. The API does not invent a fallback title.
 - PATCH leaves out a field to keep it. `null` or a blank string clears it. Whitespace collapses to one space.
-- Public `GET /api/v1/site/settings` may be cached by the client for 60 seconds (`Cache-Control: public, max-age=60`). The handler still reads the database. Admin GET and PATCH are `Cache-Control: no-store`. Editor or above. A viewer is 403.
+- Public `GET /api/v1/site/settings` uses the public catalog cache header on an anonymous 200 (`Cache-Control: public, max-age=0, s-maxage=60, stale-while-revalidate=300`). The handler still reads the database (Redis may serve the JSON for 60s). Admin GET and PATCH are `Cache-Control: no-store`. Editor or above. A viewer is 403.
 
 ## CMS content
 
 - Home sections (hero, categories, featured, showcase, promo, …), about, sustainability, shipping, privacy, FAQs, contact, blogs, site header/footer/contact, and the storefront SEO settings are admin-edited and read publicly.
 - Admin href fields reject script schemes (`javascript:` and similar).
 - Home showcase rows (`gadgets` = Trending, `fashion`) are curated lists: admin `choices` and added/edited items must be published products from any category (422 "Choose a published product"; an edit may keep its current product if it was hidden later). At most 12 per row, no duplicates. Public `GET /home/showcase` returns only published pinned products.
-- Home media section (`home_media`, one row, `app/services/home/media_service.py`): `media_type` is `image`, `video` or `youtube`. Public `GET /home/media` returns null unless active with a heading and usable media (image needs `image_src` + `media_alt`, video needs an MP4/WEBM `video_src`, YouTube needs the id). `youtube_url` accepts watch / youtu.be / shorts / embed links or an id (same `youtube_id()` check as products) and is stored as the id. The button is shown only when `cta_enabled` with a label and a link that is a site path (`/…`, no `//` or `..`) or `https://`. On save only the chosen type's fields are kept (image: no video/YouTube/thumbnail; video: no image/YouTube; YouTube: no image/video) and replaced or dropped files under `/media/home-media/` are deleted. Uploads: images 5 MB (JPEG/PNG/WEBP/GIF by content), videos 50 MB (MP4/WEBM by content). Public and admin responses are `Cache-Control: no-store`.
+- Home media section (`home_media`, one row, `app/services/home/media_service.py`): `media_type` is `image`, `video` or `youtube`. Public `GET /home/media` returns null unless active with a heading and usable media (image needs `image_src` + `media_alt`, video needs an MP4/WEBM `video_src`, YouTube needs the id). `youtube_url` accepts watch / youtu.be / shorts / embed links or an id (same `youtube_id()` check as products) and is stored as the id. The button is shown only when `cta_enabled` with a label and a link that is a site path (`/…`, no `//` or `..`) or `https://`. On save only the chosen type's fields are kept (image: no video/YouTube/thumbnail; video: no image/YouTube; YouTube: no image/video) and replaced or dropped files under `/media/home-media/` are deleted. Uploads: images 5 MB (JPEG/PNG/WEBP/GIF by content), videos 50 MB (MP4/WEBM by content). An anonymous public 200 uses the public catalog cache header. Admin responses stay `Cache-Control: no-store`.
 - Blog and CMS writes name every invalid field in 422/409 errors.
 
 ## Language preference

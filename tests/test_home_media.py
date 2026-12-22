@@ -8,6 +8,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.public_edge_cache import PUBLIC_EDGE_CACHE_CONTROL
 from app.models.home.media import HomeMedia
 from tests.test_home_promo import JPEG
 from tests.test_product_media import MP4
@@ -41,7 +42,7 @@ async def test_nothing_is_shown_until_the_section_is_published(
 ) -> None:
     empty = await client.get(PUBLIC)
     assert empty.status_code == 200 and empty.json() is None
-    assert empty.headers["cache-control"] == "no-store"
+    assert empty.headers["cache-control"] == PUBLIC_EDGE_CACHE_CONTROL
     admin = await client.get(ADMIN, headers=auth_headers)
     assert admin.status_code == 200
     assert admin.json()["is_active"] is False and admin.json()["media_type"] == "image"
