@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -23,9 +24,12 @@ from app.models.audit_event import AuditAction, AuditEvent
 from app.models.dropshipper_hybrid import DropshipperExternalProduct
 from app.models.dropshipper_store import DropshipperStore, DropshipperStoreSlugRedirect
 from app.models.dropshipper_subscription import (
+    BillingCycle,
     DropshipperPlan,
     DropshipperPlanPaymentRequest,
+    DropshipperSubscription,
     PlanPaymentStatus,
+    SubscriptionStatus,
 )
 from app.models.dropshipping import (
     DropshipperProfile,
@@ -334,6 +338,23 @@ async def test_a14_per_phone_per_store_order_cap(db_session: AsyncSession) -> No
     db_session.add(ext)
     await db_session.flush()
     ext_id = ext.id
+
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    growth = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "growth")
+    )
+    assert growth is not None
+    now = datetime.now(UTC)
+    db_session.add(
+        DropshipperSubscription(
+            dropshipper_id=partner.id,
+            plan_id=growth.id,
+            billing_cycle=BillingCycle.MONTHLY.value,
+            status=SubscriptionStatus.ACTIVE.value,
+            current_period_start=now - timedelta(days=1),
+            current_period_end=now + timedelta(days=29),
+        )
+    )
     await db_session.commit()
 
     # 3 orders from the same phone succeed; 4th returns 429 phone_order_rate_limited

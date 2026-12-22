@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -18,9 +19,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import UnprocessableError
 from app.core.security import hash_password
 from app.models.dropshipper_store import DropshipperStore
+from app.models.dropshipper_subscription import (
+    BillingCycle,
+    DropshipperPlan,
+    DropshipperSubscription,
+    SubscriptionStatus,
+)
 from app.models.dropshipping import DropshipperProfile, DropshipperStatus, DropshipperTier
 from app.models.storefront_engine import StoreTemplate, StoreTemplateTier, StoreVersion
 from app.models.user import User, UserRole
+from app.services import dropship_subscription_service
 from app.services.storefront_section_registry import (
     sanitize_rich_text_html,
     validate_link_value,
@@ -194,7 +202,8 @@ async def test_builder_lifecycle_entitlements_and_public_legacy_fallback(
     client: AsyncClient,
     db_session: AsyncSession,
 ) -> None:
-    _user, email, store = await _seed_partner_and_store(db_session, is_published=True)
+    user, email, store = await _seed_partner_and_store(db_session, is_published=True)
+    user_id = user.id
     headers = await _login_partner(client, email)
 
     # 1. Before any version exists, public store returns published_version=None (legacy fallback)
@@ -281,7 +290,30 @@ async def test_builder_lifecycle_entitlements_and_public_legacy_fallback(
     saved_sections = save_res.json()["pages"][0]["sections"]
     assert "<script" not in saved_sections[1]["settings"]["html"]
 
-    # 4. Apply free template preserves matching hero title content
+    # 4. Starter unlocks 1 template; flash_deal requires Growth. Then apply it.
+    starter_flash = await client.post(
+        "/api/v1/dropshipper/store/builder/apply-template",
+        json={"template_key": "flash_deal"},
+        headers=headers,
+    )
+    assert starter_flash.status_code == 403
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    growth = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "growth")
+    )
+    assert growth is not None
+    now = datetime.now(UTC)
+    db_session.add(
+        DropshipperSubscription(
+            dropshipper_id=user_id,
+            plan_id=growth.id,
+            billing_cycle=BillingCycle.MONTHLY.value,
+            status=SubscriptionStatus.ACTIVE.value,
+            current_period_start=now - timedelta(days=1),
+            current_period_end=now + timedelta(days=29),
+        )
+    )
+    await db_session.commit()
     apply_res = await client.post(
         "/api/v1/dropshipper/store/builder/apply-template",
         json={"template_key": "flash_deal"},

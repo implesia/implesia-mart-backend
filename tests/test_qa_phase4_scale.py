@@ -323,6 +323,21 @@ async def test_a13_external_products_pagination_and_real_count(db_session: Async
         slug="a13-page-shop",
         email="a13-page@example.com",
     )
+    growth = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "growth")
+    )
+    assert growth is not None
+    now = datetime.now(UTC)
+    db_session.add(
+        DropshipperSubscription(
+            dropshipper_id=partner.id,
+            plan_id=growth.id,
+            billing_cycle=BillingCycle.MONTHLY.value,
+            status=SubscriptionStatus.ACTIVE.value,
+            current_period_start=now - timedelta(days=1),
+            current_period_end=now + timedelta(days=29),
+        )
+    )
     await db_session.commit()
 
     for i in range(5):
@@ -710,6 +725,21 @@ async def test_b4_public_quote_computes_server_side_price_after_price_change(
         db_session,
         slug="b4-quote-price-shop",
         email="b4-quote@example.com",
+    )
+    growth = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "growth")
+    )
+    assert growth is not None
+    now = datetime.now(UTC)
+    db_session.add(
+        DropshipperSubscription(
+            dropshipper_id=partner.id,
+            plan_id=growth.id,
+            billing_cycle=BillingCycle.MONTHLY.value,
+            status=SubscriptionStatus.ACTIVE.value,
+            current_period_start=now - timedelta(days=1),
+            current_period_end=now + timedelta(days=29),
+        )
     )
     await db_session.commit()
 
