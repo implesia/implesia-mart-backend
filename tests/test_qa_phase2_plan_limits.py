@@ -188,6 +188,36 @@ async def test_a04_a22_profile_lock_and_external_product_cap(
     db_session.add(profile)
     await db_session.commit()
 
+    # Growth allows up to 15 own external products; Starter is covered separately.
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from app.models.dropshipper_subscription import (
+        BillingCycle,
+        DropshipperPlan,
+        DropshipperSubscription,
+        SubscriptionStatus,
+    )
+
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    growth = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "growth")
+    )
+    assert growth is not None
+    now = datetime.now(UTC)
+    db_session.add(
+        DropshipperSubscription(
+            dropshipper_id=partner.id,
+            plan_id=growth.id,
+            billing_cycle=BillingCycle.MONTHLY.value,
+            status=SubscriptionStatus.ACTIVE.value,
+            current_period_start=now - timedelta(days=1),
+            current_period_end=now + timedelta(days=29),
+        )
+    )
+    await db_session.commit()
+
     lock_calls: list[object] = []
     orig_lock = dropship_subscription_service._lock_profile
 
@@ -197,23 +227,25 @@ async def test_a04_a22_profile_lock_and_external_product_cap(
 
     monkeypatch.setattr(dropship_subscription_service, "_lock_profile", spy_lock)
 
-    for idx in range(5):
+    for idx in range(15):
         await dropshipper_hybrid_service.create_external_product(
             db_session,
             partner,
             ExternalProductCreate(title=f"Ext Item {idx + 1}", price=500, stock=5),
         )
 
-    assert len(lock_calls) == 5
+    assert len(lock_calls) == 15
 
-    # 6th external product on Starter must fail
-    with pytest.raises(AppError):
+    # 16th external product on Growth must fail
+    with pytest.raises(AppError) as exc_info:
         await dropshipper_hybrid_service.create_external_product(
             db_session,
             partner,
-            ExternalProductCreate(title="Ext Item 6", price=500, stock=5),
+            ExternalProductCreate(title="Ext Item 16", price=500, stock=5),
         )
-    assert len(lock_calls) == 6
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.limit == 15
+    assert len(lock_calls) == 16
 
 
 async def test_b13_atomic_external_product_stock_decrement_prevents_oversell(
@@ -244,6 +276,35 @@ async def test_b13_atomic_external_product_stock_decrement_prevents_oversell(
         status=DropshipperStatus.APPROVED.value,
     )
     db_session.add(profile)
+    await db_session.commit()
+
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from app.models.dropshipper_subscription import (
+        BillingCycle,
+        DropshipperPlan,
+        DropshipperSubscription,
+        SubscriptionStatus,
+    )
+
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    growth = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "growth")
+    )
+    assert growth is not None
+    now = datetime.now(UTC)
+    db_session.add(
+        DropshipperSubscription(
+            dropshipper_id=partner.id,
+            plan_id=growth.id,
+            billing_cycle=BillingCycle.MONTHLY.value,
+            status=SubscriptionStatus.ACTIVE.value,
+            current_period_start=now - timedelta(days=1),
+            current_period_end=now + timedelta(days=29),
+        )
+    )
     await db_session.commit()
 
     created = await dropshipper_hybrid_service.create_external_product(
@@ -460,17 +521,17 @@ async def test_a05_read_time_gating_gtm_and_over_limit_external_products(
         )
     await db_session.commit()
 
-    # On Starter (effective plan), GTM is suppressed and only newest 5 external products are public
+    # On Starter (effective plan), GTM is suppressed and no external products are public
     pub_starter = await dropshipper_store_service.public_get_store(db_session, "a05-shop")
     assert pub_starter.gtm_id is None
     pub_products = await dropshipper_store_service.public_list_products(db_session, "a05-shop")
     ext_public = [p for p in pub_products.items if p.source_type == "external"]
-    assert len(ext_public) == 5
+    assert len(ext_public) == 0
 
-    # Dashboard still shows all 7 with 2 flagged hidden_over_plan_limit=True
+    # Dashboard still shows all 7 with every row flagged hidden_over_plan_limit=True
     dash = await dropshipper_hybrid_service.list_external_products(db_session, partner)
     assert dash.total == 7
-    assert sum(1 for item in dash.items if item.hidden_over_plan_limit) == 2
+    assert sum(1 for item in dash.items if item.hidden_over_plan_limit) == 7
 
     # Re-grant Growth -> stored GTM and all 7 products become visible again without data loss
     await dropship_subscription_service.admin_grant_subscription(
@@ -620,27 +681,19 @@ async def test_plan_limit_403_shape_across_gated_endpoints(
     assert inc_err["current_plan"] == "starter"
     assert inc_err["message_bn"]
 
-    # 2. Create 5 external products -> 6th returns 403 plan_limit with limit=5
-    for i in range(5):
-        r = await client.post(
-            "/api/v1/dropshipper/external-products",
-            headers=headers,
-            json={"title": f"Limit Item {i + 1}", "price": 450, "stock": 3},
-        )
-        assert r.status_code == 201, r.text
-
-    sixth = await client.post(
+    # 2. Starter max_external_products = 0 -> first create returns 403 plan_limit
+    first = await client.post(
         "/api/v1/dropshipper/external-products",
         headers=headers,
-        json={"title": "Limit Item 6", "price": 450, "stock": 3},
+        json={"title": "Limit Item 1", "price": 450, "stock": 3},
     )
-    assert sixth.status_code == 403
-    sixth_err = sixth.json()["error"]
-    assert sixth_err["code"] == "plan_limit"
-    assert sixth_err["required_plan"] == "growth"
-    assert sixth_err["current_plan"] == "starter"
-    assert sixth_err["limit"] == 5
-    assert sixth_err["message_bn"]
+    assert first.status_code == 403
+    first_err = first.json()["error"]
+    assert first_err["code"] == "plan_limit"
+    assert first_err["required_plan"] == "growth"
+    assert first_err["current_plan"] == "starter"
+    assert first_err["limit"] == 0
+    assert first_err["message_bn"]
 
 
 async def test_a05_hidden_external_product_rejected_in_public_quote_and_order_then_restored(
@@ -720,9 +773,9 @@ async def test_a05_hidden_external_product_rejected_in_public_quote_and_order_th
         db_session.add(ep)
         created_products.append(ep)
     await db_session.flush()
-    # Oldest 2 (index 0, 1) are hidden on Starter (cap=5); newest 5 (index 2..6) are visible.
+    # Starter max_external_products = 0, so every seeded external product is hidden.
     hidden_id = created_products[0].id
-    visible_id = created_products[-1].id
+    newest_id = created_products[-1].id
     profile_id = profile.id
     growth_id = growth.id
     await db_session.commit()
@@ -749,35 +802,14 @@ async def test_a05_hidden_external_product_rejected_in_public_quote_and_order_th
             db_session, "a05-order-shop", hidden_order, idempotency_key="a05-hidden-1"
         )
 
-    # Visible product still quotes & orders normally on Starter
-    visible_quote = await dropshipper_store_service.public_quote_order(
-        db_session,
-        "a05-order-shop",
-        PublicStoreOrderQuoteRequest(
-            items=[
-                PublicStoreOrderItemInput(product_id=visible_id, source_type="external", quantity=1)
-            ],
-            district="Dhaka",
-        ),
+    newest_quote = PublicStoreOrderQuoteRequest(
+        items=[PublicStoreOrderItemInput(product_id=newest_id, source_type="external", quantity=1)],
+        district="Dhaka",
     )
-    assert visible_quote.subtotal == 600
-
-    visible_created = await dropshipper_store_service.public_create_order(
-        db_session,
-        "a05-order-shop",
-        PublicStoreOrderCreateRequest(
-            items=[
-                PublicStoreOrderItemInput(product_id=visible_id, source_type="external", quantity=1)
-            ],
-            customer_name="Visible Buyer",
-            phone="01700000012",
-            district="Dhaka",
-            area="Mirpur",
-            address="House 2",
-        ),
-        idempotency_key="a05-visible-1",
-    )
-    assert visible_created.order_number
+    with pytest.raises(UnprocessableError, match="not available"):
+        await dropshipper_store_service.public_quote_order(
+            db_session, "a05-order-shop", newest_quote
+        )
 
     # Re-upgrade to Growth -> previously hidden product can now be quoted and ordered
     await db_session.refresh(superadmin)
@@ -793,6 +825,10 @@ async def test_a05_hidden_external_product_rejected_in_public_quote_and_order_th
         db_session, "a05-order-shop", hidden_quote
     )
     assert restored_quote.subtotal == 600
+    restored_newest = await dropshipper_store_service.public_quote_order(
+        db_session, "a05-order-shop", newest_quote
+    )
+    assert restored_newest.subtotal == 600
     restored_order = await dropshipper_store_service.public_create_order(
         db_session, "a05-order-shop", hidden_order, idempotency_key="a05-restored-1"
     )
@@ -803,10 +839,18 @@ async def test_b13_multi_item_external_order_rolls_back_earlier_stock_decrement(
     client,
     db_session: AsyncSession,
 ) -> None:
+    from datetime import timedelta
+
     from sqlalchemy import select
 
     from app.models.dropshipper_hybrid import DropshipperExternalProduct
     from app.models.dropshipper_store import DropshipperStore
+    from app.models.dropshipper_subscription import (
+        BillingCycle,
+        DropshipperPlan,
+        DropshipperSubscription,
+        SubscriptionStatus,
+    )
     from app.models.dropshipping import DropshipperProfile, DropshipperStatus
 
     partner = User(
@@ -859,6 +903,23 @@ async def test_b13_multi_item_external_order_rolls_back_earlier_stock_decrement(
     await db_session.flush()
     item1_id = item1.id
     item2_id = item2.id
+
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    growth = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "growth")
+    )
+    assert growth is not None
+    now = datetime.now(UTC)
+    db_session.add(
+        DropshipperSubscription(
+            dropshipper_id=partner.id,
+            plan_id=growth.id,
+            billing_cycle=BillingCycle.MONTHLY.value,
+            status=SubscriptionStatus.ACTIVE.value,
+            current_period_start=now - timedelta(days=1),
+            current_period_end=now + timedelta(days=29),
+        )
+    )
     await db_session.commit()
 
     # Exercise the real HTTP request/session dependency path (no manual db_session.rollback()).

@@ -2,6 +2,10 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Tests: align dropshipper fixtures with the 3-plan matrix (2026-12-22). Branch `fix/starter-plan-external-products-tests` → `testing`. No migrations.**
+  - Updated the 12 unit tests that still assumed Starter `max_external_products = 5` (and two builder tests that applied a second free template on Starter). Starter now expects `0` external products and 1 template; Growth fixtures cover the `15` external-product cap and 3 templates. The Postgres concurrency test now asserts Starter rejects every parallel create and Growth allows exactly one create when 14 products already exist. Application enforcement was not changed.
+  - Files touched: `tests/test_dropshipping_plans.py`, `tests/test_mp06_storefront_engine.py`, `tests/test_mp10_free_templates.py`, `tests/test_qa_phase2_plan_limits.py`, `tests/test_qa_phase3_security.py`, `tests/test_qa_phase4_scale.py`, `tests/integration/test_qa_phase2_concurrency.py`, `docs/CHANGELOG.md`.
+
 - **Safe edge caching for anonymous public catalog/storefront GETs (2026-12-21). Branch `cursor/public-catalog-edge-cache-a359` → `testing`. No migrations.**
   - `Cache-Control: no-store` was never global middleware. Private routes set it with the `no_store` dependency in `app/api/deps.py`. Public `GET /api/v1/products` used that dependency, so live catalog reads were uncached (`cf-cache-status: DYNAMIC`).
   - Added `PublicCatalogCacheMiddleware` (`app/middleware.py`, `app/core/public_edge_cache.py`). An allowlisted public GET returns `Cache-Control: public, max-age=0, s-maxage=60, stale-while-revalidate=300` only when the status is 200, the request has no `Authorization` / API-key header and no `Cookie`, and the response has no `Set-Cookie`. Otherwise those routes stay `no-store`. Auth, cart, orders, admin, dropshipper dashboard, customer, mutating methods, and non-200 responses stay `no-store`.
