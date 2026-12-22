@@ -2,6 +2,13 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Security audit hardening: marketing-kit media fetch and docs gating (2026-12-22). Branch `cursor/security-audit-hardening-2b3e` → `testing`. No migrations.**
+  - Marketing-kit zip media reads now stay inside `MEDIA_ROOT` for `/media/...` paths and fetch remote `http(s)` URLs only when the host matches `MEDIA_PUBLIC_BASE_URL` or the configured `S3_ENDPOINT_URL` host. Each hop resolves DNS and rejects private, loopback, link-local, multicast, unspecified, reserved, CGNAT, and cloud-metadata addresses. Redirects are followed only after the next URL passes the same host and IP checks, with a small hop cap.
+  - `/docs`, `/redoc`, and `/openapi.json` stay enabled only when `ENVIRONMENT` is `local` or `test`. They are disabled for `staging` and `production`.
+  - Tests: `tests/test_security_audit_hardening.py`.
+  - **Frontend (`implesia-mart`):** no required change.
+  - Files touched: `app/services/dropship_marketing_kit_service.py`, `app/main.py`, `app/core/config.py`, `tests/test_security_audit_hardening.py`, `docs/CHANGELOG.md`, `docs/BUSINESS_LOGIC.md`, `docs/API.md`, `docs/PROJECT_OVERVIEW.md`.
+
 - **Brevo transactional email and bilingual customer order confirmation (2026-12-22). Branch `feat/brevo-email-and-order-confirmation` → `testing`. No migrations.**
   - **Brevo HTTP API (`app/core/config.py`, `app/services/email_service.py`, `.env.example`):** Existing `SMTP_*` (including Brevo relay `smtp-relay.brevo.com:587`) stays unchanged. Optional `BREVO_API_KEY` (`SecretStr`) and `BREVO_API_URL` (default `https://api.brevo.com/v3/smtp/email`) send via `httpx.AsyncClient` with the `api-key` header and `SMTP_TIMEOUT_SECONDS` when the key is non-empty; otherwise SMTP is used when `SMTP_HOST` is set. `email_service.is_configured()` and `settings.emails_enabled` treat either transport as configured. API keys, SMTP passwords, and raw auth links are never logged.
   - **Order confirmation (`order_confirmation`):** Bilingual `bn`/`en` template includes order number, customer name, items (name, qty, price), subtotal, delivery charge, total (BDT), payment method, and `{ADMIN_BASE_URL}/order-status?number={order_number}` when `ADMIN_BASE_URL` is set. After a newly committed public `POST /api/v1/orders`, `schedule_email(..., template="order_confirmation")` runs when `EMAIL_ORDER_CONFIRMATION_ENABLED` is true (default) and the customer email is valid. Scheduling or sending failure never fails checkout. Replays and later status transitions do not send customer confirmation or status emails. `EMAIL_ORDER_STATUS_UPDATES_ENABLED` defaults to false.

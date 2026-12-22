@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import re
+import socket
 import tempfile
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import unquote, urlencode, urljoin, urlsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
@@ -42,6 +44,16 @@ _BOT_UA_RE = re.compile(
     r"headlesschrome|lighthouse|pingdom|uptime)",
     re.IGNORECASE,
 )
+_MAX_MEDIA_REDIRECTS = 3
+_CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+_CLOUD_METADATA_IPS = frozenset(
+    {
+        ipaddress.ip_address("169.254.169.254"),
+        ipaddress.ip_address("169.254.170.2"),
+        ipaddress.ip_address("fd00:ec2::254"),
+    }
+)
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
 
 # ---------------------------------------------------------------------------
@@ -522,50 +534,166 @@ async def get_marketing_kit_detail(
     )
 
 
+def _safe_media_relative_path(rel: str) -> str | None:
+    """Return a contained media-root relative path, or None when the path is unsafe."""
+    text = rel.strip()
+    for _ in range(3):
+        decoded = unquote(text)
+        if decoded == text:
+            break
+        text = decoded
+    if (
+        not text
+        or text.startswith(("/", "\\"))
+        or "\\" in text
+        or ".." in text
+        or "://" in text
+        or "\x00" in text
+    ):
+        return None
+    return text.lstrip("/")
+
+
 def _read_local_media_sync(rel: str, max_bytes: int) -> bytes | None:
-    local_path = (Path(settings.media_root) / rel).resolve()
+    safe_rel = _safe_media_relative_path(rel)
+    if safe_rel is None:
+        return None
     root_resolved = Path(settings.media_root).resolve()
-    if str(local_path).startswith(str(root_resolved)) and local_path.is_file():
-        if local_path.stat().st_size > max_bytes:
-            return None
-        return local_path.read_bytes()
+    local_path = (root_resolved / safe_rel).resolve()
+    if not local_path.is_relative_to(root_resolved) or not local_path.is_file():
+        return None
+    if local_path.stat().st_size > max_bytes:
+        return None
+    return local_path.read_bytes()
+
+
+def _configured_public_media_hosts() -> frozenset[str]:
+    hosts: set[str] = set()
+    for raw in (settings.media_public_base_url, settings.s3_endpoint_url):
+        host = urlsplit(raw.strip()).hostname
+        if host:
+            hosts.add(host.rstrip(".").lower())
+    return frozenset(hosts)
+
+
+def _normalize_ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        ip = ipaddress.ip_address(value)
+    except ValueError:
+        return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+def _ip_is_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if ip in _CLOUD_METADATA_IPS:
+        return True
+    if isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT_NETWORK:
+        return True
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_unspecified
+        or ip.is_reserved
+    )
+
+
+def _resolve_host_ips_sync(host: str) -> list[str]:
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return []
+    ips: list[str] = []
+    seen: set[str] = set()
+    for info in infos:
+        addr = str(info[4][0])
+        if addr not in seen:
+            seen.add(addr)
+            ips.append(addr)
+    return ips
+
+
+async def _remote_media_url_allowed(url: str) -> bool:
+    parts = urlsplit(url)
+    if parts.scheme not in {"http", "https"} or not parts.hostname:
+        return False
+    if parts.username or parts.password:
+        return False
+    host = parts.hostname.rstrip(".").lower()
+    if host not in _configured_public_media_hosts():
+        return False
+    literal = _normalize_ip(host)
+    resolved = (
+        [host]
+        if literal is not None
+        else await asyncio.to_thread(_resolve_host_ips_sync, host)
+    )
+    if not resolved:
+        return False
+    for raw_ip in resolved:
+        ip = _normalize_ip(raw_ip)
+        if ip is None or _ip_is_blocked(ip):
+            return False
+    return True
+
+
+def _media_http_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=15.0, follow_redirects=False)
+
+
+async def _read_remote_media_bytes(url: str, max_bytes: int) -> bytes | None:
+    current = url
+    try:
+        async with _media_http_client() as client:
+            for _ in range(_MAX_MEDIA_REDIRECTS + 1):
+                if not await _remote_media_url_allowed(current):
+                    return None
+                async with client.stream("GET", current) as resp:
+                    if resp.status_code in _REDIRECT_STATUSES:
+                        location = resp.headers.get("location")
+                        if not location:
+                            return None
+                        current = urljoin(current, location)
+                        continue
+                    if resp.status_code != 200:
+                        return None
+                    cl = resp.headers.get("content-length")
+                    if cl and cl.isdigit() and int(cl) > max_bytes:
+                        return None
+                    buf = bytearray()
+                    async for chunk in resp.aiter_bytes(chunk_size=65536):
+                        buf.extend(chunk)
+                        if len(buf) > max_bytes:
+                            return None
+                    return bytes(buf)
+    except Exception:  # noqa: BLE001
+        return None
     return None
 
 
 async def _read_media_bytes_bounded(src: str, max_bytes: int) -> bytes | None:
-    """Read local MEDIA_ROOT file or fetch public R2 URL within max_bytes; returns None if > cap."""
+    """Read local MEDIA_ROOT file or fetch an allowlisted public media URL within max_bytes."""
     cleaned = src.strip()
     if cleaned.startswith("/media/"):
-        rel = cleaned.removeprefix("/media/").lstrip("/")
-        local_data = await asyncio.to_thread(_read_local_media_sync, rel, max_bytes)
+        rel = cleaned.removeprefix("/media/")
+        safe_rel = _safe_media_relative_path(rel)
+        if safe_rel is None:
+            return None
+        local_data = await asyncio.to_thread(_read_local_media_sync, safe_rel, max_bytes)
         if local_data is not None:
             return local_data
-        if settings.media_public_base_url:
-            cleaned = f"{settings.media_public_base_url.rstrip('/')}/{rel}"
+        public_base = settings.media_public_base_url.strip().rstrip("/")
+        if public_base:
+            cleaned = f"{public_base}/{safe_rel}"
         else:
             return None
 
     if not cleaned.startswith(("http://", "https://")):
         return None
-
-    try:
-        async with (
-            httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client,
-            client.stream("GET", cleaned) as resp,
-        ):
-            if resp.status_code != 200:
-                return None
-            cl = resp.headers.get("content-length")
-            if cl and cl.isdigit() and int(cl) > max_bytes:
-                return None
-            buf = bytearray()
-            async for chunk in resp.aiter_bytes(chunk_size=65536):
-                buf.extend(chunk)
-                if len(buf) > max_bytes:
-                    return None
-            return bytes(buf)
-    except Exception:  # noqa: BLE001
-        return None
+    return await _read_remote_media_bytes(cleaned, max_bytes)
 
 
 async def build_marketing_kit_zip_stream(

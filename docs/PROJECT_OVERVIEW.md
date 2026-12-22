@@ -55,7 +55,7 @@ just dev-setup            # or: docker compose up -d
 
 On the host instead: `docker compose up -d postgres redis`, `uv sync --frozen --extra dev`, `alembic upgrade head`, `python -m scripts.create_superuser`, `uvicorn app.main:app --reload --port 8001`.
 
-Interactive API docs are at `/docs` when `DEBUG=true`.
+Interactive API docs are at `/docs` when `ENVIRONMENT` is `local` or `test`. Staging and production disable `/docs`, `/redoc`, and `/openapi.json`.
 
 Tests: `pytest`, `ruff check .`, `mypy app`.
 

@@ -389,6 +389,11 @@ class Settings(BaseSettings):
         return self.environment == "production"
 
     @property
+    def openapi_docs_enabled(self) -> bool:
+        """Interactive docs stay on only in local and test environments."""
+        return self.environment in {"local", "test"}
+
+    @property
     def emails_enabled(self) -> bool:
         return bool(self.smtp_host) or bool(self.brevo_api_key.get_secret_value().strip())
 
