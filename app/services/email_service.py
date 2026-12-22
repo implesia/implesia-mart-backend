@@ -1,25 +1,32 @@
-"""Reusable async SMTP email service with bilingual (bn/en) text + HTML templates.
+"""Reusable async email service with bilingual (bn/en) text + HTML templates.
 
-Uses existing SMTP settings (Gmail SMTP + App Password). Standard Gmail accounts
-have a sending limit of ~500 emails/day (Google Workspace ~2,000/day).
+When ``BREVO_API_KEY`` is set, mail is sent through the Brevo transactional HTTP
+API. Otherwise the existing SMTP settings are used (Gmail or Brevo SMTP relay
+``smtp-relay.brevo.com:587``). Standard Gmail accounts have a sending limit of
+~500 emails/day (Google Workspace ~2,000/day).
 
 Security rules:
-- SMTP credentials and raw auth tokens/links are NEVER written to structured logs.
-- When SMTP_HOST is unset, sending is safely skipped. In ``local`` environment
-  ONLY, a console preview link may be printed for end-to-end local testing.
+- SMTP credentials, Brevo API keys, and raw auth tokens/links are NEVER written
+  to structured logs.
+- When neither ``BREVO_API_KEY`` nor ``SMTP_HOST`` is set, sending is safely
+  skipped. In ``local`` environment ONLY, a console preview link may be printed
+  for end-to-end local testing.
 - All future transactional emails (e.g. dropshipper plan reminders) register a
   renderer in ``EMAIL_TEMPLATES`` via ``register_template``.
 """
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formataddr
 from html import escape as html_escape
 from typing import Any
+from urllib.parse import quote
 
 import aiosmtplib
-from fastapi import BackgroundTasks
+import httpx
+from starlette.background import BackgroundTasks
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -312,6 +319,196 @@ def _render_plan_lifecycle(lang: str, ctx: dict[str, Any]) -> RenderedEmail:
     )
 
 
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+_PAYMENT_LABELS: dict[str, tuple[str, str]] = {
+    "cod": ("ক্যাশ অন ডেলিভারি", "Cash on Delivery"),
+    "bangla_qr": ("বাংলা কিউআর", "Bangla QR"),
+    "cash": ("নগদ", "Cash"),
+    "bkash": ("বিকাশ", "bKash"),
+    "nagad": ("নগদ (Nagad)", "Nagad"),
+    "card": ("কার্ড", "Card"),
+    "due": ("বাকি", "Due"),
+}
+
+
+def _bdt(amount: object) -> str:
+    if isinstance(amount, bool) or not isinstance(amount, int | float | str):
+        return "0 BDT"
+    try:
+        value = int(amount)
+    except (TypeError, ValueError):
+        value = 0
+    return f"{value} BDT"
+
+
+def _payment_label(method: object, lang: str) -> str:
+    key = str(method or "cod").strip().lower() or "cod"
+    bn_label, en_label = _PAYMENT_LABELS.get(key, (key, key))
+    return en_label if lang == "en" else bn_label
+
+
+def tracking_url_for(order_number: str) -> str:
+    """Customer status link when ADMIN_BASE_URL is set; otherwise empty."""
+    base = settings.admin_base_url.strip().rstrip("/")
+    number = str(order_number or "").strip()
+    if not base or not number:
+        return ""
+    return f"{base}/order-status?number={quote(number, safe='')}"
+
+
+def is_valid_customer_email(email: str | None) -> bool:
+    value = (email or "").strip()
+    return bool(value and _EMAIL.fullmatch(value))
+
+
+def _order_items(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = ctx.get("items") or []
+    if not isinstance(raw, list):
+        return []
+    items: list[dict[str, Any]] = []
+    for row in raw:
+        if not isinstance(row, dict):
+            continue
+        items.append(
+            {
+                "name": str(row.get("name") or row.get("title") or "").strip(),
+                "quantity": int(row.get("quantity") or 0),
+                "price": row.get("price", row.get("unit_price", 0)),
+            }
+        )
+    return items
+
+
+def _render_order_confirmation(lang: str, ctx: dict[str, Any]) -> RenderedEmail:
+    order_number = str(ctx.get("order_number") or "").strip()
+    name = str(ctx.get("customer_name") or "").strip()
+    items = _order_items(ctx)
+    subtotal = ctx.get("subtotal", 0)
+    delivery = ctx.get("delivery_charge", ctx.get("shipping", 0))
+    total = ctx.get("total", 0)
+    payment = _payment_label(ctx.get("payment_method"), lang)
+    track_url = str(ctx.get("tracking_url") or tracking_url_for(order_number)).strip()
+    safe_name = html_escape(name)
+    safe_number = html_escape(order_number)
+    safe_payment = html_escape(payment)
+    safe_url = html_escape(track_url, quote=True)
+
+    item_text_lines: list[str] = []
+    item_html_rows: list[str] = []
+    for item in items:
+        item_name = item["name"]
+        qty = item["quantity"]
+        price = _bdt(item["price"])
+        item_text_lines.append(f"- {item_name} × {qty} — {price}")
+        cell = "padding:6px 0;border-bottom:1px solid #e2e8f0;"
+        item_html_rows.append(
+            "<tr>"
+            f'<td style="{cell}">{html_escape(item_name)}</td>'
+            f'<td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;'
+            f'text-align:center;">{qty}</td>'
+            f'<td style="{cell}text-align:right;">{html_escape(price)}</td>'
+            "</tr>"
+        )
+    items_text = "\n".join(item_text_lines) if item_text_lines else "-"
+    items_html = (
+        '<table style="width:100%;border-collapse:collapse;font-size:14px;margin:12px 0 16px;">'
+        "<thead><tr>"
+        '<th style="text-align:left;padding:6px 0;border-bottom:1px solid #cbd5e1;">'
+        + ("Item" if lang == "en" else "পণ্য")
+        + "</th>"
+        '<th style="text-align:center;padding:6px 8px;border-bottom:1px solid #cbd5e1;">'
+        + ("Qty" if lang == "en" else "পরিমাণ")
+        + "</th>"
+        '<th style="text-align:right;padding:6px 0;border-bottom:1px solid #cbd5e1;">'
+        + ("Price" if lang == "en" else "মূল্য")
+        + "</th></tr></thead><tbody>"
+        + "".join(item_html_rows)
+        + "</tbody></table>"
+    )
+
+    if lang == "en":
+        greeting = f"Hi {name}," if name else "Hi,"
+        subject = f"Order {order_number} confirmed — Implesia Mart"
+        track_text = f"Track your order: {track_url}\n" if track_url else ""
+        text = (
+            f"{greeting}\n\n"
+            f"Thank you for your order {order_number}.\n"
+            f"Customer: {name}\n\n"
+            f"Items:\n{items_text}\n\n"
+            f"Subtotal: {_bdt(subtotal)}\n"
+            f"Delivery charge: {_bdt(delivery)}\n"
+            f"Total: {_bdt(total)}\n"
+            f"Payment method: {payment}\n"
+            f"{track_text}"
+        )
+        track_html = (
+            f'<p style="margin:24px 0;"><a href="{safe_url}" '
+            'style="display:inline-block;background:#0f172a;color:#ffffff;'
+            'text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:600;">'
+            "Track order</a></p>"
+            f'<p style="font-size:13px;color:#475569;word-break:break-all;">'
+            f"Or copy this link: {safe_url}</p>"
+            if track_url
+            else ""
+        )
+        body_html = (
+            f"<p>{html_escape(greeting)}</p>"
+            f"<p>Thank you for your order <strong>{safe_number}</strong>.</p>"
+            f"<p>Customer: {safe_name or 'Customer'}</p>"
+            f"{items_html}"
+            f"<p>Subtotal: <strong>{html_escape(_bdt(subtotal))}</strong><br>"
+            f"Delivery charge: <strong>{html_escape(_bdt(delivery))}</strong><br>"
+            f"Total: <strong>{html_escape(_bdt(total))}</strong><br>"
+            f"Payment method: <strong>{safe_payment}</strong></p>"
+            f"{track_html}"
+        )
+        footer = "Implesia Mart · Automated order confirmation."
+    else:
+        greeting = f"প্রিয় {name}," if name else "প্রিয় গ্রাহক,"
+        subject = f"অর্ডার {order_number} নিশ্চিত হয়েছে — Implesia Mart"
+        track_text = f"অর্ডার ট্র্যাক করুন: {track_url}\n" if track_url else ""
+        text = (
+            f"{greeting}\n\n"
+            f"আপনার অর্ডার {order_number} গ্রহণ করা হয়েছে।\n"
+            f"গ্রাহক: {name}\n\n"
+            f"পণ্য:\n{items_text}\n\n"
+            f"সাবটোটাল: {_bdt(subtotal)}\n"
+            f"ডেলিভারি চার্জ: {_bdt(delivery)}\n"
+            f"মোট: {_bdt(total)}\n"
+            f"পেমেন্ট পদ্ধতি: {payment}\n"
+            f"{track_text}"
+        )
+        track_html = (
+            f'<p style="margin:24px 0;"><a href="{safe_url}" '
+            'style="display:inline-block;background:#0f172a;color:#ffffff;'
+            'text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:600;">'
+            "অর্ডার ট্র্যাক করুন</a></p>"
+            f'<p style="font-size:13px;color:#475569;word-break:break-all;">'
+            f"অথবা এই লিংকটি কপি করুন: {safe_url}</p>"
+            if track_url
+            else ""
+        )
+        body_html = (
+            f"<p>{html_escape(greeting)}</p>"
+            f"<p>আপনার অর্ডার <strong>{safe_number}</strong> গ্রহণ করা হয়েছে।</p>"
+            f"<p>গ্রাহক: {safe_name or 'গ্রাহক'}</p>"
+            f"{items_html}"
+            f"<p>সাবটোটাল: <strong>{html_escape(_bdt(subtotal))}</strong><br>"
+            f"ডেলিভারি চার্জ: <strong>{html_escape(_bdt(delivery))}</strong><br>"
+            f"মোট: <strong>{html_escape(_bdt(total))}</strong><br>"
+            f"পেমেন্ট পদ্ধতি: <strong>{safe_payment}</strong></p>"
+            f"{track_html}"
+        )
+        footer = "Implesia Mart · স্বয়ংক্রিয় অর্ডার নিশ্চিতকরণ।"
+
+    return RenderedEmail(
+        subject=subject,
+        text=text,
+        html=_wrap_html(lang=lang, title=subject, body_html=body_html, footer=footer),
+    )
+
+
 register_template("password_reset", _render_password_reset)
 register_template("password_changed", _render_password_changed)
 register_template("email_verification", _render_email_verification)
@@ -319,11 +516,16 @@ register_template("plan_expiry_reminder", _render_plan_lifecycle)
 register_template("plan_expired", _render_plan_lifecycle)
 register_template("plan_grace_ending", _render_plan_lifecycle)
 register_template("order_hold_started", _render_plan_lifecycle)
+register_template("order_confirmation", _render_order_confirmation)
+
+
+def _brevo_api_key() -> str:
+    return settings.brevo_api_key.get_secret_value().strip()
 
 
 def is_configured() -> bool:
-    """True when SMTP_HOST is set so outbound email can be sent."""
-    return bool(settings.smtp_host.strip())
+    """True when a Brevo API key or SMTP_HOST is set so outbound email can be sent."""
+    return bool(_brevo_api_key()) or bool(settings.smtp_host.strip())
 
 
 def render_template(
@@ -348,6 +550,48 @@ def _build_message(to_email: str, rendered: RenderedEmail) -> EmailMessage:
     return msg
 
 
+async def _send_via_brevo(to_email: str, rendered: RenderedEmail) -> None:
+    api_key = _brevo_api_key()
+    timeout = httpx.Timeout(settings.smtp_timeout_seconds)
+    payload = {
+        "sender": {"name": settings.email_from_name, "email": settings.email_from},
+        "to": [{"email": to_email}],
+        "subject": rendered.subject,
+        "htmlContent": rendered.html,
+        "textContent": rendered.text,
+    }
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        response = await client.post(
+            settings.brevo_api_url,
+            headers={
+                "api-key": api_key,
+                "accept": "application/json",
+                "content-type": "application/json",
+            },
+            json=payload,
+        )
+        response.raise_for_status()
+
+
+async def _send_via_smtp(to_email: str, rendered: RenderedEmail) -> None:
+    msg = _build_message(to_email, rendered)
+    smtp_host = settings.smtp_host.strip()
+    smtp_user = settings.smtp_user.strip()
+    smtp_password = settings.smtp_password.get_secret_value()
+    use_tls_direct = settings.smtp_port == 465 and settings.smtp_tls
+    start_tls = settings.smtp_tls and not use_tls_direct
+    await aiosmtplib.send(
+        msg,
+        hostname=smtp_host,
+        port=settings.smtp_port,
+        username=smtp_user or None,
+        password=smtp_password or None,
+        use_tls=use_tls_direct,
+        start_tls=start_tls,
+        timeout=settings.smtp_timeout_seconds,
+    )
+
+
 async def send_email(
     *,
     to_email: str,
@@ -356,10 +600,10 @@ async def send_email(
     context: dict[str, Any] | None = None,
     dev_console_link: str | None = None,
 ) -> bool:
-    """Send a rendered bilingual email via async SMTP.
+    """Send a rendered bilingual email via Brevo HTTP API or async SMTP.
 
-    Returns True if delivered via SMTP, False if skipped or failed. Never raises
-    from background delivery and never logs SMTP credentials or raw tokens.
+    Returns True if delivered, False if skipped or failed. Never raises
+    from background delivery and never logs API keys, SMTP credentials, or raw tokens.
     """
     rendered = render_template(template, language=language, context=context)
 
@@ -373,33 +617,26 @@ async def send_email(
             print(f"[DEV EMAIL] template={template} to={to_email} link={dev_console_link}")
         return False
 
-    msg = _build_message(to_email, rendered)
+    use_brevo = bool(_brevo_api_key())
     smtp_host = settings.smtp_host.strip()
-    smtp_user = settings.smtp_user.strip()
-    smtp_password = settings.smtp_password.get_secret_value()
-    use_tls_direct = settings.smtp_port == 465 and settings.smtp_tls
-    start_tls = settings.smtp_tls and not use_tls_direct
-
     try:
-        await aiosmtplib.send(
-            msg,
-            hostname=smtp_host,
-            port=settings.smtp_port,
-            username=smtp_user or None,
-            password=smtp_password or None,
-            use_tls=use_tls_direct,
-            start_tls=start_tls,
-            timeout=settings.smtp_timeout_seconds,
-        )
+        if use_brevo:
+            await _send_via_brevo(to_email, rendered)
+        elif smtp_host:
+            await _send_via_smtp(to_email, rendered)
+        else:
+            return False
     except Exception as exc:
-        logger.error(
-            "email_send_failed",
-            template=template,
-            smtp_host=smtp_host,
-            smtp_port=settings.smtp_port,
-            recipient_domain=_recipient_domain(to_email),
-            error_type=type(exc).__name__,
-        )
+        fail_fields: dict[str, Any] = {
+            "template": template,
+            "recipient_domain": _recipient_domain(to_email),
+            "error_type": type(exc).__name__,
+            "provider": "brevo" if use_brevo else "smtp",
+        }
+        if not use_brevo:
+            fail_fields["smtp_host"] = smtp_host
+            fail_fields["smtp_port"] = settings.smtp_port
+        logger.error("email_send_failed", **fail_fields)
         return False
 
     logger.info(
@@ -407,6 +644,7 @@ async def send_email(
         template=template,
         language=_normalize_lang(language),
         recipient_domain=_recipient_domain(to_email),
+        provider="brevo" if use_brevo else "smtp",
     )
     return True
 
@@ -431,3 +669,31 @@ def schedule_email(
         context=context,
         dev_console_link=dev_console_link,
     )
+
+
+def schedule_order_confirmation(
+    background: BackgroundTasks | None,
+    *,
+    to_email: str,
+    language: str | None = None,
+    context: dict[str, Any] | None = None,
+) -> None:
+    """Queue a customer order confirmation. Never raises to the caller."""
+    try:
+        if not settings.email_order_confirmation_enabled:
+            return
+        if not is_valid_customer_email(to_email):
+            return
+        schedule_email(
+            background,
+            to_email=to_email.strip(),
+            template="order_confirmation",
+            language=language,
+            context=context,
+        )
+    except Exception as exc:
+        logger.error(
+            "order_confirmation_schedule_failed",
+            recipient_domain=_recipient_domain(to_email or ""),
+            error_type=type(exc).__name__,
+        )

@@ -141,17 +141,23 @@ class Settings(BaseSettings):
     first_superuser_password: str = "change-me-too"
 
     # Email (Gmail SMTP + App Password; ~500 emails/day limit on free Gmail).
+    # Brevo SMTP relay stays on SMTP_* (smtp-relay.brevo.com:587). When
+    # BREVO_API_KEY is set, outbound mail uses the Brevo HTTP API instead.
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""
     smtp_password: SecretStr = SecretStr("")
     smtp_tls: bool = True
     smtp_timeout_seconds: float = Field(default=10.0, ge=1.0, le=60.0)
+    brevo_api_key: SecretStr = SecretStr("")
+    brevo_api_url: str = "https://api.brevo.com/v3/smtp/email"
     email_from: str = "no-reply@implesia.com"
     email_from_name: str = "Implesia Mart"
     password_reset_token_ttl_minutes: int = Field(default=30, ge=5, le=120)
     email_verification_token_ttl_minutes: int = Field(default=1440, ge=15, le=4320)
     order_notification_recipients: CsvList = Field(default_factory=list)
+    email_order_confirmation_enabled: bool = True
+    email_order_status_updates_enabled: bool = False
 
     # Cloudflare Turnstile. Empty outside production skips checkout verification.
     # Empty in production refuses public POST /orders. Never log the value.
@@ -384,7 +390,7 @@ class Settings(BaseSettings):
 
     @property
     def emails_enabled(self) -> bool:
-        return bool(self.smtp_host)
+        return bool(self.smtp_host) or bool(self.brevo_api_key.get_secret_value().strip())
 
     @property
     def turnstile_enabled(self) -> bool:

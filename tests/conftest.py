@@ -10,6 +10,10 @@ os.environ.update(
         "REDIS_URL": "memory://",
         "CORS_ORIGINS": "http://testserver",
         "SMTP_HOST": "",
+        "BREVO_API_KEY": "",
+        "BREVO_API_URL": "https://api.brevo.com/v3/smtp/email",
+        "EMAIL_ORDER_CONFIRMATION_ENABLED": "true",
+        "EMAIL_ORDER_STATUS_UPDATES_ENABLED": "false",
         "TURNSTILE_SECRET_KEY": "",
         # Keep the suite on the local-disk media path even if a developer
         # .env points uploads at R2.
