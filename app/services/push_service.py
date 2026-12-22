@@ -172,8 +172,9 @@ def build_push_payload(
     can_quick_reply: bool = False,
     icon: str = "/images/common/logo.png",
     badge: str = "/favicon.ico",
+    action_url: str | None = None,
 ) -> dict[str, Any]:
-    return {
+    payload: dict[str, Any] = {
         "title": title[:120],
         "body": body[:240],
         "url": url,
@@ -184,6 +185,9 @@ def build_push_payload(
         "icon": icon,
         "badge": badge,
     }
+    if action_url is not None:
+        payload["action_url"] = action_url
+    return payload
 
 
 def _deliver_single(subscription_info: dict[str, Any], payload_json: str) -> None:

@@ -651,6 +651,7 @@ async def evaluate_auto_suspend_risk(
                 message=reason[:1000],
                 language="bn",
                 is_read=False,
+                action_url="/dropshipper",
             )
         )
         await audit_service.record(

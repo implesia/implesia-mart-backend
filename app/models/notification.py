@@ -32,6 +32,7 @@ class CustomerNotification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     message: Mapped[str] = mapped_column(String(1000), nullable=False)
     is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     language: Mapped[str] = mapped_column(String(8), default="bn", nullable=False)
+    action_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     user: Mapped[User] = relationship("User", foreign_keys=[user_id], lazy="selectin")
     order: Mapped[Order | None] = relationship("Order", foreign_keys=[order_id], lazy="selectin")

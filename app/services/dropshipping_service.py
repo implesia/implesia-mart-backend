@@ -1460,10 +1460,12 @@ async def _notify_partner_status(
     title_bn: str | None = None,
     message_bn: str | None = None,
     notif_type: str = "dropshipper_status",
+    action_url: str | None = None,
 ) -> None:
     lang = await notification_service.resolve_user_language(db, user_id, fallback="bn")
     chosen_title = title_bn if lang == "bn" and title_bn else title
     chosen_message = message_bn if lang == "bn" and message_bn else message
+    stored_action_url = notification_service.clip_action_url(action_url)
     notification = CustomerNotification(
         user_id=user_id,
         order_id=None,
@@ -1472,6 +1474,7 @@ async def _notify_partner_status(
         message=chosen_message[:1000],
         language=lang,
         is_read=False,
+        action_url=stored_action_url,
     )
     db.add(notification)
     await db.commit()
@@ -1482,17 +1485,7 @@ async def _notify_partner_status(
     await realtime_hub.publish(
         channel,
         "notification.created",
-        {
-            "id": str(notification.id),
-            "order_id": None,
-            "type": notification.type,
-            "title": notification.title,
-            "message": notification.message,
-            "is_read": notification.is_read,
-            "language": notification.language,
-            "created_at": notification.created_at.isoformat(),
-            "unread_count": unread_count,
-        },
+        notification_service.notification_created_payload(notification, unread_count=unread_count),
     )
     await realtime_hub.publish(
         channel,
@@ -1502,6 +1495,7 @@ async def _notify_partner_status(
     from app.services import push_service
 
     if push_service.is_configured():
+        push_url = stored_action_url or "/dropshipper"
         push_service.schedule_push_to_users(
             None,
             [user_id],
@@ -1509,10 +1503,11 @@ async def _notify_partner_status(
             push_service.build_push_payload(
                 title=notification.title,
                 body=notification.message,
-                url="/dropshipper",
+                url=push_url,
                 tag=f"implesia-dropshipper-{notification.id}",
                 scope="customer",
                 can_quick_reply=False,
+                action_url=notification.action_url,
             ),
         )
 
@@ -1820,6 +1815,7 @@ async def admin_reject_partner(
         ),
         title_bn="ড্রপশিপার আবেদন অনুমোদিত হয়নি",
         message_bn=(f"আপনার “{profile.shop_name}” শপের আবেদন অনুমোদিত হয়নি। কারণ: {cleaned}"),
+        action_url="/dropshipper/apply",
     )
     await realtime_hub.publish(
         user_channel(user.id),
