@@ -436,6 +436,7 @@ async def notify_partner_event(
                     tag=f"implesia-dropship-{notif_type}-{order_id or user_id}",
                     scope="customer",
                     can_quick_reply=False,
+                    action_url=url,
                 ),
             )
             dispatched = True

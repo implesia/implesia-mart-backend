@@ -319,6 +319,7 @@ async def get_notification_detail(
         message=notif.message,
         is_read=notif.is_read,
         language=notif.language,
+        action_url=notif.action_url,
         created_at=notif.created_at,
         updated_at=notif.updated_at,
         order_number=order.number if order else None,

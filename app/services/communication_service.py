@@ -495,6 +495,7 @@ async def _maybe_notify_offline_customer(
             if lang == "bn"
             else "Support replied to your conversation."
         )
+        chat_action_url = notification_service.clip_action_url(f"/dashboard/messages?id={conv.id}")
         notif = CustomerNotification(
             user_id=conv.customer_id,
             order_id=conv.order_id,
@@ -503,6 +504,7 @@ async def _maybe_notify_offline_customer(
             message=preview[:1000] if preview else default_msg,
             is_read=False,
             language=lang,
+            action_url=chat_action_url,
         )
         db.add(notif)
         await db.commit()
@@ -522,15 +524,7 @@ async def _maybe_notify_offline_customer(
         await realtime_hub.publish(
             user_channel(conv.customer_id),
             "notification.created",
-            {
-                "id": str(notif.id),
-                "type": notif.type,
-                "title": notif.title,
-                "message": notif.message,
-                "order_id": str(notif.order_id) if notif.order_id else None,
-                "created_at": notif.created_at.isoformat(),
-                "unread_count": unread_notifs,
-            },
+            notification_service.notification_created_payload(notif, unread_count=unread_notifs),
         )
         await realtime_hub.publish(
             user_channel(conv.customer_id),
@@ -597,14 +591,16 @@ async def _dispatch_chat_push_and_fallback(
         and sender.id != conv.customer_id
         and push_service.is_configured()
     ):
+        chat_url = f"/dashboard/messages?id={conv.id}"
         payload = push_service.build_push_payload(
             title=f"Reply from {sender.full_name or 'Implesia Support'}",
             body=excerpt,
-            url=f"/dashboard/messages?id={conv.id}",
+            url=chat_url,
             tag=f"implesia-chat-{conv.id}",
             scope="customer",
             conversation_id=str(conv.id),
             can_quick_reply=True,
+            action_url=chat_url,
         )
         push_service.schedule_push_to_users(background, [conv.customer_id], "customer", payload)
 
