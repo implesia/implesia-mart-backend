@@ -235,28 +235,21 @@ async def test_wallet_subscribe_warnings_autorenew_grace_and_soft_downgrade(
     sub_row.grace_ends_at = datetime.now(UTC) - timedelta(days=2)
     await db_session.commit()
 
-    # On Starter: 5 external products succeed, 6th is gated with 403 plan_limit
-    for i in range(5):
-        r_ext = await client.post(
-            "/api/v1/dropshipper/external-products",
-            headers=headers,
-            json={"title": f"Ext Item {i}", "price": 500, "stock": 5},
-        )
-        assert r_ext.status_code == 201, r_ext.text
-    r_ext_6 = await client.post(
+    # On Starter: own external products are disabled (max_external_products = 0)
+    r_ext = await client.post(
         "/api/v1/dropshipper/external-products",
         headers=headers,
-        json={"title": "Ext Item 6", "price": 500, "stock": 5},
+        json={"title": "Ext Item 1", "price": 500, "stock": 5},
     )
-    assert r_ext_6.status_code == 403
-    ext_err = r_ext_6.json()["error"]
+    assert r_ext.status_code == 403
+    ext_err = r_ext.json()["error"]
     assert ext_err["code"] == "plan_limit"
     assert ext_err["current_plan"] == "starter"
     assert ext_err["required_plan"] == "growth"
-    assert ext_err["limit"] == 5
+    assert ext_err["limit"] == 0
     assert ext_err["message_bn"]
 
-    # CAPI/GTM gated on Starter with 403 plan_limit, while basic Meta Pixel stays free!
+    # Tracking pixels, CAPI, and GTM are gated on Starter with 403 plan_limit
     r_capi_block = await client.patch(
         "/api/v1/dropshipper/store/seo-tracking",
         headers=headers,
@@ -268,12 +261,16 @@ async def test_wallet_subscribe_warnings_autorenew_grace_and_soft_downgrade(
     assert capi_err["current_plan"] == "starter"
     assert capi_err["required_plan"] == "growth"
     assert capi_err["message_bn"]
-    r_pixel_free = await client.patch(
+    r_pixel_block = await client.patch(
         "/api/v1/dropshipper/store/seo-tracking",
         headers=headers,
         json={"meta_pixel_id": "123456789012345"},
     )
-    assert r_pixel_free.status_code == 200
+    assert r_pixel_block.status_code == 403
+    pixel_err = r_pixel_block.json()["error"]
+    assert pixel_err["code"] == "plan_limit"
+    assert pixel_err["current_plan"] == "starter"
+    assert pixel_err["required_plan"] == "growth"
 
     # CRITICAL: Implesia Mart dropship orders & wallet withdrawals STILL WORK on Soft Downgrade!
     r_order = await client.post(

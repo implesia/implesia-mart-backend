@@ -3,15 +3,24 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password
 from app.models.dropshipper_store import DropshipperStore
+from app.models.dropshipper_subscription import (
+    BillingCycle,
+    DropshipperPlan,
+    DropshipperSubscription,
+    SubscriptionStatus,
+)
 from app.models.dropshipping import DropshipperProfile, DropshipperStatus, DropshipperTier
 from app.models.user import User, UserRole
+from app.services import dropship_subscription_service
 from app.services.storefront_section_registry import TEMPLATE_PRESETS
 from tests.conftest import TEST_PASSWORD
 
@@ -83,6 +92,7 @@ async def test_reset_defaults_requires_confirm_and_demo_preview_works(
         )
     )
     await db_session.commit()
+    user_id = user.id
 
     r_login = await client.post(
         "/api/v1/customer/auth/login",
@@ -110,6 +120,25 @@ async def test_reset_defaults_requires_confirm_and_demo_preview_works(
         json={"confirm": False, "template_key": "flash_deal"},
     )
     assert r_no_confirm.status_code == 422
+
+    # Starter unlocks 1 template; flash_deal apply/reset requires Growth
+    await dropship_subscription_service.ensure_default_plans(db_session)
+    growth = await db_session.scalar(
+        select(DropshipperPlan).where(DropshipperPlan.slug == "growth")
+    )
+    assert growth is not None
+    now = datetime.now(UTC)
+    db_session.add(
+        DropshipperSubscription(
+            dropshipper_id=user_id,
+            plan_id=growth.id,
+            billing_cycle=BillingCycle.MONTHLY.value,
+            status=SubscriptionStatus.ACTIVE.value,
+            current_period_start=now - timedelta(days=1),
+            current_period_end=now + timedelta(days=29),
+        )
+    )
+    await db_session.commit()
 
     # Reset with confirm=true deterministically applies flash_deal preset
     r_ok = await client.post(
