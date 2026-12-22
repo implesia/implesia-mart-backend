@@ -354,6 +354,7 @@ async def admin_review_return_request(
             message=notif_msg,
             language="en",
             is_read=False,
+            action_url=f"/dashboard/orders?order={order_num}"[:500],
         )
     )
     await db.commit()

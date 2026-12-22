@@ -2,6 +2,7 @@ import contextlib
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -92,6 +93,44 @@ TEMPLATES: dict[str, dict[str, dict[str, str]]] = {
 }
 
 
+def clip_action_url(value: str | None) -> str | None:
+    """Return a stored deep-link path/URL, capped at the column length."""
+    if value is None:
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    return text[:500]
+
+
+def notification_created_payload(
+    notification: CustomerNotification,
+    *,
+    unread_count: int,
+    order_number: str | None = None,
+) -> dict[str, Any]:
+    """Shared `notification.created` envelope for WebSocket fan-out."""
+    created_iso = (
+        notification.created_at.isoformat()
+        if notification.created_at is not None
+        else datetime.now(UTC).isoformat()
+    )
+    payload: dict[str, Any] = {
+        "id": str(notification.id),
+        "order_id": str(notification.order_id) if notification.order_id else None,
+        "type": notification.type,
+        "title": notification.title,
+        "message": notification.message,
+        "is_read": notification.is_read,
+        "language": notification.language,
+        "action_url": notification.action_url,
+        "created_at": created_iso,
+        "unread_count": unread_count,
+        "order_number": order_number,
+    }
+    return payload
+
+
 def known_language(value: str | None, *, fallback: str = "bn") -> str:
     """Return ``bn`` or ``en``. Anything else becomes ``fallback`` (itself ``bn`` or ``en``)."""
     if isinstance(value, str) and value.lower() in ("bn", "en"):
@@ -160,6 +199,7 @@ async def create_order_status_notification(
         tracking=tracking_text,
     )
 
+    action_url = clip_action_url(f"/dashboard/orders?order={order.number}")
     notification = CustomerNotification(
         user_id=user_id,
         order_id=order.id,
@@ -168,6 +208,7 @@ async def create_order_status_notification(
         message=message[:1000],
         language=lang,
         is_read=False,
+        action_url=action_url,
     )
     db.add(notification)
     await db.commit()
@@ -178,18 +219,9 @@ async def create_order_status_notification(
     await realtime_hub.publish(
         channel,
         "notification.created",
-        {
-            "id": str(notification.id),
-            "order_id": str(notification.order_id) if notification.order_id else None,
-            "order_number": order.number,
-            "type": notification.type,
-            "title": notification.title,
-            "message": notification.message,
-            "is_read": notification.is_read,
-            "language": notification.language,
-            "created_at": notification.created_at.isoformat(),
-            "unread_count": unread_count,
-        },
+        notification_created_payload(
+            notification, unread_count=unread_count, order_number=order.number
+        ),
     )
     await realtime_hub.publish(
         channel,
@@ -206,10 +238,11 @@ async def create_order_status_notification(
             push_service.build_push_payload(
                 title=notification.title,
                 body=notification.message,
-                url=f"/dashboard/orders?order={order.number}",
+                url=action_url or f"/dashboard/orders?order={order.number}",
                 tag=f"implesia-order-{order.id}",
                 scope="customer",
                 can_quick_reply=False,
+                action_url=notification.action_url,
             ),
         )
     return notification
@@ -227,6 +260,7 @@ async def create_dropshipper_notification(
     order_id: uuid.UUID | None = None,
     order_number: str | None = None,
     url: str = "/dropshipper/wallet",
+    action_url: str | None = None,
     commit: bool = False,
     send_push: bool = True,
 ) -> CustomerNotification:
@@ -234,6 +268,7 @@ async def create_dropshipper_notification(
     lang = await resolve_user_language(db, user_id, fallback="bn")
     chosen_title = title_bn if lang == "bn" and title_bn else title
     chosen_message = message_bn if lang == "bn" and message_bn else message
+    stored_action_url = clip_action_url(action_url if action_url is not None else url)
     notification = CustomerNotification(
         user_id=user_id,
         order_id=order_id,
@@ -242,6 +277,7 @@ async def create_dropshipper_notification(
         message=chosen_message[:1000],
         language=lang,
         is_read=False,
+        action_url=stored_action_url,
     )
     db.add(notification)
     if commit:
@@ -251,27 +287,13 @@ async def create_dropshipper_notification(
         await db.flush()
     unread_count = await count_unread_notifications(db, user_id)
     channel = user_channel(user_id)
-    created_iso = (
-        notification.created_at.isoformat()
-        if notification.created_at is not None
-        else datetime.now(UTC).isoformat()
-    )
     with contextlib.suppress(Exception):
         await realtime_hub.publish(
             channel,
             "notification.created",
-            {
-                "id": str(notification.id),
-                "order_id": str(notification.order_id) if notification.order_id else None,
-                "order_number": order_number,
-                "type": notification.type,
-                "title": notification.title,
-                "message": notification.message,
-                "is_read": notification.is_read,
-                "language": notification.language,
-                "created_at": created_iso,
-                "unread_count": unread_count,
-            },
+            notification_created_payload(
+                notification, unread_count=unread_count, order_number=order_number
+            ),
         )
         await realtime_hub.publish(
             channel,
@@ -289,10 +311,11 @@ async def create_dropshipper_notification(
                 push_service.build_push_payload(
                     title=notification.title,
                     body=notification.message,
-                    url=url,
+                    url=stored_action_url or url,
                     tag=f"implesia-dropship-{notification.id}",
                     scope="customer",
                     can_quick_reply=False,
+                    action_url=notification.action_url,
                 ),
             )
     return notification

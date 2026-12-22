@@ -216,6 +216,7 @@ class NotificationRead(BaseModel):
     message: str
     is_read: bool
     language: str
+    action_url: str | None = None
     created_at: datetime
     updated_at: datetime
 
