@@ -9,6 +9,7 @@ from starlette.responses import Response
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.core.public_edge_cache import apply_public_edge_cache
 from app.metrics import observe_request
 
 logger = get_logger("http")
@@ -82,4 +83,16 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         if settings.is_production:
             response.headers.setdefault("Strict-Transport-Security", HSTS_VALUE)
             response.headers.setdefault("Content-Security-Policy", FRAME_ANCESTORS_VALUE)
+        return response
+
+
+class PublicCatalogCacheMiddleware(BaseHTTPMiddleware):
+    """Apply short shared-cache headers to anonymous public catalog GETs.
+
+    Runs outside CORS so the final ``Vary`` value can keep ``Origin``.
+    """
+
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        response = await call_next(request)
+        apply_public_edge_cache(request, response)
         return response

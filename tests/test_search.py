@@ -3,6 +3,7 @@
 import pytest
 from httpx import AsyncClient
 
+from app.core.public_edge_cache import PUBLIC_EDGE_CACHE_CONTROL
 from app.models.product import ProductBadge  # noqa: F401  (keeps model import order stable)
 from app.schemas.product import PublicProductCard
 from app.schemas.search import BlogHit
@@ -258,10 +259,10 @@ async def test_invalid_parameters_use_the_error_envelope(
     assert set(response.json()["error"]) >= {"code", "message"}
 
 
-async def test_search_is_public_and_never_cached(client: AsyncClient) -> None:
+async def test_search_is_public_and_edge_cached_when_anonymous(client: AsyncClient) -> None:
     response = await client.get(SEARCH, params={"q": "lamp"})
     assert response.status_code == 200
-    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["cache-control"] == PUBLIC_EDGE_CACHE_CONTROL
 
 
 # ------------------------------------------------------------- catalog filter (`/products?q=`)

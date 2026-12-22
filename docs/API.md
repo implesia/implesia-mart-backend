@@ -19,6 +19,14 @@ Generated from the FastAPI routers (`app/api/v1/router.py` and `app/api/v1/endpo
 - `POST /admin/products` only: `{"errors": [{"field", "message", "fix"}]}` with Bengali text, status 400 / 409 / 500. See BUSINESS_LOGIC.md.
 - Admin routers mounted with `audit_admin_write` record successful writes in the audit log.
 
+## Public catalog cache
+
+Anonymous `GET` of an allowlisted catalog/storefront route returns `Cache-Control: public, max-age=0, s-maxage=60, stale-while-revalidate=300` on HTTP 200. The same URL with `Authorization`, any `Cookie`, a non-200 status, or a `Set-Cookie` response stays `Cache-Control: no-store`. `Vary` keeps CORS `Origin` and includes `Accept-Encoding`. Auth is Bearer JWT; the API sets no session cookies.
+
+Allowlisted paths: `/products`, `/products/{id}`, `/products/by-slug/{slug}`, `/products/{id}/reviews`, `/search`, `/categories/tree`, `/categories/{slug}`, `/categories/{slug}/products`, `/home/*`, `/pages/*`, `/site/header`, `/site/footer`, `/site/contact`, `/site/settings`, `/site/payment`, `/delivery`, `/public/dropshipping/plans`, `/public/dropshipping/settings`, `/public/dropshipping/catalog-preview`.
+
+`/auth`, `/cart`, `/orders`, `/admin`, `/dropshipper`, `/customer`, checkout, and every mutating method stay `no-store`. Public store visibility JSON (`GET /public/stores/{slug}`, `/routing`, `/products`, `/products/{product_slug}`, `/lp/{product_slug}`) stays `private, no-store`.
+
 ## Product endpoints in brief
 
 - `POST /admin/products` (multipart): `payload` = JSON product (`ProductCreate`), `images` files with `image_alts` JSON list, optional `quality_image` + `quality_image_alt`, `videos` files with `video_alts` JSON list, `thumbnails` files with `thumbnail_targets` JSON list (gallery item id or `video:<n>`). New files are appended after the `content.gallery` items in the payload. Returns `AdminProductRead` (201).
@@ -1509,7 +1517,7 @@ No SMS or WhatsApp gateway is called. The SSL Wireless keys in `.env.example` ar
 
 | Method | Path | Access | Request body | Response |
 | --- | --- | --- | --- | --- |
-| GET | `/api/v1/site/payment` | public (`Cache-Control: no-store`) | — | `PaymentSettingsPublic` (`bangla_qr_src` or `null`, `bangla_qr_enabled`) |
+| GET | `/api/v1/site/payment` | public (anonymous 200 uses the public catalog cache header) | — | `PaymentSettingsPublic` (`bangla_qr_src` or `null`, `bangla_qr_enabled`) |
 
 ## `site/footer`
 
@@ -1525,11 +1533,11 @@ No SMS or WhatsApp gateway is called. The SSL Wireless keys in `.env.example` ar
 
 ## `site/settings`
 
-Same `SiteSettings` object as `GET /api/v1/admin/site/settings`. `null` means the storefront keeps its built-in title, description, or title template. `Cache-Control: public, max-age=60`. The API does not cache the row itself.
+Same `SiteSettings` object as `GET /api/v1/admin/site/settings`. `null` means the storefront keeps its built-in title, description, or title template. Anonymous `GET` uses the public catalog cache header. The API does not cache the row itself.
 
 | Method | Path | Access | Request body | Response |
 | --- | --- | --- | --- | --- |
-| GET | `/api/v1/site/settings` | public (`Cache-Control: public, max-age=60`) | — | `SiteSettings` (`seo_title`, `seo_description`, `seo_title_template`; each string or `null`) |
+| GET | `/api/v1/site/settings` | public (anonymous 200 uses the public catalog cache header) | — | `SiteSettings` (`seo_title`, `seo_description`, `seo_title_template`; each string or `null`) |
 
 ## `users`
 

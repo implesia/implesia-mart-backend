@@ -14,7 +14,7 @@ Scope: `implesia-mart-backend` only. The files next to this one are part of the 
 - Escape `LIKE` wildcards. Cap `page` at `10000` and `page_size` at the resource max.
 - Public product responses omit `quantity` and `published`. Never return password hashes, tokens, or card data.
 - Errors use `{ "error": { "code", "message", "details" } }`. No stack traces.
-- Catalog and authenticated responses keep `Cache-Control: no-store`.
+- Authenticated, private, and mutating responses keep `Cache-Control: no-store`. Unauthenticated public catalog/storefront GETs on the allowlist in `app/core/public_edge_cache.py` may use `Cache-Control: public, max-age=0, s-maxage=60, stale-while-revalidate=300`. A request with `Authorization`, a Cookie, a non-200 status, or `Set-Cookie` stays `no-store`.
 - Do not log passwords, tokens, or card data. Do not commit `.env` or secrets.
 
 Also follow: `auth-session.mdc`, `authorization.mdc`, `rate-limiting.mdc`, `http-hardening.mdc`, `database-security.mdc`, `file-upload.mdc`, `commerce-security.mdc`, `audit-logging.mdc`, `secrets-and-dependencies.mdc`.
