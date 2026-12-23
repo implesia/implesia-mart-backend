@@ -1776,3 +1776,6 @@ All endpoints require an authenticated, approved dropshipper.
 | POST | `/api/v1/admin/site/header/undo-dropshipping-link` | Staff (`cms:write`, audited) | `{ restore_default?: bool }` | `HeaderAdmin` |
 | POST | `/api/v1/admin/site/footer/add-dropshipping-link` | Staff (`cms:write`, audited) | `{ label?: string }` | `FooterDropshippingLinkResult` (`added`, `already_present`, `was_default`, `section_title`, `footer`) |
 | POST | `/api/v1/admin/site/footer/undo-dropshipping-link` | Staff (`cms:write`, audited) | `{ restore_default?: bool }` | `FooterAdmin` |
+
+## Store Product Compare-At (MRP) Validation (Phase 9C)
+- `POST /api/v1/dropshipper/store/products/import` and `PATCH /api/v1/dropshipper/store/products/{store_product_id}` accept optional `compare_at_price` (nullable integer `>= 0`). When provided, `compare_at_price` must be `>= selling_price`; otherwise returns `422` (`compare_at_below_selling_price`).

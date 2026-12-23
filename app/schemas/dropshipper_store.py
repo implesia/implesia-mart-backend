@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.dropshipper_store import StoreTemplateId
 from app.schemas.dropshipper_subscription import PublicStorePlanFeatures
@@ -579,6 +579,14 @@ class DropshipperStoreProductImportItem(BaseModel):
     is_featured: bool = False
     is_active: bool = True
     sort_order: int = Field(default=0, ge=0, le=100_000)
+
+    @model_validator(mode="after")
+    def _validate_compare_at_price(self) -> DropshipperStoreProductImportItem:
+        if self.compare_at_price is not None and self.compare_at_price < self.selling_price:
+            raise ValueError(
+                "Compare-at (MRP) price must be greater than or equal to selling price"
+            )
+        return self
 
 
 class DropshipperStoreProductImportRequest(BaseModel):

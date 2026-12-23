@@ -934,6 +934,15 @@ async def list_my_store_products(
     return DropshipperStoreProductListResponse(items=items, total=len(items))
 
 
+def _validate_compare_at_price(selling_price: int, compare_at_price: int | None) -> None:
+    if compare_at_price is not None and compare_at_price < selling_price:
+        raise UnprocessableError(
+            "Compare-at (MRP) price must be greater than or equal to selling price",
+            code="compare_at_below_selling_price",
+            message_bn="মূল/MRP মূল্য বিক্রয় মূল্যের সমান বা বেশি হতে হবে।",
+        )
+
+
 async def import_my_store_products(
     db: AsyncSession,
     user: User,
@@ -959,6 +968,7 @@ async def import_my_store_products(
         if product is None:
             raise NotFoundError("Product not found")
         _validate_store_product_price(product, item.selling_price)
+        _validate_compare_at_price(item.selling_price, item.compare_at_price)
 
         existing = existing_by_pid.get(item.product_id)
         if existing is not None:
@@ -1011,13 +1021,29 @@ async def update_my_store_product(
 
     sp, product = row
     data = payload.model_dump(exclude_unset=True)
+    next_selling = (
+        int(data["selling_price"])
+        if "selling_price" in data and data["selling_price"] is not None
+        else int(sp.selling_price)
+    )
+    next_compare = data.get("compare_at_price", sp.compare_at_price)
     if "selling_price" in data and data["selling_price"] is not None:
-        _validate_store_product_price(product, int(data["selling_price"]))
-        sp.selling_price = int(data["selling_price"])
+        _validate_store_product_price(product, next_selling)
+    if (
+        ("selling_price" in data or "compare_at_price" in data)
+        and next_compare is not None
+        and next_compare < next_selling
+    ):
+        # If caller raised selling_price without sending compare_at_price, clear stale MRP
+        if "compare_at_price" not in data:
+            next_compare = None
+        else:
+            _validate_compare_at_price(next_selling, next_compare)
+    sp.selling_price = next_selling
+    if "compare_at_price" in data or next_compare is None:
+        sp.compare_at_price = next_compare
     if "custom_title" in data:
         sp.custom_title = data["custom_title"]
-    if "compare_at_price" in data:
-        sp.compare_at_price = data["compare_at_price"]
     if "is_featured" in data and data["is_featured"] is not None:
         sp.is_featured = bool(data["is_featured"])
     if "is_active" in data and data["is_active"] is not None:
