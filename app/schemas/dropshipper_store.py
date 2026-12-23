@@ -179,6 +179,8 @@ class StoreNavLinkConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     label: str = Field(min_length=1, max_length=60)
+    label_bn: str = Field(default="", max_length=60)
+    label_en: str = Field(default="", max_length=60)
     href: str = Field(min_length=1, max_length=200)
 
     @field_validator("label")
@@ -188,6 +190,11 @@ class StoreNavLinkConfig(BaseModel):
         if not cleaned:
             raise ValueError("Link label cannot be empty")
         return cleaned
+
+    @field_validator("label_bn", "label_en")
+    @classmethod
+    def _clean_optional_label(cls, value: str) -> str:
+        return clean_line(value or "", 60)
 
     @field_validator("href")
     @classmethod
@@ -229,6 +236,22 @@ class StorePagesConfig(BaseModel):
     privacy_policy: str = Field(default="", max_length=5000)
 
 
+def _sanitize_nav_link_item(item: dict[str, Any]) -> dict[str, str] | None:
+    href = str(item.get("href") or "").strip()
+    label = clean_line(str(item.get("label") or ""), 60)
+    label_bn = clean_line(str(item.get("label_bn") or ""), 60)
+    label_en = clean_line(str(item.get("label_en") or ""), 60)
+    effective_label = label or label_en or label_bn
+    if not effective_label or not is_safe_store_href(href):
+        return None
+    out: dict[str, str] = {"label": effective_label, "href": href[:200]}
+    if label_bn:
+        out["label_bn"] = label_bn
+    if label_en:
+        out["label_en"] = label_en
+    return out
+
+
 def sanitize_navbar_config_for_read(raw: dict[str, Any] | None) -> dict[str, Any] | None:
     if raw is None or not isinstance(raw, dict):
         return raw
@@ -239,10 +262,9 @@ def sanitize_navbar_config_for_read(raw: dict[str, Any] | None) -> dict[str, Any
         for item in links[:10]:
             if not isinstance(item, dict):
                 continue
-            href = str(item.get("href") or "").strip()
-            label = clean_line(str(item.get("label") or ""), 60)
-            if label and is_safe_store_href(href):
-                safe_links.append({"label": label, "href": href[:200]})
+            cleaned = _sanitize_nav_link_item(item)
+            if cleaned:
+                safe_links.append(cleaned)
         out["links"] = safe_links
     return out
 
@@ -257,10 +279,9 @@ def sanitize_footer_config_for_read(raw: dict[str, Any] | None) -> dict[str, Any
         for item in links[:10]:
             if not isinstance(item, dict):
                 continue
-            href = str(item.get("href") or "").strip()
-            label = clean_line(str(item.get("label") or ""), 60)
-            if label and is_safe_store_href(href):
-                safe_links.append({"label": label, "href": href[:200]})
+            cleaned = _sanitize_nav_link_item(item)
+            if cleaned:
+                safe_links.append(cleaned)
         out["quick_links"] = safe_links
     if isinstance(out.get("about_text"), str):
         out["about_text"] = out["about_text"][:5000]

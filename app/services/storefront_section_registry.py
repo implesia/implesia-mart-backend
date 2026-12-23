@@ -133,6 +133,9 @@ SECTION_REGISTRY: dict[str, SectionSpec] = {
         max_blocks=3,
         fields=(
             FieldSpec("text", "text", 200, default="সারা বাংলাদেশে ক্যাশ অন ডেলিভারি"),
+            FieldSpec("text_en", "text", 200, default=""),
+            FieldSpec("bg_color", "text", 20, default=""),
+            FieldSpec("text_color", "text", 20, default=""),
             FieldSpec("link", "link", default={"kind": "page_ref", "value": "/"}),
         ),
     ),
@@ -255,11 +258,17 @@ SECTION_REGISTRY: dict[str, SectionSpec] = {
         label_en="Verified Customer Reviews",
         variants=("grid", "carousel"),
         allowed_pages=("home", "about", "custom"),
-        max_blocks=0,
+        max_blocks=12,
         fields=(
             FieldSpec("title", "text", 120, default="কাস্টমারদের মতামত"),
             FieldSpec("subtitle", "text", 200, default=""),
             FieldSpec("limit", "number", default=6),
+        ),
+        block_fields=(
+            FieldSpec("reviewer_name", "text", 80, default=""),
+            FieldSpec("rating", "number", default=5),
+            FieldSpec("comment", "textarea", 600, default=""),
+            FieldSpec("image_url", "image", 500, default=""),
         ),
     ),
     "faq": SectionSpec(
