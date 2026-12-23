@@ -2,6 +2,13 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 9D: Rich Storefront Section Fields/Blocks & Bilingual Menu Labels (2026-12-23). Branch `feat/phase9d-storefront-preview-sections-i18n` → `testing`. No migrations.**
+  - **Storefront Section Registry (`app/services/storefront_section_registry.py`):** Added `text_en`, `bg_color`, and `text_color` fields on `announcement_bar`, and enabled custom customer review blocks (`max_blocks=12` with `reviewer_name`, `rating`, `comment`, `image_url`) on `real_reviews`.
+  - **Bilingual Storefront Menu Labels (`app/schemas/dropshipper_store.py`):** Added optional `label_bn` and `label_en` fields to `StoreNavLinkConfig` and preserved them in `sanitize_navbar_config_for_read` and `sanitize_footer_config_for_read`.
+  - Tests: `tests/test_phase9d_storefront_sections_nav.py`.
+  - **Frontend (`implesia-mart`):** Paired in branch `feat/phase9d-storefront-preview-sections-i18n` (Live Preview `SAMEORIGIN` framing fix, Custom Color Picker, Rich Structured Section Editors with Image Upload & Multi-Page fix, Editable BN/EN Menu Labels, working `/s/<slug>` navbar BN/EN switch).
+  - Files touched: `app/services/storefront_section_registry.py`, `app/schemas/dropshipper_store.py`, `tests/test_phase9d_storefront_sections_nav.py`, `docs/CHANGELOG.md`.
+
 - **Phase 9C: Compare-At (MRP) Price Validation on Store Products (2026-12-23). Branch `feat/phase9c-catalog-mrp-bulk-pricing-ui` → `testing`. No migrations (`compare_at_price` already present on `dropshipper_store_products`).**
   - **Compare-At (MRP) Validation (`app/schemas/dropshipper_store.py`, `app/services/dropshipper_store_service.py`):** Added strict validation ensuring `compare_at_price >= selling_price` whenever provided on `POST /api/v1/dropshipper/store/products/import` and `PATCH /api/v1/dropshipper/store/products/{id}` (returning `422 compare_at_below_selling_price` with bilingual EN/BN message). Raising `selling_price` without supplying `compare_at_price` safely clears a stale lower MRP.
   - Tests: `tests/test_phase9c_compare_at_price.py`.
