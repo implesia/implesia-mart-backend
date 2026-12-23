@@ -234,7 +234,12 @@ async def notify_admin_dropship_event(
     background: BackgroundTasks | None = None,
 ) -> None:
     """Dispatch a dropshipping admin alert across Telegram, Web Push, and Realtime."""
-    event_key = f"dropship:{event_type}:{entity_id or uuid.uuid4().hex[:8]}"
+    event_id = str(uuid.uuid4())
+    event_key = (
+        f"dropship:{event_type}:{entity_id or 'alert'}:{event_id[:8]}"
+        if event_type == "application_submitted"
+        else f"dropship:{event_type}:{entity_id or event_id[:8]}"
+    )
 
     # 1. Telegram (TELEGRAM_DROPSHIP_CHAT_IDS -> fallback TELEGRAM_CHAT_IDS)
     telegram_notify.schedule_dropship_admin_alert(
@@ -258,7 +263,7 @@ async def notify_admin_dropship_event(
                         title=title,
                         body=body,
                         url=admin_path,
-                        tag=f"implesia-ds-{event_type}-{entity_id or 'alert'}",
+                        tag=f"implesia-ds-{event_type}-{event_id[:8]}",
                         scope="admin",
                         can_quick_reply=False,
                     ),
@@ -270,6 +275,7 @@ async def notify_admin_dropship_event(
             STAFF_DROPSHIPPING_CHANNEL,
             "dropshipping.alert",
             {
+                "event_id": event_id,
                 "event_type": event_type,
                 "title": title,
                 "body": body,
@@ -278,6 +284,18 @@ async def notify_admin_dropship_event(
                 "created_at": datetime.now(UTC).isoformat(),
             },
         )
+
+
+async def publish_admin_dropshipping_badges(db: AsyncSession) -> dict[str, int]:
+    """Recompute and broadcast current pending dropshipping sidebar counts to staff."""
+    badges = await get_admin_dropshipping_badges(db)
+    with contextlib.suppress(Exception):
+        await realtime_hub.publish(
+            STAFF_DROPSHIPPING_CHANNEL,
+            "dropshipping.badges",
+            badges,
+        )
+    return badges
 
 
 # ---------------------------------------------------------------------------
