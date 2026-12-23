@@ -289,6 +289,9 @@ class DropshippingSettings(TimestampMixin, Base):
     payout_account_change_cooldown_hours: Mapped[int] = mapped_column(
         Integer, nullable=False, default=48, server_default="48"
     )
+    dropship_rto_reserve_amount: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=500, server_default="500"
+    )
 
 
 class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -437,6 +440,7 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     onboarding_store_shared_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    rto_reserve_override: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     user: Mapped[User] = relationship(foreign_keys=[user_id])
 
@@ -492,6 +496,37 @@ class DropshipperWalletTransaction(UUIDPrimaryKeyMixin, Base):
     )
 
 
+class DropshipperPayoutMethod(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Saved payout destination (bKash, Nagad, Rocket, or Bank) for a dropshipper."""
+
+    __tablename__ = "dropshipper_payout_methods"
+    __table_args__ = (
+        CheckConstraint(
+            "method IN ('bkash', 'nagad', 'rocket', 'bank')",
+            name="ck_ds_payout_methods_method_known",
+        ),
+        Index("ix_ds_payout_methods_dropshipper_id", "dropshipper_id"),
+    )
+
+    dropshipper_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    method: Mapped[str] = mapped_column(String(24), nullable=False)
+    account_name: Mapped[str] = mapped_column(
+        String(160), nullable=False, default="", server_default=""
+    )
+    account_number: Mapped[str] = mapped_column(String(64), nullable=False)
+    bank_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    branch_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    routing_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    is_default: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    is_verified: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+
+
 class DropshipperPayoutRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Withdrawal request submitted by an approved dropshipper."""
 
@@ -517,6 +552,9 @@ class DropshipperPayoutRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     dropshipper_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    payout_method_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("dropshipper_payout_methods.id", ondelete="SET NULL"), nullable=True
+    )
     amount: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(
         String(24),
@@ -531,6 +569,7 @@ class DropshipperPayoutRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     bank_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     bank_branch: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    routing_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
     transaction_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
     admin_note: Mapped[str] = mapped_column(
         String(500), nullable=False, default="", server_default=""

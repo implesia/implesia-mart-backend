@@ -19,6 +19,10 @@ from app.schemas.dropshipping import (
     DropshipperPayoutCancelRequest,
     DropshipperPayoutCreateRequest,
     DropshipperPayoutListResponse,
+    DropshipperPayoutMethodCreate,
+    DropshipperPayoutMethodListResponse,
+    DropshipperPayoutMethodRead,
+    DropshipperPayoutMethodUpdate,
     DropshipperPayoutRead,
     DropshipperTopupCreateRequest,
     DropshipperTopupListResponse,
@@ -252,3 +256,53 @@ async def list_dropshipper_topups(
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> DropshipperTopupListResponse:
     return await dropship_wallet_service.list_my_topups(db, user, page=page, page_size=page_size)
+
+
+@router.get("/payout-methods", response_model=DropshipperPayoutMethodListResponse)
+async def list_dropshipper_payout_methods(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> DropshipperPayoutMethodListResponse:
+    return await dropship_wallet_service.list_my_payout_methods(db, user)
+
+
+@router.post(
+    "/payout-methods",
+    response_model=DropshipperPayoutMethodRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_dropshipper_payout_method(
+    payload: DropshipperPayoutMethodCreate,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> DropshipperPayoutMethodRead:
+    return await dropship_wallet_service.create_my_payout_method(db, user, payload)
+
+
+@router.patch("/payout-methods/{method_id}", response_model=DropshipperPayoutMethodRead)
+async def update_dropshipper_payout_method(
+    method_id: uuid.UUID,
+    payload: DropshipperPayoutMethodUpdate,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> DropshipperPayoutMethodRead:
+    return await dropship_wallet_service.update_my_payout_method(db, user, method_id, payload)
+
+
+@router.post("/payout-methods/{method_id}/default", response_model=DropshipperPayoutMethodRead)
+async def set_default_dropshipper_payout_method(
+    method_id: uuid.UUID,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> DropshipperPayoutMethodRead:
+    return await dropship_wallet_service.set_default_payout_method(db, user, method_id)
+
+
+@router.delete("/payout-methods/{method_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_dropshipper_payout_method(
+    method_id: uuid.UUID,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> Response:
+    await dropship_wallet_service.delete_my_payout_method(db, user, method_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

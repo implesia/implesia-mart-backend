@@ -28,6 +28,7 @@ from app.models.dropshipper_subscription import (
 )
 from app.models.dropshipping import (
     DropshipperAdminNote,
+    DropshipperPayoutMethod,
     DropshipperPayoutRequest,
     DropshipperProfile,
     DropshipperStatus,
@@ -62,6 +63,8 @@ from app.schemas.admin_dropshipper_console import (
     PartnerPayoutSummaryRow,
     PartnerPerformanceListResponse,
     PartnerPerformanceRow,
+    PartnerSavedPayoutMethodRow,
+    PartnerSubscriptionPaymentRow,
     PartnerSubscriptionTabResponse,
     PartnerTopupSummaryRow,
     PartnerWalletEntryRead,
@@ -1109,24 +1112,74 @@ async def get_partner_wallet_tab(
         ).all()
     )
 
+    plan_payment_rows = (
+        await db.execute(
+            select(DropshipperPlanPaymentRequest, DropshipperPlan.name)
+            .outerjoin(DropshipperPlan, DropshipperPlan.id == DropshipperPlanPaymentRequest.plan_id)
+            .where(DropshipperPlanPaymentRequest.dropshipper_id == profile.user_id)
+            .order_by(desc(DropshipperPlanPaymentRequest.created_at))
+            .limit(limit)
+        )
+    ).all()
+
+    saved_methods = list(
+        (
+            await db.scalars(
+                select(DropshipperPayoutMethod)
+                .where(DropshipperPayoutMethod.dropshipper_id == profile.user_id)
+                .order_by(
+                    DropshipperPayoutMethod.is_default.desc(),
+                    DropshipperPayoutMethod.created_at.desc(),
+                )
+            )
+        ).all()
+    )
+
+    from app.services import dropship_wallet_service
+
+    settings_row = await db.get(DropshippingSettings, 1)
+    in_transit_count = await dropship_wallet_service.count_in_transit_dropship_orders(
+        db, profile.user_id
+    )
+    _, rto_reserve_amount, withdrawable_balance = dropship_wallet_service.compute_rto_reserve(
+        profile, settings_row, in_transit_count
+    )
+
     return PartnerWalletTabResponse(
         pending_balance=int(profile.pending_balance or 0),
         available_balance=int(profile.available_balance or 0),
         locked_withdrawal_balance=int(profile.locked_withdrawal_balance or 0),
         total_earned=int(profile.total_earned or 0),
         total_withdrawn=int(profile.total_withdrawn or 0),
+        in_transit_orders_count=in_transit_count,
+        rto_reserve_amount=rto_reserve_amount,
+        withdrawable_balance=withdrawable_balance,
         payout_method=profile.payout_method,
         payout_account_number=profile.payout_account_number,
         payout_account_name=profile.payout_account_name,
         bank_name=profile.bank_name,
         bank_branch=profile.bank_branch,
+        saved_payout_methods=[
+            PartnerSavedPayoutMethodRow(
+                id=m.id,
+                method=m.method,
+                account_name=m.account_name,
+                account_number=m.account_number,
+                bank_name=m.bank_name,
+                branch_name=m.branch_name,
+                routing_number=m.routing_number,
+                is_default=bool(m.is_default),
+                is_verified=bool(m.is_verified),
+            )
+            for m in saved_methods
+        ],
         ledger=[
             PartnerWalletEntryRead(
                 id=t.id,
                 entry_type=t.entry_type,
                 bucket=t.balance_bucket,
                 amount=int(t.amount or 0),
-                balance_after=None,
+                balance_after=t.running_balance,
                 order_number=order_numbers.get(t.order_id) if t.order_id else None,
                 note=t.note,
                 created_at=t.created_at,
@@ -1141,7 +1194,11 @@ async def get_partner_wallet_tab(
                 status=p.status,
                 payout_method=p.payout_method,
                 payout_account_number=p.payout_account_number,
+                bank_name=p.bank_name,
+                bank_branch=p.bank_branch,
+                routing_number=p.routing_number,
                 transaction_id=p.transaction_id,
+                admin_note=p.admin_note or "",
                 created_at=p.created_at,
                 processed_at=p.processed_at,
             )
@@ -1153,11 +1210,29 @@ async def get_partner_wallet_tab(
                 amount=int(tp.amount or 0),
                 status=tp.status,
                 payment_method=tp.payment_method,
+                sender_number=tp.sender_number or "",
                 transaction_id=tp.transaction_id,
+                admin_note=tp.admin_note or "",
                 created_at=tp.created_at,
                 processed_at=tp.processed_at,
             )
             for tp in topups
+        ],
+        subscription_payments=[
+            PartnerSubscriptionPaymentRow(
+                id=pp.id,
+                plan_name=plan_name or "Plan",
+                billing_cycle=pp.billing_cycle,
+                amount=int(pp.amount or 0),
+                payment_method=pp.payment_method,
+                sender_number=pp.sender_number or "",
+                transaction_id=pp.transaction_id or "",
+                status=pp.status,
+                admin_note=pp.admin_note or "",
+                created_at=pp.created_at,
+                processed_at=pp.processed_at,
+            )
+            for pp, plan_name in plan_payment_rows
         ],
         payout_account_changes=[
             PartnerAccountEventRead(
