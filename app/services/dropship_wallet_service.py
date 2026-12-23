@@ -1228,6 +1228,22 @@ async def admin_mark_payout_paid(
             "account_masked": masked_acc,
         },
     )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=payout.dropshipper_id,
+        event_type=AccountEventType.PAYOUT_PAID,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        amount=payout.amount,
+        method=payout.payout_method,
+        reference=payout.transaction_id,
+        status=PayoutRequestStatus.PAID.value,
+        reason=payout.admin_note or None,
+        metadata={"payout_id": str(payout.id), "account_masked": masked_acc},
+    )
+    await db.commit()
+    await db.refresh(payout)
+
     from app.services import dropship_notification_service
 
     await dropship_notification_service.notify_partner_event(
@@ -1248,23 +1264,9 @@ async def admin_mark_payout_paid(
         notif_type="dropshipper_payout",
         url="/dropshipper/wallet",
         is_money_event=True,
-        commit=False,
+        commit=True,
     )
-    await dropship_history_service.record_account_event(
-        db,
-        dropshipper_id=payout.dropshipper_id,
-        event_type=AccountEventType.PAYOUT_PAID,
-        actor_type=AccountEventActorType.ADMIN,
-        actor_user_id=actor.id,
-        amount=payout.amount,
-        method=payout.payout_method,
-        reference=payout.transaction_id,
-        status=PayoutRequestStatus.PAID.value,
-        reason=payout.admin_note or None,
-        metadata={"payout_id": str(payout.id), "account_masked": masked_acc},
-    )
-    await db.commit()
-    await db.refresh(payout)
+    await dropship_notification_service.publish_admin_dropshipping_badges(db)
     return _payout_to_read(payout)
 
 
@@ -1322,6 +1324,21 @@ async def admin_reject_payout(
             "reason": payout.admin_note,
         },
     )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=payout.dropshipper_id,
+        event_type=AccountEventType.PAYOUT_REJECTED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        amount=payout.amount,
+        method=payout.payout_method,
+        status=PayoutRequestStatus.REJECTED.value,
+        reason=payout.admin_note or None,
+        metadata={"payout_id": str(payout.id)},
+    )
+    await db.commit()
+    await db.refresh(payout)
+
     from app.services import dropship_notification_service
 
     await dropship_notification_service.notify_partner_event(
@@ -1342,22 +1359,9 @@ async def admin_reject_payout(
         notif_type="dropshipper_payout",
         url="/dropshipper/wallet",
         is_money_event=True,
-        commit=False,
+        commit=True,
     )
-    await dropship_history_service.record_account_event(
-        db,
-        dropshipper_id=payout.dropshipper_id,
-        event_type=AccountEventType.PAYOUT_REJECTED,
-        actor_type=AccountEventActorType.ADMIN,
-        actor_user_id=actor.id,
-        amount=payout.amount,
-        method=payout.payout_method,
-        status=PayoutRequestStatus.REJECTED.value,
-        reason=payout.admin_note or None,
-        metadata={"payout_id": str(payout.id)},
-    )
-    await db.commit()
-    await db.refresh(payout)
+    await dropship_notification_service.publish_admin_dropshipping_badges(db)
     return _payout_to_read(payout)
 
 
@@ -1469,6 +1473,22 @@ async def admin_approve_topup(
             "transaction_id": topup.transaction_id,
         },
     )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=topup.dropshipper_id,
+        event_type=AccountEventType.TOPUP_APPROVED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        amount=topup.amount,
+        method=topup.payment_method,
+        reference=topup.transaction_id,
+        status=TopupRequestStatus.APPROVED.value,
+        reason=topup.admin_note or None,
+        metadata={"topup_id": str(topup.id)},
+    )
+    await db.commit()
+    await db.refresh(topup)
+
     from app.services import dropship_notification_service
 
     await dropship_notification_service.notify_partner_event(
@@ -1489,23 +1509,9 @@ async def admin_approve_topup(
         notif_type="dropshipper_topup",
         url="/dropshipper/wallet",
         is_money_event=True,
-        commit=False,
+        commit=True,
     )
-    await dropship_history_service.record_account_event(
-        db,
-        dropshipper_id=topup.dropshipper_id,
-        event_type=AccountEventType.TOPUP_APPROVED,
-        actor_type=AccountEventActorType.ADMIN,
-        actor_user_id=actor.id,
-        amount=topup.amount,
-        method=topup.payment_method,
-        reference=topup.transaction_id,
-        status=TopupRequestStatus.APPROVED.value,
-        reason=topup.admin_note or None,
-        metadata={"topup_id": str(topup.id)},
-    )
-    await db.commit()
-    await db.refresh(topup)
+    await dropship_notification_service.publish_admin_dropshipping_badges(db)
     return _topup_to_read(topup)
 
 
@@ -1541,6 +1547,22 @@ async def admin_reject_topup(
             "reason": topup.admin_note,
         },
     )
+    await dropship_history_service.record_account_event(
+        db,
+        dropshipper_id=topup.dropshipper_id,
+        event_type=AccountEventType.TOPUP_REJECTED,
+        actor_type=AccountEventActorType.ADMIN,
+        actor_user_id=actor.id,
+        amount=topup.amount,
+        method=topup.payment_method,
+        reference=topup.transaction_id,
+        status=TopupRequestStatus.REJECTED.value,
+        reason=topup.admin_note or None,
+        metadata={"topup_id": str(topup.id)},
+    )
+    await db.commit()
+    await db.refresh(topup)
+
     from app.services import dropship_notification_service
 
     partner_profile = await db.scalar(
@@ -1558,23 +1580,9 @@ async def admin_reject_topup(
         notif_type="dropshipper_topup",
         url="/dropshipper/wallet",
         is_money_event=True,
-        commit=False,
+        commit=True,
     )
-    await dropship_history_service.record_account_event(
-        db,
-        dropshipper_id=topup.dropshipper_id,
-        event_type=AccountEventType.TOPUP_REJECTED,
-        actor_type=AccountEventActorType.ADMIN,
-        actor_user_id=actor.id,
-        amount=topup.amount,
-        method=topup.payment_method,
-        reference=topup.transaction_id,
-        status=TopupRequestStatus.REJECTED.value,
-        reason=topup.admin_note or None,
-        metadata={"topup_id": str(topup.id)},
-    )
-    await db.commit()
-    await db.refresh(topup)
+    await dropship_notification_service.publish_admin_dropshipping_badges(db)
     return _topup_to_read(topup)
 
 
