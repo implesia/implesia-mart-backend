@@ -1316,6 +1316,44 @@ async def verify_and_resolve_draft_preview_version(
     return store, pub_ver
 
 
+async def resolve_owner_draft_preview_version(
+    db: AsyncSession,
+    store: DropshipperStore,
+    user_id: uuid.UUID,
+) -> PublicStoreVersionRead:
+    """Build the owner's current draft version payload for authenticated private Live Preview."""
+    draft = await _get_or_create_draft(db, store, user_id)
+    pages = (
+        await db.scalars(
+            select(StorePage)
+            .where(StorePage.version_id == draft.id)
+            .order_by(StorePage.sort_order.asc(), StorePage.page_key.asc())
+        )
+    ).all()
+    return PublicStoreVersionRead(
+        version_number=draft.version_number,
+        template_key=draft.template_key,
+        style_tokens=draft.style_tokens or {},
+        header_config=draft.header_config or {},
+        footer_config=draft.footer_config or {},
+        menus_config=draft.menus_config or {},
+        pages=[
+            PublicStorePageRead(
+                page_key=p.page_key,
+                page_type=p.page_type,
+                path=p.path,
+                title=p.title,
+                sort_order=p.sort_order,
+                seo_config=p.seo_config or {},
+                sections=[
+                    s for s in (p.sections or []) if isinstance(s, dict) and s.get("enabled", True)
+                ],
+            )
+            for p in pages
+        ],
+    )
+
+
 class ResetTemplateDefaultsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
