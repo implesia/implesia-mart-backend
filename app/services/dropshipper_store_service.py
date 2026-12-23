@@ -1274,7 +1274,7 @@ async def _get_owner_store_for_preview(db: AsyncSession, user: User) -> Dropship
 
 async def preview_my_store(db: AsyncSession, user: User) -> PublicStorefrontRead:
     """Owner-only preview payload (works for draft stores, strictly authenticated)."""
-    from app.services import dropship_subscription_service
+    from app.services import dropship_subscription_service, storefront_engine_service
 
     store = await _get_owner_store_for_preview(db, user)
     res = _store_to_public(store)
@@ -1288,6 +1288,10 @@ async def preview_my_store(db: AsyncSession, user: User) -> PublicStorefrontRead
         allow_landing_funnel=eff.plan.allow_landing_funnel,
         hide_powered_by=eff.plan.hide_powered_by,
     )
+    draft_ver = await storefront_engine_service.resolve_owner_draft_preview_version(
+        db, store, user.id
+    )
+    res.published_version = draft_ver.model_dump()
     return res
 
 

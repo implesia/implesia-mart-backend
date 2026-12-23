@@ -1,3 +1,10 @@
+# Phase 10A — Release Blockers (`fix/phase10a-release-blockers`, 2026-12-23)
+
+- `GET /api/v1/dropshipper/store/preview` now attaches `resolve_owner_draft_preview_version` to `published_version` (authenticated owner-only), fixing the Live Preview iframe rendering legacy templates instead of current drafts.
+- Public `/api/v1/public/stores/{slug}` remains strictly on the last published version until Publish.
+- No DB migrations (Alembic head stays `0158`).
+- Cross-repo: ship with frontend `fix/phase10a-release-blockers`.
+
 # Daily Handoff & Cross-Device Sync — 2026-12-06
 
 ## Storefront page migration and admin password helper

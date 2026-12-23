@@ -2,6 +2,12 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 10A: Staging QA Release Blockers — Owner Draft Live Preview (2026-12-23). Branch `fix/phase10a-release-blockers` → `testing`. No migrations.**
+  - **Live Preview Draft Resolution (`app/services/storefront_engine_service.py`, `app/services/dropshipper_store_service.py`):** Added `resolve_owner_draft_preview_version` and populated `res.published_version` on the authenticated owner-only `GET /api/v1/dropshipper/store/preview` endpoint so the Live Preview iframe renders the partner's current draft version (all pages, sections, and tokens) immediately without publishing. Public `GET /api/v1/public/stores/{slug}` stays strictly on the last published version.
+  - Tests: `tests/test_phase10a_preview_draft.py`.
+  - **Frontend (`implesia-mart`):** Paired in branch `fix/phase10a-release-blockers` (`payout-methods` BFF allowlist + dynamic regression audit, unconditional `LivePreviewFrame` + debounced draft `postMessage` updates, header custom URL scoping + `LinkPickerSelect` fix, and unsaved-changes exit guard across Customize, Pages, and Navigation).
+  - Files touched: `app/services/storefront_engine_service.py`, `app/services/dropshipper_store_service.py`, `tests/test_phase10a_preview_draft.py`, `docs/CHANGELOG.md`, `docs/HANDOFF.md`.
+
 - **Phase 9D: Rich Storefront Section Fields/Blocks & Bilingual Menu Labels (2026-12-23). Branch `feat/phase9d-storefront-preview-sections-i18n` → `testing`. No migrations.**
   - **Storefront Section Registry (`app/services/storefront_section_registry.py`):** Added `text_en`, `bg_color`, and `text_color` fields on `announcement_bar`, and enabled custom customer review blocks (`max_blocks=12` with `reviewer_name`, `rating`, `comment`, `image_url`) on `real_reviews`.
   - **Bilingual Storefront Menu Labels (`app/schemas/dropshipper_store.py`):** Added optional `label_bn` and `label_en` fields to `StoreNavLinkConfig` and preserved them in `sanitize_navbar_config_for_read` and `sanitize_footer_config_for_read`.
