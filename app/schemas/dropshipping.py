@@ -76,6 +76,7 @@ class DropshippingSettingsRead(BaseModel):
     payout_cutoff_hour_dhaka: int = 14
     payout_holidays: str = ""
     payout_account_change_cooldown_hours: int = 48
+    dropship_rto_reserve_amount: int = 500
     updated_at: datetime
 
 
@@ -134,6 +135,7 @@ class DropshippingSettingsUpdate(BaseModel):
     payout_cutoff_hour_dhaka: int | None = Field(default=None, ge=0, le=23)
     payout_holidays: str | None = Field(default=None, max_length=500)
     payout_account_change_cooldown_hours: int | None = Field(default=None, ge=0, le=720)
+    dropship_rto_reserve_amount: int | None = Field(default=None, ge=0, le=100_000)
 
 
 class DropshippingSettingsSummary(BaseModel):
@@ -143,6 +145,7 @@ class DropshippingSettingsSummary(BaseModel):
     trusted_delivery_threshold: int
     payout_unlock_days: int
     min_withdrawal_amount: int
+    dropship_rto_reserve_amount: int = 500
     rto_charge_mode: RtoChargeMode
     rto_fixed_fee: int
     platform_fee_percent: int
@@ -768,6 +771,88 @@ class DropshipperWalletSummary(BaseModel):
     next_payout_cutoff_at: datetime | None = None
     payout_weekdays: list[str] = Field(default_factory=lambda: ["mon", "thu"])
     payout_cutoff_hour_dhaka: int = 14
+    in_transit_orders_count: int = 0
+    rto_reserve_configured: int = 500
+    rto_reserve_amount: int = 0
+    withdrawable_balance: int = 0
+
+
+class DropshipperPayoutMethodCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    method: PayoutMethod
+    account_name: str = Field(default="", max_length=160)
+    account_number: str = Field(min_length=4, max_length=64)
+    bank_name: str | None = Field(default=None, max_length=120)
+    branch_name: str | None = Field(default=None, max_length=120)
+    routing_number: str | None = Field(default=None, max_length=64)
+    is_default: bool = False
+
+    @field_validator("account_name", "account_number")
+    @classmethod
+    def _clean_required(cls, value: str) -> str:
+        return clean_line(value, 160)
+
+    @field_validator("bank_name", "branch_name", "routing_number")
+    @classmethod
+    def _clean_optional(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = clean_line(value, 120)
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def _validate_bank_fields(self) -> "DropshipperPayoutMethodCreate":
+        if self.method == PayoutMethod.BANK and not (self.bank_name or "").strip():
+            raise ValueError("Bank name is required for bank payout methods")
+        return self
+
+
+class DropshipperPayoutMethodUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    method: PayoutMethod | None = None
+    account_name: str | None = Field(default=None, max_length=160)
+    account_number: str | None = Field(default=None, min_length=4, max_length=64)
+    bank_name: str | None = Field(default=None, max_length=120)
+    branch_name: str | None = Field(default=None, max_length=120)
+    routing_number: str | None = Field(default=None, max_length=64)
+    is_default: bool | None = None
+
+    @field_validator("account_name", "account_number")
+    @classmethod
+    def _clean_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return clean_line(value, 160)
+
+    @field_validator("bank_name", "branch_name", "routing_number")
+    @classmethod
+    def _clean_opt(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = clean_line(value, 120)
+        return cleaned or None
+
+
+class DropshipperPayoutMethodRead(BaseModel):
+    id: uuid.UUID
+    dropshipper_id: uuid.UUID
+    method: PayoutMethod
+    account_name: str
+    account_number: str
+    bank_name: str | None = None
+    branch_name: str | None = None
+    routing_number: str | None = None
+    is_default: bool = False
+    is_verified: bool = True
+    created_at: datetime
+    updated_at: datetime
+
+
+class DropshipperPayoutMethodListResponse(BaseModel):
+    items: list[DropshipperPayoutMethodRead]
+    total: int
 
 
 class DropshipperWalletTransactionRead(BaseModel):
@@ -816,6 +901,7 @@ class DropshipperPayoutCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     amount: int = Field(ge=1, le=10_000_000)
+    payout_method_id: uuid.UUID | None = None
     payout_method: PayoutMethod | None = None
     payout_account_number: str | None = Field(default=None, min_length=4, max_length=64)
     payout_account_name: str | None = Field(default=None, max_length=160)
@@ -834,6 +920,7 @@ class DropshipperPayoutCancelRequest(BaseModel):
 class DropshipperPayoutRead(BaseModel):
     id: uuid.UUID
     dropshipper_id: uuid.UUID
+    payout_method_id: uuid.UUID | None = None
     amount: int
     status: PayoutRequestStatus
     payout_method: PayoutMethod
@@ -841,6 +928,7 @@ class DropshipperPayoutRead(BaseModel):
     payout_account_name: str
     bank_name: str | None
     bank_branch: str | None
+    routing_number: str | None = None
     transaction_id: str | None
     admin_note: str
     processed_at: datetime | None
@@ -854,6 +942,7 @@ class DropshipperPayoutRead(BaseModel):
 
 
 class AdminDropshipperPayoutRead(DropshipperPayoutRead):
+    profile_id: uuid.UUID | None = None
     shop_name: str
     shop_phone: str
     user_full_name: str
@@ -955,7 +1044,10 @@ class DropshipperTopupRead(BaseModel):
 
 
 class AdminDropshipperTopupRead(DropshipperTopupRead):
+    profile_id: uuid.UUID | None = None
     shop_name: str
+    shop_slug: str | None = None
+    store_slug: str | None = None
     shop_phone: str
     user_full_name: str
 

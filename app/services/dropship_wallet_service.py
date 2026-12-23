@@ -18,9 +18,11 @@ from app.core.exceptions import (
 )
 from app.models.audit_event import AuditAction
 from app.models.courier import CourierShipment
+from app.models.dropshipper_store import DropshipperStore
 from app.models.dropshipper_subscription import AccountEventActorType, AccountEventType
 from app.models.dropshipping import (
     DropshipperPayoutAccountChangeRequest,
+    DropshipperPayoutMethod,
     DropshipperPayoutRequest,
     DropshipperProfile,
     DropshipperStatus,
@@ -52,6 +54,10 @@ from app.schemas.dropshipping import (
     AdminWalletAdjustRequest,
     DropshipperPayoutCreateRequest,
     DropshipperPayoutListResponse,
+    DropshipperPayoutMethodCreate,
+    DropshipperPayoutMethodListResponse,
+    DropshipperPayoutMethodRead,
+    DropshipperPayoutMethodUpdate,
     DropshipperPayoutRead,
     DropshipperProfileRead,
     DropshipperTopupCreateRequest,
@@ -73,6 +79,7 @@ from app.services import (
 )
 
 ACTIVE_DROPSHIP_ORDER_STATUSES = ("new", "confirmed", "packed", "shipped")
+IN_TRANSIT_RTO_ORDER_STATUSES = ("confirmed", "packed", "shipped")
 
 
 def _is_sqlite(db: AsyncSession) -> bool:
@@ -177,6 +184,7 @@ def _payout_to_read(
     return DropshipperPayoutRead(
         id=payout.id,
         dropshipper_id=payout.dropshipper_id,
+        payout_method_id=payout.payout_method_id,
         amount=payout.amount,
         status=PayoutRequestStatus(payout.status),
         payout_method=PayoutMethod(payout.payout_method),
@@ -184,6 +192,7 @@ def _payout_to_read(
         payout_account_name=payout.payout_account_name,
         bank_name=payout.bank_name,
         bank_branch=payout.bank_branch,
+        routing_number=payout.routing_number,
         transaction_id=payout.transaction_id,
         admin_note=payout.admin_note,
         processed_at=payout.processed_at,
@@ -346,6 +355,39 @@ async def count_active_dropship_orders(db: AsyncSession, dropshipper_id: uuid.UU
         )
     )
     return int(count or 0)
+
+
+async def count_in_transit_dropship_orders(db: AsyncSession, dropshipper_id: uuid.UUID) -> int:
+    """Count orders currently confirmed/packed/shipped that still carry RTO risk."""
+    count = await db.scalar(
+        select(func.count(Order.id)).where(
+            Order.dropshipper_id == dropshipper_id,
+            Order.status.in_(IN_TRANSIT_RTO_ORDER_STATUSES),
+        )
+    )
+    return int(count or 0)
+
+
+def compute_rto_reserve(
+    profile: DropshipperProfile,
+    settings: DropshippingSettings | None,
+    in_transit_orders_count: int,
+) -> tuple[int, int, int]:
+    """Compute (configured_reserve, active_reserve_held, withdrawable_balance).
+
+    Hybrid RTO Safety Reserve rule:
+    - If ``in_transit_orders_count > 0``, hold ``configured_reserve`` (default 500 BDT,
+      or ``profile.rto_reserve_override`` when set for Trusted Sellers).
+    - If ``in_transit_orders_count == 0``, hold 0 so partner can withdraw 100% of available balance.
+    """
+    override = getattr(profile, "rto_reserve_override", None)
+    if override is not None:
+        configured = max(0, int(override))
+    else:
+        configured = max(0, int(getattr(settings, "dropship_rto_reserve_amount", 500) or 0))
+    reserve_held = configured if in_transit_orders_count > 0 else 0
+    withdrawable = max(0, int(profile.available_balance or 0) - reserve_held)
+    return configured, reserve_held, withdrawable
 
 
 # ---------------------------------------------------------------------------
@@ -665,6 +707,10 @@ async def get_wallet_summary(
 
     settings = await _get_settings(db)
     active_orders = await count_active_dropship_orders(db, user.id)
+    in_transit_orders = await count_in_transit_dropship_orders(db, user.id)
+    rto_reserve_configured, rto_reserve_amount, withdrawable_balance = compute_rto_reserve(
+        profile, settings, in_transit_orders
+    )
     total_completed = profile.delivered_count + profile.returned_count
     rto_rate = (
         round((profile.returned_count / total_completed) * 100, 2) if total_completed else 0.0
@@ -696,6 +742,10 @@ async def get_wallet_summary(
         next_payout_cutoff_at=sched.cutoff_at,
         payout_weekdays=sched.weekdays,
         payout_cutoff_hour_dhaka=sched.cutoff_hour_dhaka,
+        in_transit_orders_count=in_transit_orders,
+        rto_reserve_configured=rto_reserve_configured,
+        rto_reserve_amount=rto_reserve_amount,
+        withdrawable_balance=withdrawable_balance,
     )
 
 
@@ -781,27 +831,76 @@ async def create_payout_request(
             message_bn=f"পর্যাপ্ত উত্তোলনযোগ্য ব্যালেন্স নেই (বর্তমান ব্যালেন্স ৳{profile.available_balance})।",
         )
 
-    # Verified payout account enforcement (never allow arbitrary unverified account override)
-    if not (profile.payout_account_number or "").strip():
+    in_transit_orders = await count_in_transit_dropship_orders(db, user.id)
+    _, rto_reserve_amount, withdrawable_balance = compute_rto_reserve(
+        profile, settings, in_transit_orders
+    )
+    if payload.amount > withdrawable_balance:
         raise UnprocessableError(
-            "Verified payout account number is required before requesting a payout",
-            code="payout_account_not_verified",
-            message_bn="পেআউট অনুরোধ করার আগে একটি যাচাইকৃত পেআউট অ্যাকাউন্ট নম্বর প্রয়োজন।",
-        )
-    if (
-        payload.payout_method is not None and payload.payout_method.value != profile.payout_method
-    ) or (
-        payload.payout_account_number is not None
-        and payload.payout_account_number.strip() != profile.payout_account_number.strip()
-    ):
-        raise UnprocessableError(
-            "Payouts can only be sent to your verified payout account. "
-            "Submit a payout account change request to update it.",
-            code="payout_account_not_verified",
+            f"৳{rto_reserve_amount} is held as RTO Safety Reserve while you have "
+            f"{in_transit_orders} active/in-transit order(s). "
+            f"Maximum withdrawable now is ৳{withdrawable_balance}.",
+            code="rto_reserve_required",
             message_bn=(
-                "পেআউট শুধু আপনার যাচাইকৃত অ্যাকাউন্টে পাঠানো যাবে। অ্যাকাউন্ট পরিবর্তন করতে পরিবর্তন অনুরোধ জমা দিন।"
+                f"আপনার {in_transit_orders}টি অর্ডার চলমান থাকায় ৳{rto_reserve_amount} RTO সেফটি "
+                f"রিজার্ভ হিসেবে সংরক্ষিত আছে। এখন সর্বোচ্চ ৳{withdrawable_balance} উত্তোলন করতে পারবেন।"
             ),
         )
+
+    selected_saved_method: DropshipperPayoutMethod | None = None
+    if payload.payout_method_id is not None:
+        selected_saved_method = await db.scalar(
+            select(DropshipperPayoutMethod).where(
+                DropshipperPayoutMethod.id == payload.payout_method_id,
+                DropshipperPayoutMethod.dropshipper_id == user.id,
+            )
+        )
+        if selected_saved_method is None:
+            raise NotFoundError("Saved payout method not found")
+        if not selected_saved_method.is_verified:
+            raise UnprocessableError(
+                "Selected payout method is not verified yet.",
+                code="payout_account_not_verified",
+                message_bn="নির্বাচিত পেআউট মেথডটি এখনো যাচাইকৃত নয়।",
+            )
+    else:
+        # Verified payout account enforcement (never allow arbitrary unverified account override)
+        if not (profile.payout_account_number or "").strip():
+            # Fall back to default verified saved method if profile legacy field is blank
+            selected_saved_method = await db.scalar(
+                select(DropshipperPayoutMethod)
+                .where(
+                    DropshipperPayoutMethod.dropshipper_id == user.id,
+                    DropshipperPayoutMethod.is_verified.is_(True),
+                )
+                .order_by(
+                    DropshipperPayoutMethod.is_default.desc(),
+                    DropshipperPayoutMethod.created_at.desc(),
+                )
+                .limit(1)
+            )
+            if selected_saved_method is None:
+                raise UnprocessableError(
+                    "Verified payout account number is required before requesting a payout",
+                    code="payout_account_not_verified",
+                    message_bn="পেআউট অনুরোধ করার আগে একটি যাচাইকৃত পেআউট অ্যাকাউন্ট নম্বর প্রয়োজন।",
+                )
+        elif (
+            payload.payout_method is not None
+            and payload.payout_method.value != profile.payout_method
+        ) or (
+            payload.payout_account_number is not None
+            and payload.payout_account_number.strip() != profile.payout_account_number.strip()
+        ):
+            raise UnprocessableError(
+                "Payouts can only be sent to your verified payout account. "
+                "Submit a payout account change request to update it.",
+                code="payout_account_not_verified",
+                message_bn=(
+                    "পেআউট শুধু আপনার যাচাইকৃত অ্যাকাউন্টে পাঠানো যাবে। "
+                    "অ্যাকাউন্ট পরিবর্তন করতে পরিবর্তন অনুরোধ জমা দিন।"
+                ),
+            )
 
     # Respect payout-account change request pending/cooldown rule
     if profile.payout_account_change_pending:
@@ -844,16 +943,28 @@ async def create_payout_request(
                     code="payout_account_change_cooldown",
                 )
 
-    method = profile.payout_method
-    account_number = profile.payout_account_number.strip()
-    account_name = profile.payout_account_name
-    bank_name = profile.bank_name
-    bank_branch = profile.bank_branch
+    if selected_saved_method is not None:
+        method = selected_saved_method.method
+        account_number = selected_saved_method.account_number.strip()
+        account_name = selected_saved_method.account_name
+        bank_name = selected_saved_method.bank_name
+        bank_branch = selected_saved_method.branch_name
+        routing_number = selected_saved_method.routing_number
+        method_id: uuid.UUID | None = selected_saved_method.id
+    else:
+        method = profile.payout_method
+        account_number = profile.payout_account_number.strip()
+        account_name = profile.payout_account_name
+        bank_name = profile.bank_name
+        bank_branch = profile.bank_branch
+        routing_number = None
+        method_id = None
     masked_acc = dropship_payout_schedule_service.mask_payout_account(account_number)
     sched = dropship_payout_schedule_service.compute_next_payout_schedule(settings, now=current_utc)
 
     payout = DropshipperPayoutRequest(
         dropshipper_id=user.id,
+        payout_method_id=method_id,
         amount=payload.amount,
         status=PayoutRequestStatus.PENDING.value,
         payout_method=method,
@@ -861,6 +972,7 @@ async def create_payout_request(
         payout_account_name=account_name,
         bank_name=bank_name,
         bank_branch=bank_branch,
+        routing_number=routing_number,
         scheduled_payout_date=sched.next_payout_date,
         idempotency_key=effective_idem,
     )
@@ -1118,6 +1230,233 @@ async def list_my_topups(
 
 
 # ---------------------------------------------------------------------------
+# Saved Payout Methods (bKash / Nagad / Rocket / Bank)
+# ---------------------------------------------------------------------------
+
+
+def _payout_method_to_read(row: DropshipperPayoutMethod) -> DropshipperPayoutMethodRead:
+    return DropshipperPayoutMethodRead(
+        id=row.id,
+        dropshipper_id=row.dropshipper_id,
+        method=PayoutMethod(row.method),
+        account_name=row.account_name,
+        account_number=row.account_number,
+        bank_name=row.bank_name,
+        branch_name=row.branch_name,
+        routing_number=row.routing_number,
+        is_default=bool(row.is_default),
+        is_verified=bool(row.is_verified),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _sync_default_method_to_profile(
+    profile: DropshipperProfile, method_row: DropshipperPayoutMethod
+) -> None:
+    """Keep legacy profile payout columns in sync with the active default saved method."""
+    profile.payout_method = method_row.method
+    profile.payout_account_number = method_row.account_number
+    profile.payout_account_name = method_row.account_name
+    profile.bank_name = method_row.bank_name
+    profile.bank_branch = method_row.branch_name
+
+
+async def list_my_payout_methods(
+    db: AsyncSession, user: User
+) -> DropshipperPayoutMethodListResponse:
+    rows = list(
+        (
+            await db.scalars(
+                select(DropshipperPayoutMethod)
+                .where(DropshipperPayoutMethod.dropshipper_id == user.id)
+                .order_by(
+                    DropshipperPayoutMethod.is_default.desc(),
+                    DropshipperPayoutMethod.created_at.desc(),
+                )
+            )
+        ).all()
+    )
+    # Backward compatibility: auto-seed existing profile payout account once if table has 0 rows
+    if not rows:
+        profile = await db.scalar(
+            select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
+        )
+        if profile is not None and (profile.payout_account_number or "").strip():
+            seeded = DropshipperPayoutMethod(
+                dropshipper_id=user.id,
+                method=profile.payout_method or PayoutMethod.BKASH.value,
+                account_name=profile.payout_account_name or "",
+                account_number=profile.payout_account_number.strip(),
+                bank_name=profile.bank_name,
+                branch_name=profile.bank_branch,
+                routing_number=None,
+                is_default=True,
+                is_verified=True,
+            )
+            db.add(seeded)
+            await db.commit()
+            await db.refresh(seeded)
+            rows = [seeded]
+    return DropshipperPayoutMethodListResponse(
+        items=[_payout_method_to_read(r) for r in rows],
+        total=len(rows),
+    )
+
+
+async def create_my_payout_method(
+    db: AsyncSession,
+    user: User,
+    payload: DropshipperPayoutMethodCreate,
+) -> DropshipperPayoutMethodRead:
+    profile = await _lock_profile_by_user(db, user.id)
+    if profile is None or profile.status != DropshipperStatus.APPROVED.value:
+        raise PermissionDeniedError("Only approved dropshippers can manage payout methods")
+
+    existing = list(
+        (
+            await db.scalars(
+                select(DropshipperPayoutMethod).where(
+                    DropshipperPayoutMethod.dropshipper_id == user.id
+                )
+            )
+        ).all()
+    )
+    make_default = bool(payload.is_default) or len(existing) == 0
+    if make_default:
+        for row in existing:
+            row.is_default = False
+
+    created = DropshipperPayoutMethod(
+        dropshipper_id=user.id,
+        method=payload.method.value,
+        account_name=payload.account_name,
+        account_number=payload.account_number.strip(),
+        bank_name=payload.bank_name if payload.method == PayoutMethod.BANK else None,
+        branch_name=payload.branch_name if payload.method == PayoutMethod.BANK else None,
+        routing_number=payload.routing_number if payload.method == PayoutMethod.BANK else None,
+        is_default=make_default,
+        is_verified=True,
+    )
+    db.add(created)
+    if make_default:
+        _sync_default_method_to_profile(profile, created)
+    await db.commit()
+    await db.refresh(created)
+    return _payout_method_to_read(created)
+
+
+async def update_my_payout_method(
+    db: AsyncSession,
+    user: User,
+    method_id: uuid.UUID,
+    payload: DropshipperPayoutMethodUpdate,
+) -> DropshipperPayoutMethodRead:
+    profile = await _lock_profile_by_user(db, user.id)
+    if profile is None or profile.status != DropshipperStatus.APPROVED.value:
+        raise PermissionDeniedError("Only approved dropshippers can manage payout methods")
+
+    target = await db.scalar(
+        select(DropshipperPayoutMethod).where(
+            DropshipperPayoutMethod.id == method_id,
+            DropshipperPayoutMethod.dropshipper_id == user.id,
+        )
+    )
+    if target is None:
+        raise NotFoundError("Payout method not found")
+
+    next_method = payload.method.value if payload.method is not None else target.method
+    next_bank = payload.bank_name if payload.bank_name is not None else target.bank_name
+    if next_method == PayoutMethod.BANK.value and not (next_bank or "").strip():
+        raise UnprocessableError("Bank name is required for bank payout methods")
+
+    target.method = next_method
+    if payload.account_name is not None:
+        target.account_name = payload.account_name
+    if payload.account_number is not None:
+        target.account_number = payload.account_number.strip()
+    if next_method == PayoutMethod.BANK.value:
+        if payload.bank_name is not None:
+            target.bank_name = payload.bank_name
+        if payload.branch_name is not None:
+            target.branch_name = payload.branch_name
+        if payload.routing_number is not None:
+            target.routing_number = payload.routing_number
+    else:
+        target.bank_name = None
+        target.branch_name = None
+        target.routing_number = None
+
+    if payload.is_default is True:
+        others = list(
+            (
+                await db.scalars(
+                    select(DropshipperPayoutMethod).where(
+                        DropshipperPayoutMethod.dropshipper_id == user.id,
+                        DropshipperPayoutMethod.id != target.id,
+                    )
+                )
+            ).all()
+        )
+        for row in others:
+            row.is_default = False
+        target.is_default = True
+
+    if target.is_default:
+        _sync_default_method_to_profile(profile, target)
+
+    await db.commit()
+    await db.refresh(target)
+    return _payout_method_to_read(target)
+
+
+async def set_default_payout_method(
+    db: AsyncSession,
+    user: User,
+    method_id: uuid.UUID,
+) -> DropshipperPayoutMethodRead:
+    return await update_my_payout_method(
+        db, user, method_id, DropshipperPayoutMethodUpdate(is_default=True)
+    )
+
+
+async def delete_my_payout_method(
+    db: AsyncSession,
+    user: User,
+    method_id: uuid.UUID,
+) -> None:
+    profile = await _lock_profile_by_user(db, user.id)
+    if profile is None or profile.status != DropshipperStatus.APPROVED.value:
+        raise PermissionDeniedError("Only approved dropshippers can manage payout methods")
+
+    target = await db.scalar(
+        select(DropshipperPayoutMethod).where(
+            DropshipperPayoutMethod.id == method_id,
+            DropshipperPayoutMethod.dropshipper_id == user.id,
+        )
+    )
+    if target is None:
+        raise NotFoundError("Payout method not found")
+
+    was_default = bool(target.is_default)
+    await db.delete(target)
+    await db.flush()
+
+    if was_default:
+        replacement = await db.scalar(
+            select(DropshipperPayoutMethod)
+            .where(DropshipperPayoutMethod.dropshipper_id == user.id)
+            .order_by(DropshipperPayoutMethod.created_at.desc())
+            .limit(1)
+        )
+        if replacement is not None:
+            replacement.is_default = True
+            _sync_default_method_to_profile(profile, replacement)
+
+    await db.commit()
+
+
+# ---------------------------------------------------------------------------
 # Admin Payout, Top-Up & Superadmin Wallet Adjustment
 # ---------------------------------------------------------------------------
 
@@ -1156,6 +1495,7 @@ async def admin_list_payouts(
     items = [
         AdminDropshipperPayoutRead(
             **_payout_to_read(payout, settings=settings).model_dump(),
+            profile_id=profile.id,
             shop_name=profile.shop_name,
             shop_phone=profile.shop_phone,
             user_full_name=user.full_name,
@@ -1379,12 +1719,16 @@ async def admin_list_topups(
     total = int(await db.scalar(select(func.count(DropshipperTopupRequest.id)).where(*conds)) or 0)
     rows = (
         await db.execute(
-            select(DropshipperTopupRequest, DropshipperProfile, User)
+            select(DropshipperTopupRequest, DropshipperProfile, User, DropshipperStore.slug)
             .join(
                 DropshipperProfile,
                 DropshipperProfile.user_id == DropshipperTopupRequest.dropshipper_id,
             )
             .join(User, User.id == DropshipperTopupRequest.dropshipper_id)
+            .outerjoin(
+                DropshipperStore,
+                DropshipperStore.dropshipper_id == DropshipperTopupRequest.dropshipper_id,
+            )
             .where(*conds)
             .order_by(DropshipperTopupRequest.created_at.desc())
             .offset((page - 1) * page_size)
@@ -1406,11 +1750,14 @@ async def admin_list_topups(
                     in dup_keys
                 ),
             ).model_dump(),
+            profile_id=profile.id,
             shop_name=profile.shop_name,
+            shop_slug=profile.shop_slug,
+            store_slug=store_slug or profile.shop_slug,
             shop_phone=profile.shop_phone,
             user_full_name=user.full_name,
         )
-        for topup, profile, user in rows
+        for topup, profile, user, store_slug in rows
     ]
     return AdminDropshipperTopupListResponse(
         items=items,

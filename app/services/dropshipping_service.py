@@ -326,6 +326,7 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         payout_cutoff_hour_dhaka=row.payout_cutoff_hour_dhaka,
         payout_holidays=row.payout_holidays,
         payout_account_change_cooldown_hours=row.payout_account_change_cooldown_hours,
+        dropship_rto_reserve_amount=int(getattr(row, "dropship_rto_reserve_amount", 500) or 0),
         updated_at=row.updated_at,
     )
 
@@ -338,6 +339,7 @@ def _settings_summary(row: DropshippingSettings) -> DropshippingSettingsSummary:
         trusted_delivery_threshold=row.trusted_delivery_threshold,
         payout_unlock_days=row.payout_unlock_days,
         min_withdrawal_amount=row.min_withdrawal_amount,
+        dropship_rto_reserve_amount=int(getattr(row, "dropship_rto_reserve_amount", 500) or 0),
         rto_charge_mode=RtoChargeMode(row.rto_charge_mode),
         rto_fixed_fee=row.rto_fixed_fee,
         platform_fee_percent=row.platform_fee_percent,

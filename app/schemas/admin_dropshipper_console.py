@@ -175,7 +175,11 @@ class PartnerPayoutSummaryRow(BaseModel):
     status: str
     payout_method: str
     payout_account_number: str
+    bank_name: str | None = None
+    bank_branch: str | None = None
+    routing_number: str | None = None
     transaction_id: str | None = None
+    admin_note: str = ""
     created_at: datetime
     processed_at: datetime | None = None
 
@@ -185,9 +189,37 @@ class PartnerTopupSummaryRow(BaseModel):
     amount: int
     status: str
     payment_method: str
+    sender_number: str = ""
     transaction_id: str
+    admin_note: str = ""
     created_at: datetime
     processed_at: datetime | None = None
+
+
+class PartnerSubscriptionPaymentRow(BaseModel):
+    id: uuid.UUID
+    plan_name: str
+    billing_cycle: str
+    amount: int
+    payment_method: str
+    sender_number: str = ""
+    transaction_id: str = ""
+    status: str
+    admin_note: str = ""
+    created_at: datetime
+    processed_at: datetime | None = None
+
+
+class PartnerSavedPayoutMethodRow(BaseModel):
+    id: uuid.UUID
+    method: str
+    account_name: str
+    account_number: str
+    bank_name: str | None = None
+    branch_name: str | None = None
+    routing_number: str | None = None
+    is_default: bool = False
+    is_verified: bool = True
 
 
 class PartnerAccountEventRead(BaseModel):
@@ -207,15 +239,20 @@ class PartnerWalletTabResponse(BaseModel):
     locked_withdrawal_balance: int
     total_earned: int
     total_withdrawn: int
+    in_transit_orders_count: int = 0
+    rto_reserve_amount: int = 0
+    withdrawable_balance: int = 0
     payout_method: str
     payout_account_number: str
     payout_account_name: str
     bank_name: str | None = None
     bank_branch: str | None = None
+    saved_payout_methods: list[PartnerSavedPayoutMethodRow] = Field(default_factory=list)
     ledger: list[PartnerWalletEntryRead]
     ledger_total: int
     payouts: list[PartnerPayoutSummaryRow]
     topups: list[PartnerTopupSummaryRow]
+    subscription_payments: list[PartnerSubscriptionPaymentRow] = Field(default_factory=list)
     payout_account_changes: list[PartnerAccountEventRead]
 
 
