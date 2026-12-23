@@ -1251,9 +1251,13 @@ async def list_catalog(
             )
             for v in variants_by_product.get(p.id, [])
         ]
+        effective_suggested = (
+            p.dropship_suggested_price if p.dropship_suggested_price is not None else p.price
+        )
         default_sell, min_profitable, est_fees, est_profit = compute_default_catalog_selling_price(
             p.dropship_price,
             suggested_retail=p.price,
+            dropship_suggested_price=p.dropship_suggested_price,
             min_sell_price=p.min_sell_price,
             platform_fee_percent=ds_settings.platform_fee_percent,
             packaging_fee_flat=ds_settings.packaging_fee_flat,
@@ -1262,18 +1266,21 @@ async def list_catalog(
             DropshipperCatalogProduct(
                 id=p.id,
                 slug=p.slug,
+                sku=p.sku,
                 title=p.title,
                 subtitle=p.subtitle,
                 category_id=p.category_id,
                 category_slug=cat_node.slug if cat_node else (p.category or ""),
                 category_name=cat_node.name if cat_node else "",
                 dropship_price=p.dropship_price,
-                suggested_retail_price=p.price,
+                dropship_suggested_price=p.dropship_suggested_price,
+                dropship_notes=p.dropship_notes,
+                suggested_retail_price=effective_suggested,
                 default_selling_price=default_sell,
                 min_profitable_price=min_profitable,
                 estimated_fees=est_fees,
                 estimated_profit=est_profit,
-                suggested_retail_below_wholesale=bool(p.price < p.dropship_price),
+                suggested_retail_below_wholesale=bool(effective_suggested < p.dropship_price),
                 min_sell_price=p.min_sell_price,
                 max_sell_price=p.max_sell_price,
                 stock_quantity=p.quantity,
@@ -1363,9 +1370,13 @@ async def get_catalog_product(
         for v in v_rows
     ]
     ds_settings = await get_settings_row(db)
+    effective_suggested = (
+        p.dropship_suggested_price if p.dropship_suggested_price is not None else p.price
+    )
     default_sell, min_profitable, est_fees, est_profit = compute_default_catalog_selling_price(
         p.dropship_price,
         suggested_retail=p.price,
+        dropship_suggested_price=p.dropship_suggested_price,
         min_sell_price=p.min_sell_price,
         platform_fee_percent=ds_settings.platform_fee_percent,
         packaging_fee_flat=ds_settings.packaging_fee_flat,
@@ -1373,18 +1384,21 @@ async def get_catalog_product(
     return DropshipperCatalogProductDetail(
         id=p.id,
         slug=p.slug,
+        sku=p.sku,
         title=p.title,
         subtitle=p.subtitle,
         category_id=p.category_id,
         category_slug=cat_node.slug if cat_node else (p.category or ""),
         category_name=cat_node.name if cat_node else "",
         dropship_price=p.dropship_price,
-        suggested_retail_price=p.price,
+        dropship_suggested_price=p.dropship_suggested_price,
+        dropship_notes=p.dropship_notes,
+        suggested_retail_price=effective_suggested,
         default_selling_price=default_sell,
         min_profitable_price=min_profitable,
         estimated_fees=est_fees,
         estimated_profit=est_profit,
-        suggested_retail_below_wholesale=bool(p.price < p.dropship_price),
+        suggested_retail_below_wholesale=bool(effective_suggested < p.dropship_price),
         min_sell_price=p.min_sell_price,
         max_sell_price=p.max_sell_price,
         stock_quantity=p.quantity,
@@ -1419,6 +1433,7 @@ def compute_default_catalog_selling_price(
     wholesale: int,
     *,
     suggested_retail: int | None,
+    dropship_suggested_price: int | None = None,
     min_sell_price: int | None,
     platform_fee_percent: Decimal | float | int,
     packaging_fee_flat: int,
@@ -1426,7 +1441,8 @@ def compute_default_catalog_selling_price(
 ) -> tuple[int, int, int, int]:
     """Compute (default_selling_price, min_profitable_price, estimated_fees, estimated_profit).
 
-    Uses suggested_retail when it is strictly above (wholesale + fees); otherwise
+    Prefers admin-configured `dropship_suggested_price` over `suggested_retail` when set.
+    Uses that primary suggested price when it is strictly above (wholesale + fees); otherwise
     adds default_margin_percent (default from config) on top of (wholesale + fees).
     Never drops below min_sell_price when configured.
     """
@@ -1438,8 +1454,11 @@ def compute_default_catalog_selling_price(
     platform_fee_only = int(round(wholesale * float(platform_fee_percent) / 100.0))
     estimated_fees = platform_fee_only + int(packaging_fee_flat)
     min_profitable = wholesale + estimated_fees
-    if suggested_retail is not None and suggested_retail > min_profitable:
-        default_sell = int(suggested_retail)
+    primary_suggested = (
+        dropship_suggested_price if dropship_suggested_price is not None else suggested_retail
+    )
+    if primary_suggested is not None and primary_suggested > min_profitable:
+        default_sell = int(primary_suggested)
     else:
         margin_amount = int(round(wholesale * float(margin_pct) / 100.0))
         if margin_pct > 0 and margin_amount < 1:

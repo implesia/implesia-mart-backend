@@ -199,6 +199,7 @@ async def bulk_add_catalog_products(
         default_sell, _, _, _ = dropshipping_service.compute_default_catalog_selling_price(
             wholesale,
             suggested_retail=p.price,
+            dropship_suggested_price=p.dropship_suggested_price,
             min_sell_price=p.min_sell_price,
             platform_fee_percent=ds_settings.platform_fee_percent,
             packaging_fee_flat=ds_settings.packaging_fee_flat,

@@ -453,12 +453,15 @@ class DropshipperCatalogProduct(BaseModel):
 
     id: uuid.UUID
     slug: str
+    sku: str | None = None
     title: str
     subtitle: str
     category_id: uuid.UUID | None
     category_slug: str
     category_name: str
     dropship_price: int
+    dropship_suggested_price: int | None = None
+    dropship_notes: str | None = None
     suggested_retail_price: int
     default_selling_price: int = 0
     min_profitable_price: int = 0

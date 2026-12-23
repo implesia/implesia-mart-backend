@@ -49,6 +49,7 @@ class SpecGroup(StrEnum):
     FEATURES = "features"
     BUILD = "build"
     DIMENSIONS = "dimensions"
+    WARRANTY = "warranty"
     GENERAL = "general"
 
 
@@ -101,12 +102,23 @@ class Product(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="dropship_price_non_negative",
         ),
         CheckConstraint(
+            "dropship_suggested_price IS NULL OR dropship_suggested_price >= 0",
+            name="dropship_suggested_price_non_negative",
+        ),
+        CheckConstraint(
             "min_sell_price IS NULL OR min_sell_price >= 0",
             name="min_sell_price_non_negative",
         ),
         CheckConstraint(
             "max_sell_price IS NULL OR max_sell_price >= 0",
             name="max_sell_price_non_negative",
+        ),
+        Index(
+            conv("uq_products_sku_lower"),
+            text("lower(sku)"),
+            unique=True,
+            postgresql_where=text("sku IS NOT NULL AND sku <> ''"),
+            sqlite_where=text("sku IS NOT NULL AND sku <> ''"),
         ),
         Index(conv("ix_products_storefront"), "published", "category", "status", "price"),
         Index(
@@ -120,6 +132,8 @@ class Product(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     slug: Mapped[str] = mapped_column(String(160), unique=True, nullable=False)
+    # Optional product-level SKU / Product Code (case-insensitive unique when non-empty).
+    sku: Mapped[str | None] = mapped_column(String(64), nullable=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     subtitle: Mapped[str] = mapped_column(
         String(300), nullable=False, default="", server_default=""
@@ -165,6 +179,8 @@ class Product(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Boolean, nullable=False, default=False, server_default=false()
     )
     dropship_price: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dropship_suggested_price: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dropship_notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
     min_sell_price: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_sell_price: Mapped[int | None] = mapped_column(Integer, nullable=True)
 

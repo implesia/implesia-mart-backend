@@ -55,6 +55,7 @@ from app.schemas.product import (
     PublicProductList,
     PublicSpec,
     SupplierRef,
+    validate_dropship_suggested_bounds,
 )
 from app.services import (
     audit_service,
@@ -452,8 +453,11 @@ async def _insert_product(db: AsyncSession, payload: ProductCreate) -> Product:
         None,
         await pricing_service.store_rules(db),
     )
+    if payload.sku:
+        await _ensure_sku_unique(db, payload.sku)
     product = Product(
         slug=slug,
+        sku=payload.sku,
         title=payload.title,
         subtitle=payload.subtitle,
         category_id=category.id if category is not None else None,
@@ -468,6 +472,8 @@ async def _insert_product(db: AsyncSession, payload: ProductCreate) -> Product:
         weight_grams=payload.weight_grams,
         allow_dropshipping=payload.allow_dropshipping,
         dropship_price=payload.dropship_price,
+        dropship_suggested_price=payload.dropship_suggested_price,
+        dropship_notes=payload.dropship_notes,
         min_sell_price=payload.min_sell_price,
         max_sell_price=payload.max_sell_price,
         status=payload.status.value,
@@ -502,6 +508,8 @@ async def _insert_product(db: AsyncSession, payload: ProductCreate) -> Product:
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
+        if "sku" in str(exc).lower():
+            raise ConflictError("A product with this SKU already exists") from exc
         raise ConflictError("A product with this slug already exists") from exc
     except Exception:
         await db.rollback()
@@ -651,6 +659,23 @@ async def _apply_update(
         if field in fields and fields[field] is None:
             fields.pop(field)
 
+    if "sku" in fields and fields["sku"]:
+        await _ensure_sku_unique(db, str(fields["sku"]), ignore_id=product.id)
+
+    eff_dropship = fields.get("dropship_price", product.dropship_price)
+    eff_suggested = fields.get("dropship_suggested_price", product.dropship_suggested_price)
+    eff_min_sell = fields.get("min_sell_price", product.min_sell_price)
+    eff_max_sell = fields.get("max_sell_price", product.max_sell_price)
+    try:
+        validate_dropship_suggested_bounds(
+            dropship_price=eff_dropship,
+            dropship_suggested_price=eff_suggested,
+            min_sell_price=eff_min_sell,
+            max_sell_price=eff_max_sell,
+        )
+    except ValueError as exc:
+        raise UnprocessableError(str(exc)) from exc
+
     title = str(fields.get("title", product.title))
     for field, value in fields.items():
         if isinstance(value, StockStatus | ProductBadge):
@@ -709,7 +734,10 @@ async def _apply_update(
     reval_fields = {
         "title",
         "price",
+        "sku",
         "dropship_price",
+        "dropship_suggested_price",
+        "dropship_notes",
         "image_src",
         "published",
         "allow_dropshipping",
@@ -726,8 +754,26 @@ async def _apply_update(
         await storefront_revalidation.mark_stores_listing_master_product(
             db, product_id=product.id, product_slug=product.slug
         )
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        if "sku" in str(exc).lower():
+            raise ConflictError("A product with this SKU already exists") from exc
+        raise ConflictError("A product with this slug already exists") from exc
     await db.refresh(product)
+
+
+async def _ensure_sku_unique(
+    db: AsyncSession, sku: str, *, ignore_id: uuid.UUID | None = None
+) -> None:
+    """Reject duplicate product SKU (case-insensitive) when non-empty."""
+    stmt = select(Product.id).where(func.lower(Product.sku) == sku.lower())
+    if ignore_id is not None:
+        stmt = stmt.where(Product.id != ignore_id)
+    taken = await db.scalar(stmt.limit(1))
+    if taken is not None:
+        raise ConflictError("A product with this SKU already exists")
 
 
 async def _change_slug(db: AsyncSession, product: Product, slug: str) -> None:
@@ -1215,6 +1261,7 @@ def admin_card(
     return AdminProductCard(
         id=product.id,
         slug=product.slug,
+        sku=product.sku,
         title=product.title,
         subtitle=product.subtitle,
         **_category_fields(index, product),
@@ -1229,6 +1276,8 @@ def admin_card(
         weight_grams=product.weight_grams,
         allow_dropshipping=product.allow_dropshipping,
         dropship_price=product.dropship_price,
+        dropship_suggested_price=product.dropship_suggested_price,
+        dropship_notes=product.dropship_notes,
         min_sell_price=product.min_sell_price,
         max_sell_price=product.max_sell_price,
         status=StockStatus(product.status),
@@ -1299,6 +1348,7 @@ def public_card(
     return PublicProductCard(
         id=product.id,
         slug=product.slug,
+        sku=product.sku,
         title=product.title,
         subtitle=product.subtitle,
         **_category_fields(index, product),
