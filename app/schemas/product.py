@@ -117,6 +117,47 @@ def clean_slug(value: str) -> str:
     return text
 
 
+def clean_product_sku(value: str | None) -> str | None:
+    if value is None:
+        return None
+    text = value.translate(_BIDI).strip()
+    if not text:
+        return None
+    if len(text) > 64:
+        raise ValueError("Product SKU must be 64 characters or fewer")
+    if any(ord(ch) < 32 for ch in text):
+        raise ValueError("Product SKU contains invalid characters")
+    return text
+
+
+def clean_dropship_notes(value: str | None) -> str | None:
+    if value is None:
+        return None
+    text = value.translate(_BIDI).strip()
+    if not text:
+        return None
+    if len(text) > 500:
+        raise ValueError("Partner selling note must be 500 characters or fewer")
+    return text
+
+
+def validate_dropship_suggested_bounds(
+    *,
+    dropship_price: int | None,
+    dropship_suggested_price: int | None,
+    min_sell_price: int | None,
+    max_sell_price: int | None,
+) -> None:
+    if dropship_suggested_price is None:
+        return
+    if dropship_price is not None and dropship_suggested_price < dropship_price:
+        raise ValueError("Suggested selling price must be at least the wholesale dropship price")
+    if min_sell_price is not None and dropship_suggested_price < min_sell_price:
+        raise ValueError("Suggested selling price cannot be below the minimum selling price")
+    if max_sell_price is not None and dropship_suggested_price > max_sell_price:
+        raise ValueError("Suggested selling price cannot exceed the maximum selling price")
+
+
 def clean_keywords(value: str) -> str:
     """Comma-separated keywords: each one tidied, blanks and repeats dropped."""
     seen: dict[str, str] = {}
@@ -570,6 +611,8 @@ class ProductCreate(BaseModel):
     weight_grams: int | None = Field(default=None, le=500_000)
     allow_dropshipping: bool = False
     dropship_price: int | None = Field(default=None, ge=0, le=MAX_PRICE)
+    dropship_suggested_price: int | None = Field(default=None, ge=0, le=MAX_PRICE)
+    dropship_notes: str | None = Field(default=None, max_length=500)
     min_sell_price: int | None = Field(default=None, ge=0, le=MAX_PRICE)
     max_sell_price: int | None = Field(default=None, ge=0, le=MAX_PRICE)
     status: StockStatus = StockStatus.AVAILABLE
@@ -582,6 +625,7 @@ class ProductCreate(BaseModel):
     featured: bool = False
     published: bool = False
     slug: str | None = None
+    sku: str | None = Field(default=None, max_length=64)
     # Search snippet overrides. Empty = fall back to the title and the description.
     seo_title: str = ""
     seo_description: str = ""
@@ -620,6 +664,16 @@ class ProductCreate(BaseModel):
     @classmethod
     def _slug(cls, value: str | None) -> str | None:
         return None if value is None else clean_slug(value)
+
+    @field_validator("sku")
+    @classmethod
+    def _sku(cls, value: str | None) -> str | None:
+        return clean_product_sku(value)
+
+    @field_validator("dropship_notes")
+    @classmethod
+    def _dropship_notes(cls, value: str | None) -> str | None:
+        return clean_dropship_notes(value)
 
     @field_validator("seo_title")
     @classmethod
@@ -669,6 +723,12 @@ class ProductCreate(BaseModel):
             and self.max_order_quantity < self.min_order_quantity
         ):
             raise ValueError("Maximum order quantity must be at least the minimum")
+        validate_dropship_suggested_bounds(
+            dropship_price=self.dropship_price,
+            dropship_suggested_price=self.dropship_suggested_price,
+            min_sell_price=self.min_sell_price,
+            max_sell_price=self.max_sell_price,
+        )
         return self
 
 
@@ -693,6 +753,8 @@ class ProductUpdate(BaseModel):
     weight_grams: int | None = Field(default=None, ge=0, le=500_000)
     allow_dropshipping: bool | None = None
     dropship_price: int | None = Field(default=None, ge=0, le=MAX_PRICE)
+    dropship_suggested_price: int | None = Field(default=None, ge=0, le=MAX_PRICE)
+    dropship_notes: str | None = Field(default=None, max_length=500)
     min_sell_price: int | None = Field(default=None, ge=0, le=MAX_PRICE)
     max_sell_price: int | None = Field(default=None, ge=0, le=MAX_PRICE)
     status: StockStatus | None = None
@@ -704,6 +766,7 @@ class ProductUpdate(BaseModel):
     published: bool | None = None
     # A new slug. The old one keeps resolving to this product (see product_slug_redirects).
     slug: str | None = None
+    sku: str | None = Field(default=None, max_length=64)
     seo_title: str | None = None
     seo_description: str | None = None
     seo_keywords: str | None = None
@@ -753,6 +816,16 @@ class ProductUpdate(BaseModel):
     def _slug(cls, value: str | None) -> str | None:
         return None if value is None else clean_slug(value)
 
+    @field_validator("sku")
+    @classmethod
+    def _sku(cls, value: str | None) -> str | None:
+        return clean_product_sku(value)
+
+    @field_validator("dropship_notes")
+    @classmethod
+    def _dropship_notes(cls, value: str | None) -> str | None:
+        return clean_dropship_notes(value)
+
     @field_validator("seo_title")
     @classmethod
     def _seo_title(cls, value: str | None) -> str | None:
@@ -772,6 +845,7 @@ class ProductUpdate(BaseModel):
 class AdminProductCard(BaseModel):
     id: uuid.UUID
     slug: str
+    sku: str | None = None
     title: str
     subtitle: str
     # `category` is the top-level ancestor's slug (the legacy gadgets/fashion value);
@@ -792,6 +866,8 @@ class AdminProductCard(BaseModel):
     weight_grams: int | None = None
     allow_dropshipping: bool = False
     dropship_price: int | None = None
+    dropship_suggested_price: int | None = None
+    dropship_notes: str | None = None
     min_sell_price: int | None = None
     max_sell_price: int | None = None
     status: StockStatus
@@ -911,6 +987,7 @@ class PublicProductCard(BaseModel):
 
     id: uuid.UUID
     slug: str
+    sku: str | None = None
     title: str
     subtitle: str
     category: str
