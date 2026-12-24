@@ -2,6 +2,12 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 10E: Partner Wallet, Billing, Payout-Method Delete & Language (2026-12-24). Branch `fix/phase10e-wallet-billing-i18n` → `testing`. No migrations.**
+  - **Admin-granted subscription metadata (`app/schemas/dropshipper_subscription.py`, `app/services/dropship_subscription_service.py`):** Added additive `payment_method` and `is_admin_granted` fields to `DropshipperSubscriptionRead` (populated from the latest `DropshipperSubscriptionPeriod` for the active plan in `get_effective_plan` and `get_effective_plan_readonly`), so the partner billing UI suppresses the insufficient-wallet warning for free `admin_grant` plans.
+  - **Verified payout-method delete (`204 No Content`), default ৳500 RTO reserve, and top-up realtime alerts:** Covered by `tests/test_phase10e_wallet_billing.py`.
+  - **Frontend (`implesia-mart`):** Paired in branch `fix/phase10e-wallet-billing-i18n`.
+  - Files touched: `app/schemas/dropshipper_subscription.py`, `app/services/dropship_subscription_service.py`, `tests/test_phase10e_wallet_billing.py`, `docs/CHANGELOG.md`, `docs/HANDOFF.md`.
+
 - **Phase 10D: Dropshipper Application, Rejection, Resubmission & KYC (2026-12-24). Branch `fix/phase10d-application-kyc` → `testing`. Additive migration `0159`.**
   - **Additive migration `0159_dropshipper_resubmitted_at.py` (`app/models/dropshipping.py`, `app/schemas/dropshipping.py`, `app/services/dropshipping_service.py`):** Adds nullable `dropshipper_profiles.resubmitted_at TIMESTAMPTZ` (working `downgrade()`, zero data loss). Resubmitting a rejected application sets `resubmitted_at` while preserving original `created_at`.
   - **Deterministic NID OCR on resubmit (`app/services/dropshipping_service.py`):** When re-applying with unchanged existing NID images, unchanged NID number, and no new OCR payload, preserves `existing.nid_check_status` and `existing.nid_check_details` instead of wiping them to `"needs_review"`.
