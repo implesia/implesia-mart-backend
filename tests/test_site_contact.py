@@ -53,6 +53,8 @@ async def test_public_serves_defaults_without_a_row(client: AsyncClient) -> None
         "phone": "01580569129",
         "whatsapp": "01580569129",
         "email": "implesiamart@gmail.com",
+        "address": "",
+        "opening_hours": "",
         "tel_href": "tel:+8801580569129",
         "whatsapp_href": "https://wa.me/8801580569129",
         "mailto_href": "mailto:implesiamart@gmail.com",

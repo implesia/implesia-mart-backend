@@ -19,6 +19,10 @@ class SiteContact(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     phone: Mapped[str] = mapped_column(String(11), nullable=False)
     whatsapp: Mapped[str] = mapped_column(String(11), nullable=False)
     email: Mapped[str] = mapped_column(String(254), nullable=False)
+    address: Mapped[str] = mapped_column(String(400), nullable=False, default="", server_default="")
+    opening_hours: Mapped[str] = mapped_column(
+        String(240), nullable=False, default="", server_default=""
+    )
 
     def __repr__(self) -> str:
         return f"<SiteContact {self.slug}>"

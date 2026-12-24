@@ -1,3 +1,10 @@
+# Phase 10G — SEO Technical Fixes (`fix/phase10g-seo-technical`, 2026-12-24)
+
+- Additive migration `0163_phase10g_site_contact_address_hours.py` (revises `0162`, single head `0163`, backup before apply): adds `site_contact.address` and `site_contact.opening_hours` (both empty `""` by default).
+- Read-only CLI `uv run python scripts/audit_phase10g_seo.py` reports wrong menu/footer category links, misspelled `home-applinces`, and product brand mismatches without mutating any DB rows.
+- Idempotent dry-run CLI `uv run python scripts/fix_category_slug_home_appliances.py` (default dry-run; `--apply` only after Tushar's approval & DB backup) renames `home-applinces` → `home-appliances` and updates saved menu links.
+- Cross-repo: ship with frontend `fix/phase10g-seo-technical`.
+
 # Phase 10F follow-up — CMS homepage title & bilingual H1 (`feat/phase10f-category-seo-content`, 2026-12-24)
 
 - Homepage SEO title stays on existing `site_settings.seo_title`. Additive migration `0161_site_settings_home_h1.py` adds nullable `seo_h1_bn` and `seo_h1_en` (`VARCHAR(160)`). Additive migration `0162_payout_method_id_index.py` indexes `dropshipper_payout_requests.payout_method_id`. Single head `0162`; backup before apply.

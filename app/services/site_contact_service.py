@@ -29,11 +29,19 @@ def international(local: str) -> str:
     return f"880{local[1:]}"
 
 
-def _public(phone: str, whatsapp: str, email: str) -> SiteContactPublic:
+def _public(
+    phone: str,
+    whatsapp: str,
+    email: str,
+    address: str = "",
+    opening_hours: str = "",
+) -> SiteContactPublic:
     return SiteContactPublic(
         phone=phone,
         whatsapp=whatsapp,
         email=email,
+        address=address,
+        opening_hours=opening_hours,
         tel_href=f"tel:+{international(phone)}",
         whatsapp_href=f"https://wa.me/{international(whatsapp)}",
         mailto_href=f"mailto:{email}",
@@ -61,7 +69,15 @@ async def admin_view(db: AsyncSession) -> SiteContactAdmin:
     )
     if phone is None or whatsapp is None or email is None:
         return defaults()  # a bad stored row never breaks the storefront
-    return SiteContactAdmin(**_public(phone, whatsapp, email).model_dump())
+    return SiteContactAdmin(
+        **_public(
+            phone,
+            whatsapp,
+            email,
+            address=(row.address or "").strip(),
+            opening_hours=(row.opening_hours or "").strip(),
+        ).model_dump()
+    )
 
 
 async def public_view(db: AsyncSession) -> SiteContactPublic:
@@ -74,7 +90,11 @@ async def update(db: AsyncSession, payload: SiteContactWrite) -> SiteContactAdmi
     if row is None:
         row = SiteContact(slug=CONTACT_SLUG, phone="", whatsapp="", email="")
         db.add(row)
-    row.phone, row.whatsapp, row.email = payload.phone, payload.whatsapp, payload.email
+    row.phone = payload.phone
+    row.whatsapp = payload.whatsapp
+    row.email = payload.email
+    row.address = payload.address
+    row.opening_hours = payload.opening_hours
     await db.commit()
     return await admin_view(db)
 
