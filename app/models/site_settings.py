@@ -17,6 +17,8 @@ class SiteSettings(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     seo_title: Mapped[str | None] = mapped_column(String(70), nullable=True)
     seo_description: Mapped[str | None] = mapped_column(String(170), nullable=True)
     seo_title_template: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    seo_h1_bn: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    seo_h1_en: Mapped[str | None] = mapped_column(String(160), nullable=True)
 
     def __repr__(self) -> str:
         return f"<SiteSettings {self.slug}>"

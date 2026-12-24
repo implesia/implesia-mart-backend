@@ -2,6 +2,12 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 10F follow-up: Homepage H1 CMS fields (2026-12-24). Branch `feat/phase10f-category-seo-content` → `testing`. Additive migration `0161`.**
+  - **Additive migration `0161_site_settings_home_h1.py` (`app/models/site_settings.py`, `app/schemas/site_settings.py`, `app/services/site_settings_service.py`):** Adds nullable `site_settings.seo_h1_bn` and `seo_h1_en` (`varchar(160)`). Public and admin `GET`/`PATCH /site/settings` now return and accept these fields. `null` or blank clears a field so the storefront keeps its built-in H1. Existing title/description/template behavior is unchanged. Working `downgrade()`, zero data loss.
+  - Tests: `tests/test_site_settings.py`.
+  - **Frontend (`implesia-mart`):** Paired in branch `feat/phase10f-category-seo-content`. Admin › Site › SEO edits homepage title (existing `seo_title`) plus BN/EN H1. Empty H1 falls back to the multi-category defaults.
+  - Files touched: `alembic/versions/0161_site_settings_home_h1.py`, `app/models/site_settings.py`, `app/schemas/site_settings.py`, `app/services/site_settings_service.py`, `tests/test_site_settings.py`, `bruno/Public/Site/01 Get Settings.bru`, `bruno/Private/Site/01 Get Settings.bru`, `bruno/Private/Site/02 Update Settings.bru`, `docs/CHANGELOG.md`, `docs/HANDOFF.md`, `docs/API.md`, `docs/BUSINESS_LOGIC.md`.
+
 - **Phase 10F: Category SEO Content, Blog Related Categories & Read-Only SEO Audit (2026-12-24). Branch `feat/phase10f-category-seo-content` → `testing`. Additive migration `0160`.**
   - **Additive migration `0160_phase10f_category_seo_and_blog_links.py` (`app/models/category.py`, `app/models/blogs/posts.py`):** Adds `categories.seo_content` (`JSON`, server default `'{}'`) for editable BN/EN intro, buying guide, and FAQ per category, and `blog_posts.related_category_slugs` (`JSON`, server default `'[]'`). Working `downgrade()`, zero data loss.
   - **Reusable category SEO & appendix seed (`app/services/category_seo_seed.py`, `app/schemas/category.py`, `app/services/category_service.py`):** Exposes `meta_title`, `meta_description`, and `seo_content` on `CategoryNode`, `CategoryDetail`, and `CategoryAdminRead`. Resolves admin-saved content first, then Phase 10F appendix copy for current production categories, then a safe category-driven fallback for any future category without a code change.

@@ -21,6 +21,8 @@ def _read(row: SiteSettings | None) -> SiteSettingsRead:
         seo_title=_blank(row.seo_title),
         seo_description=_blank(row.seo_description),
         seo_title_template=_blank(row.seo_title_template),
+        seo_h1_bn=_blank(row.seo_h1_bn),
+        seo_h1_en=_blank(row.seo_h1_en),
     )
 
 
@@ -48,6 +50,10 @@ async def update(db: AsyncSession, payload: SiteSettingsUpdate) -> SiteSettingsR
         row.seo_description = payload.seo_description
     if "seo_title_template" in sent:
         row.seo_title_template = payload.seo_title_template
+    if "seo_h1_bn" in sent:
+        row.seo_h1_bn = payload.seo_h1_bn
+    if "seo_h1_en" in sent:
+        row.seo_h1_en = payload.seo_h1_en
     await db.commit()
     await db.refresh(row)
     return _read(row)
