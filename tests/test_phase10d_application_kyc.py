@@ -121,6 +121,7 @@ async def test_phase10d_apply_reject_resubmit_approve_flow(
                 },
                 "payout_method": "bkash",
                 "payout_account_number": "01710400001",
+                "policy_accepted": True,
                 "payout_account_name": "Phase10D Applicant",
             },
         )
@@ -176,6 +177,7 @@ async def test_phase10d_apply_reject_resubmit_approve_flow(
                 "nid_number": "1234567890",
                 "payout_method": "bkash",
                 "payout_account_number": "01710400001",
+                "policy_accepted": True,
                 "payout_account_name": "Phase10D Applicant",
             },
         )

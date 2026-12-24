@@ -76,6 +76,7 @@ async def test_dropshipper_apply_publishes_admin_realtime_event(
                 "nid_number": "1234567890",
                 "payout_method": "bkash",
                 "payout_account_number": "01716000001",
+                "policy_accepted": True,
                 "payout_account_name": "Phase1 Owner",
             },
         )

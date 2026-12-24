@@ -60,6 +60,7 @@ async def _create_partner(
             "shop_address": "Mirpur, Dhaka",
             "payout_method": "bkash",
             "payout_account_number": phone,
+            "policy_accepted": True,
             "payout_account_name": shop_name,
         },
     )

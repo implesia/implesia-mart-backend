@@ -205,6 +205,7 @@ async def test_nid_goes_to_private_storage_only_and_never_exposes_public_url_or_
             "nid_front_url": "/media/dropshippers/leak.png",
             "payout_method": "bkash",
             "payout_account_number": "01744000001",
+            "policy_accepted": True,
         },
     )
     assert bad_apply.status_code == 422
@@ -221,6 +222,7 @@ async def test_nid_goes_to_private_storage_only_and_never_exposes_public_url_or_
             "nid_back_token": ub["upload_token"],
             "payout_method": "bkash",
             "payout_account_number": "01744000001",
+            "policy_accepted": True,
         },
     )
     assert applied.status_code == 201, applied.text
@@ -330,6 +332,7 @@ async def test_owner_only_access_and_cross_user_token_isolation(
             "nid_front_token": token_a,
             "payout_method": "bkash",
             "payout_account_number": "01744000011",
+            "policy_accepted": True,
         },
     )
     assert hijack.status_code == 422
@@ -345,6 +348,7 @@ async def test_owner_only_access_and_cross_user_token_isolation(
             "nid_front_token": token_a,
             "payout_method": "bkash",
             "payout_account_number": "01744000010",
+            "policy_accepted": True,
         },
     )
     assert ap_a.status_code == 201
@@ -441,6 +445,7 @@ async def test_upload_guards_status_type_size_and_production_refusal(
             "shop_phone": "01744000020",
             "payout_method": "bkash",
             "payout_account_number": "01744000020",
+            "policy_accepted": True,
         },
     )
     assert ap.status_code == 201
@@ -480,6 +485,7 @@ async def test_upload_guards_status_type_size_and_production_refusal(
             "nid_front_token": reapply_up.json()["upload_token"],
             "payout_method": "bkash",
             "payout_account_number": "01744000020",
+            "policy_accepted": True,
         },
     )
     assert reap.status_code == 201
@@ -544,6 +550,7 @@ async def test_migration_script_dry_run_and_apply_preserves_public_originals(
             "shop_phone": "01744000030",
             "payout_method": "bkash",
             "payout_account_number": "01744000030",
+            "policy_accepted": True,
         },
     )
     assert ap.status_code == 201

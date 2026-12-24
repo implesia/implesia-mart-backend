@@ -51,7 +51,7 @@ class DropshipperPlanListResponse(BaseModel):
     launch_free_active: bool = False
     launch_free_ends_at: datetime | None = None
     launch_notice_days: int = 14
-    subscription_grace_days: int = 3
+    subscription_grace_days: int = 7
 
 
 class AdminDropshipperPlanUpdate(BaseModel):
@@ -121,7 +121,7 @@ class EffectivePlanResponse(BaseModel):
     launch_free_mode: bool = False
     launch_free_active: bool = False
     launch_free_ends_at: datetime | None = None
-    subscription_grace_days: int = 3
+    subscription_grace_days: int = 7
 
 
 class SubscribeWalletRequest(BaseModel):

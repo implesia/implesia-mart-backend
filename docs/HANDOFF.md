@@ -1,3 +1,11 @@
+# Dropshipper Policy v1.0 — Defaults, RTO Guard, Mandatory Acceptance & Payout Fees (`feat/dropshipper-policy-v1`, 2026-12-24)
+
+- Additive migration `0164_dropshipper_policy_v1_and_payout_fee.py` (revises `0163`, single head `0164`, working `downgrade()`, backup before apply): adds `trusted_max_rto_percent` (default `30`), `mfs_payout_fee_type` (`'percent'`), `mfs_payout_fee_value` (`0`), `bank_payout_fee_flat` (`0`) on `dropshipping_settings`; nullable `policy_version` + `policy_accepted_at` on `dropshipper_profiles`; `payout_fee_amount` (`0`) + nullable `net_payout_amount` on `dropshipper_payout_requests`; aligns Business plan (`max_external_products=100`, `max_templates=5`, `allow_priority_support=False`, `allow_own_courier_api=False`) and policy defaults (`-300`, `5`, `7` grace days, `15` auto-suspend min orders) without overwriting custom admin values or deleting external products.
+- `POST /api/v1/dropshipper/apply` now requires `policy_accepted: true` (`422 policy_not_accepted` otherwise) and stores `policy_version` (default `"v1.0"`) + UTC `policy_accepted_at`.
+- `New → Trusted` auto-promotion requires both `delivered_count >= trusted_delivery_threshold` AND partner RTO % `<= trusted_max_rto_percent`.
+- `POST /api/v1/dropshipper/payouts` computes and snapshots `payout_fee_amount` and `net_payout_amount` server-side using `Decimal` `ROUND_HALF_UP` (Bank free by default, MFS percent or flat configurable in Admin Dropshipping Settings).
+- Cross-repo: ship with frontend `feat/dropshipper-policy-v1`.
+
 # Phase 10G — SEO Technical Fixes (`fix/phase10g-seo-technical`, 2026-12-24)
 
 - Additive migration `0163_phase10g_site_contact_address_hours.py` (revises `0162`, single head `0163`, backup before apply): adds `site_contact.address` and `site_contact.opening_hours` (both empty `""` by default).

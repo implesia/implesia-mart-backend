@@ -265,10 +265,10 @@ async def create_external_product(
             if max_ext == 0:
                 raise PlanLimitError(
                     f"Your {eff.plan.name} plan does not include own external products. "
-                    "Upgrade to Growth (up to 15) or Business (unlimited) to add products.",
+                    "Upgrade to Growth (up to 15) or Business (up to 100) to add products.",
                     message_bn=(
                         f"আপনার {eff.plan.name} প্ল্যানে নিজস্ব এক্সটার্নাল প্রোডাক্ট যোগ করা যাবে না। "
-                        "Growth (সর্বোচ্চ ১৫টি) বা Business (আনলিমিটেড) প্ল্যানে আপগ্রেড করুন।"
+                        "Growth (সর্বোচ্চ ১৫টি) বা Business (সর্বোচ্চ ১০০টি) প্ল্যানে আপগ্রেড করুন।"
                     ),
                     required_plan="growth",
                     current_plan=eff.plan.slug,

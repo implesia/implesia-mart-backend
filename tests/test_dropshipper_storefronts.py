@@ -45,6 +45,7 @@ async def _create_approved_dropshipper(
             "shop_address": "Banani, Dhaka",
             "payout_method": "bkash",
             "payout_account_number": phone,
+            "policy_accepted": True,
             "payout_account_name": "Store Owner",
         },
     )

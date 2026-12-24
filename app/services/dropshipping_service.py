@@ -220,6 +220,8 @@ def _profile_read(
         rejection_reason=profile.rejection_reason,
         resubmitted_at=profile.resubmitted_at,
         approved_at=profile.approved_at,
+        policy_version=profile.policy_version,
+        policy_accepted_at=profile.policy_accepted_at,
         created_at=profile.created_at,
         updated_at=profile.updated_at,
     )
@@ -269,11 +271,14 @@ def _partner_read(
 
 
 def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
+    raw_fee_type = str(getattr(row, "mfs_payout_fee_type", "percent") or "percent").lower()
+    fee_type: Literal["percent", "flat"] = "flat" if raw_fee_type == "flat" else "percent"
     return DropshippingSettingsRead(
         enabled=row.enabled,
         registration_fee=row.registration_fee,
         new_seller_max_active_orders=row.new_seller_max_active_orders,
         trusted_delivery_threshold=row.trusted_delivery_threshold,
+        trusted_max_rto_percent=int(getattr(row, "trusted_max_rto_percent", 30) or 0),
         negative_wallet_limit=row.negative_wallet_limit,
         payout_unlock_days=row.payout_unlock_days,
         require_cod_reconciled=row.require_cod_reconciled,
@@ -328,19 +333,28 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         payout_holidays=row.payout_holidays,
         payout_account_change_cooldown_hours=row.payout_account_change_cooldown_hours,
         dropship_rto_reserve_amount=int(getattr(row, "dropship_rto_reserve_amount", 500) or 0),
+        mfs_payout_fee_type=fee_type,
+        mfs_payout_fee_value=float(getattr(row, "mfs_payout_fee_value", 0) or 0),
+        bank_payout_fee_flat=int(getattr(row, "bank_payout_fee_flat", 0) or 0),
         updated_at=row.updated_at,
     )
 
 
 def _settings_summary(row: DropshippingSettings) -> DropshippingSettingsSummary:
+    raw_fee_type = str(getattr(row, "mfs_payout_fee_type", "percent") or "percent").lower()
+    fee_type: Literal["percent", "flat"] = "flat" if raw_fee_type == "flat" else "percent"
     return DropshippingSettingsSummary(
         enabled=row.enabled,
         registration_fee=row.registration_fee,
         new_seller_max_active_orders=row.new_seller_max_active_orders,
         trusted_delivery_threshold=row.trusted_delivery_threshold,
+        trusted_max_rto_percent=int(getattr(row, "trusted_max_rto_percent", 30) or 0),
         payout_unlock_days=row.payout_unlock_days,
         min_withdrawal_amount=row.min_withdrawal_amount,
         dropship_rto_reserve_amount=int(getattr(row, "dropship_rto_reserve_amount", 500) or 0),
+        mfs_payout_fee_type=fee_type,
+        mfs_payout_fee_value=float(getattr(row, "mfs_payout_fee_value", 0) or 0),
+        bank_payout_fee_flat=int(getattr(row, "bank_payout_fee_flat", 0) or 0),
         rto_charge_mode=RtoChargeMode(row.rto_charge_mode),
         rto_fixed_fee=row.rto_fixed_fee,
         platform_fee_percent=row.platform_fee_percent,
@@ -482,6 +496,20 @@ async def update_settings(
     launch_changed = False
 
     data = payload.model_dump(exclude_unset=True)
+    eff_fee_type = str(
+        data.get("mfs_payout_fee_type") or getattr(row, "mfs_payout_fee_type", "percent")
+    ).lower()
+    eff_fee_val = float(
+        data["mfs_payout_fee_value"]
+        if data.get("mfs_payout_fee_value") is not None
+        else getattr(row, "mfs_payout_fee_value", 0) or 0
+    )
+    if eff_fee_type == "percent" and eff_fee_val > 100.0:
+        raise UnprocessableError(
+            "MFS percentage payout fee cannot exceed 100%.",
+            code="invalid_mfs_payout_fee",
+            message_bn="MFS শতাংশ পেআউট ফি ১০০%-এর বেশি হতে পারবে না।",
+        )
     for field_name, value in data.items():
         if value is None:
             continue
@@ -555,6 +583,14 @@ async def apply_dropshipper(
             "Dropshipping applications are currently paused",
             code="dropshipping_paused",
         )
+    if not payload.policy_accepted:
+        raise UnprocessableError(
+            "You must read and accept the Dropshipper Policy before applying.",
+            code="policy_not_accepted",
+            message_bn="আবেদন করার আগে ড্রপশিপার নীতিমালা পড়ে মেনে নিতে হবে।",
+        )
+    accepted_version = (payload.policy_version or "v1.0").strip() or "v1.0"
+    accepted_at = datetime.now(UTC)
 
     # B-02: If the user already has a login email, NEVER mutate user.email (store differing
     # email in profile.contact_email). If a phone-only user has no login email yet and
@@ -637,6 +673,8 @@ async def apply_dropshipper(
         existing.status = DropshipperStatus.PENDING.value
         existing.rejection_reason = None
         existing.resubmitted_at = datetime.now(UTC)
+        existing.policy_version = accepted_version
+        existing.policy_accepted_at = accepted_at
         existing.shop_slug = slug
         existing.shop_name = payload.shop_name
         existing.shop_phone = payload.shop_phone
@@ -672,7 +710,11 @@ async def apply_dropshipper(
             actor_type=AccountEventActorType.PARTNER,
             actor_user_id=user.id,
             status=DropshipperStatus.PENDING.value,
-            metadata={"shop_name": existing.shop_name, "reapplied": True},
+            metadata={
+                "shop_name": existing.shop_name,
+                "reapplied": True,
+                "policy_version": accepted_version,
+            },
         )
         await db.commit()
         await db.refresh(existing)
@@ -721,6 +763,8 @@ async def apply_dropshipper(
         payout_account_name=payload.payout_account_name,
         bank_name=payload.bank_name,
         bank_branch=payload.bank_branch,
+        policy_version=accepted_version,
+        policy_accepted_at=accepted_at,
     )
     db.add(profile)
     await db.flush()

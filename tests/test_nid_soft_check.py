@@ -84,6 +84,7 @@ def _apply_body(phone: str, nid: str, **extra: Any) -> dict[str, Any]:
         "nid_number": nid,
         "payout_method": "bkash",
         "payout_account_number": phone,
+        "policy_accepted": True,
     }
     body.update(extra)
     return body
