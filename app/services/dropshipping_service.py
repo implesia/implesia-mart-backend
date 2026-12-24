@@ -27,6 +27,7 @@ from app.models.dropshipping import (
     DropshipperProfile,
     DropshipperStatus,
     DropshipperTier,
+    DropshipperWarning,
     DropshippingSettings,
     PayoutMethod,
     RtoChargeMode,
@@ -39,6 +40,7 @@ from app.schemas.dropshipping import (
     NID_INVALID_MESSAGE_EN,
     AdminDropshipperListResponse,
     AdminDropshipperPartnerRead,
+    AdminDropshipperWarningCreate,
     AdminDropshippingOverview,
     DropshipperApplyRequest,
     DropshipperCatalogMediaItem,
@@ -51,6 +53,8 @@ from app.schemas.dropshipping import (
     DropshipperProfileRead,
     DropshipperProfileUpdate,
     DropshipperUploadResponse,
+    DropshipperWarningListResponse,
+    DropshipperWarningRead,
     DropshippingSettingsRead,
     DropshippingSettingsSummary,
     DropshippingSettingsUpdate,
@@ -222,6 +226,8 @@ def _profile_read(
         approved_at=profile.approved_at,
         policy_version=profile.policy_version,
         policy_accepted_at=profile.policy_accepted_at,
+        warning_count=int(getattr(profile, "warning_count", 0) or 0),
+        last_warning_at=getattr(profile, "last_warning_at", None),
         created_at=profile.created_at,
         updated_at=profile.updated_at,
     )
@@ -241,18 +247,19 @@ def _partner_read(
         max(0, profile.delivered_count) + max(0, profile.returned_count) + max(0, cancelled_count)
     )
     cancel_rate = round((cancelled_count / denom) * 100.0, 2) if denom > 0 else 0.0
+    rto_denom = max(0, profile.delivered_count) + max(0, profile.returned_count)
+    rto_pct = round((profile.returned_count / rto_denom) * 100.0, 2) if rto_denom > 0 else 0.0
     eligible = False
-    if (
-        settings_row is not None
-        and profile.status == DropshipperStatus.APPROVED.value
-        and not profile.auto_forward_locked
-    ):
-        rto_denom = max(0, profile.delivered_count) + max(0, profile.returned_count)
-        rto_pct = round((profile.returned_count / rto_denom) * 100.0, 2) if rto_denom > 0 else 0.0
-        eligible = (
-            profile.delivered_count >= settings_row.auto_forward_eligible_min_delivered
-            and rto_pct < float(settings_row.auto_forward_eligible_max_rto_percent)
-        )
+    advisory_high_risk = False
+    if settings_row is not None:
+        if profile.status == DropshipperStatus.APPROVED.value and not profile.auto_forward_locked:
+            eligible = (
+                profile.delivered_count >= settings_row.auto_forward_eligible_min_delivered
+                and rto_pct < float(settings_row.auto_forward_eligible_max_rto_percent)
+            )
+        min_orders = int(getattr(settings_row, "auto_suspend_min_orders", 15) or 15)
+        max_rto = float(getattr(settings_row, "auto_suspend_max_rto_percent", 45) or 45)
+        advisory_high_risk = rto_denom >= min_orders and rto_pct >= max_rto
     return AdminDropshipperPartnerRead(
         **base.model_dump(),
         user_full_name=user.full_name,
@@ -265,6 +272,7 @@ def _partner_read(
         cancelled_count=cancelled_count,
         cancel_rate=cancel_rate,
         auto_forward_eligible=eligible,
+        advisory_high_risk=advisory_high_risk,
         nid_check_status=_stored_nid_check_status(profile.nid_check_status),
         nid_check_details=_stored_nid_check_details(profile.nid_check_details),
     )
@@ -2107,3 +2115,176 @@ async def admin_set_auto_forward_lock(
             ),
         )
     return _partner_read(profile, user)
+
+
+def _warning_read(
+    row: DropshipperWarning, *, created_by_name: str | None = None
+) -> DropshipperWarningRead:
+    sev: Literal["warning", "final_warning", "hold_notice"] = (
+        row.severity  # type: ignore[assignment]
+        if row.severity in ("warning", "final_warning", "hold_notice")
+        else "warning"
+    )
+    return DropshipperWarningRead(
+        id=row.id,
+        profile_id=row.profile_id,
+        dropshipper_id=row.dropshipper_id,
+        severity=sev,
+        reason_code=row.reason_code,
+        title=row.title,
+        message=row.message,
+        email_sent=bool(row.email_sent),
+        created_by=row.created_by,
+        created_by_name=created_by_name,
+        created_at=row.created_at,
+    )
+
+
+async def admin_send_partner_warning(
+    db: AsyncSession,
+    profile_id: uuid.UUID,
+    payload: AdminDropshipperWarningCreate,
+    *,
+    admin_user: User,
+) -> DropshipperWarningRead:
+    """Issue a non-banning admin warning/notice to a dropshipper partner.
+
+    Increments `warning_count`, updates `last_warning_at`, records an immutable
+    `dropshipper_warnings` audit row, sends an in-app partner notification, and
+    attempts a free email via `email_service` (gracefully catching any SMTP
+    failure and saving `email_sent=False`). Never auto-bans.
+    """
+    from app.services import email_service, notification_service
+
+    profile, user = await _load_partner_pair(db, profile_id)
+    now = datetime.now(UTC)
+
+    title = payload.title.strip()
+    message = payload.message.strip()
+    reason_code = re.sub(r"[^a-z0-9_]+", "_", payload.reason_code.strip().lower()).strip("_")
+    if not reason_code:
+        reason_code = "custom"
+
+    profile.warning_count = int(getattr(profile, "warning_count", 0) or 0) + 1
+    profile.last_warning_at = now
+
+    warning = DropshipperWarning(
+        profile_id=profile.id,
+        dropshipper_id=profile.user_id,
+        severity=payload.severity,
+        reason_code=reason_code[:48],
+        title=title[:180],
+        message=message[:2000],
+        email_sent=False,
+        created_by=admin_user.id,
+    )
+    db.add(warning)
+    await db.flush()
+
+    sev_bn = {
+        "warning": "নীতিমালা সতর্কতা",
+        "final_warning": "চূড়ান্ত সতর্কতা",
+        "hold_notice": "হোল্ড নোটিশ",
+    }.get(payload.severity, "নীতিমালা সতর্কতা")
+
+    await notification_service.create_dropshipper_notification(
+        db,
+        profile.user_id,
+        title=title,
+        message=message,
+        title_bn=f"[{sev_bn}] {title}",
+        message_bn=message,
+        notif_type="dropshipper_warning",
+        url="/dropshipper",
+        commit=False,
+    )
+
+    recipient_email = (profile.contact_email or user.email or "").strip()
+    if recipient_email:
+        try:
+            lang = await notification_service.resolve_user_language(
+                db, profile.user_id, fallback="bn"
+            )
+            base_url = (app_settings.admin_base_url or "https://implesia.com").rstrip("/")
+            sent = await email_service.send_email(
+                to_email=recipient_email,
+                template="dropshipper_warning",
+                language=lang,
+                context={
+                    "shop_name": profile.shop_name,
+                    "severity": payload.severity,
+                    "title": title,
+                    "message": message,
+                    "dashboard_url": f"{base_url}/dropshipper",
+                },
+            )
+            warning.email_sent = bool(sent)
+        except Exception as exc:
+            logger.warning(
+                "dropshipper_warning_email_failed",
+                profile_id=str(profile.id),
+                error_type=type(exc).__name__,
+            )
+            warning.email_sent = False
+
+    await db.commit()
+    await db.refresh(warning)
+    return _warning_read(warning, created_by_name=admin_user.full_name)
+
+
+async def admin_list_partner_warnings(
+    db: AsyncSession,
+    profile_id: uuid.UUID,
+    *,
+    limit: int = 50,
+) -> DropshipperWarningListResponse:
+    await _load_partner_pair(db, profile_id)
+    total = int(
+        await db.scalar(
+            select(func.count(DropshipperWarning.id)).where(
+                DropshipperWarning.profile_id == profile_id
+            )
+        )
+        or 0
+    )
+    rows = (
+        await db.execute(
+            select(DropshipperWarning, User.full_name)
+            .outerjoin(User, User.id == DropshipperWarning.created_by)
+            .where(DropshipperWarning.profile_id == profile_id)
+            .order_by(DropshipperWarning.created_at.desc())
+            .limit(max(1, min(limit, 100)))
+        )
+    ).all()
+    items = [_warning_read(w, created_by_name=admin_name) for w, admin_name in rows]
+    return DropshipperWarningListResponse(items=items, total=total)
+
+
+async def list_my_warnings(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    limit: int = 10,
+) -> DropshipperWarningListResponse:
+    total = int(
+        await db.scalar(
+            select(func.count(DropshipperWarning.id)).where(
+                DropshipperWarning.dropshipper_id == user_id
+            )
+        )
+        or 0
+    )
+    rows = (
+        (
+            await db.execute(
+                select(DropshipperWarning)
+                .where(DropshipperWarning.dropshipper_id == user_id)
+                .order_by(DropshipperWarning.created_at.desc())
+                .limit(max(1, min(limit, 50)))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    items = [_warning_read(w) for w in rows]
+    return DropshipperWarningListResponse(items=items, total=total)

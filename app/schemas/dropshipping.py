@@ -417,6 +417,8 @@ class DropshipperProfileRead(BaseModel):
     approved_at: datetime | None
     policy_version: str | None = None
     policy_accepted_at: datetime | None = None
+    warning_count: int = 0
+    last_warning_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -538,9 +540,36 @@ class AdminDropshipperPartnerRead(DropshipperProfileRead):
     cancelled_count: int = 0
     cancel_rate: float = 0.0
     auto_forward_eligible: bool = False
+    advisory_high_risk: bool = False
     # Soft browser OCR result. Null on applications saved before this column existed.
     nid_check_status: Literal["passed", "needs_review"] | None = None
     nid_check_details: NidCheckDetails | None = None
+
+
+class AdminDropshipperWarningCreate(BaseModel):
+    severity: Literal["warning", "final_warning", "hold_notice"] = "warning"
+    reason_code: str = Field(default="custom", min_length=1, max_length=48)
+    title: str = Field(..., min_length=3, max_length=180)
+    message: str = Field(..., min_length=5, max_length=2000)
+
+
+class DropshipperWarningRead(BaseModel):
+    id: uuid.UUID
+    profile_id: uuid.UUID
+    dropshipper_id: uuid.UUID
+    severity: Literal["warning", "final_warning", "hold_notice"]
+    reason_code: str
+    title: str
+    message: str
+    email_sent: bool = False
+    created_by: uuid.UUID | None = None
+    created_by_name: str | None = None
+    created_at: datetime
+
+
+class DropshipperWarningListResponse(BaseModel):
+    items: list[DropshipperWarningRead]
+    total: int
 
 
 class AdminDropshipperListResponse(BaseModel):

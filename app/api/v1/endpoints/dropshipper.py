@@ -25,6 +25,7 @@ from app.schemas.dropshipping import (
     DropshipperProfileRead,
     DropshipperProfileUpdate,
     DropshipperUploadResponse,
+    DropshipperWarningListResponse,
     PartnerNotificationPreferencesRead,
     PartnerNotificationPreferencesUpdate,
 )
@@ -53,6 +54,15 @@ async def get_dropshipper_me(
     user: CurrentUser,
 ) -> DropshipperMeResponse:
     return await dropshipping_service.get_me(db, user)
+
+
+@router.get("/warnings", response_model=DropshipperWarningListResponse)
+async def get_my_warnings(
+    db: DbSession,
+    user: CurrentUser,
+    limit: int = Query(10, ge=1, le=50),
+) -> DropshipperWarningListResponse:
+    return await dropshipping_service.list_my_warnings(db, user.id, limit=limit)
 
 
 def _trusted_api_hosts(request: Request) -> set[str]:
