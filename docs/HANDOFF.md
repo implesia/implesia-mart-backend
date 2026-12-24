@@ -6,6 +6,13 @@
 - Read-only dry-run audit (`uv run python scripts/audit_phase10f_seo.py`) reports stale hardcoded prices, missing blog links, and empty categories without rewriting existing catalog/blog rows.
 - Cross-repo: ship with frontend `feat/phase10f-category-seo-content`.
 
+# Phase 10E — Partner Wallet, Billing, Payout-Method Delete & Language (`fix/phase10e-wallet-billing-i18n`, 2026-12-24)
+
+- Exposed additive `payment_method` and `is_admin_granted` on `DropshipperSubscriptionRead` (populated from the latest `DropshipperSubscriptionPeriod`) so free `admin_grant` plans never trigger insufficient-wallet warnings in partner billing.
+- Verified `DELETE /api/v1/dropshipper/payout-methods/{id}` returns `204 No Content`, default Hybrid RTO reserve stays `৳500`, and top-up realtime alerts (`dropshipping.alert`) continue firing cleanly.
+- No DB migrations (Alembic head stays `0159`).
+- Cross-repo: ship with frontend `fix/phase10e-wallet-billing-i18n`.
+
 # Phase 10D — Dropshipper Application, Rejection, Resubmission & KYC (`fix/phase10d-application-kyc`, 2026-12-24)
 
 - Additive migration `0159_dropshipper_resubmitted_at.py` (single head `0159`, backup before apply): adds nullable `dropshipper_profiles.resubmitted_at`. Resubmit sets `resubmitted_at` without modifying `created_at`.
