@@ -1386,7 +1386,9 @@ async def export_events_xlsx(
 async def list_partner_notes(
     db: AsyncSession, profile_id: uuid.UUID
 ) -> PartnerAdminNoteListResponse:
-    await _get_profile_or_404(db, profile_id)
+    from app.models.dropshipper_subscription import AccountEventType, DropshipperAccountEvent
+
+    profile = await _get_profile_or_404(db, profile_id)
     notes = list(
         (
             await db.scalars(
@@ -1396,26 +1398,64 @@ async def list_partner_notes(
             )
         ).all()
     )
-    author_ids = {n.author_id for n in notes if n.author_id is not None}
+    rej_events = list(
+        (
+            await db.scalars(
+                select(DropshipperAccountEvent)
+                .where(
+                    DropshipperAccountEvent.dropshipper_id == profile.user_id,
+                    DropshipperAccountEvent.event_type
+                    == AccountEventType.APPLICATION_REJECTED.value,
+                    DropshipperAccountEvent.reason.is_not(None),
+                )
+                .order_by(desc(DropshipperAccountEvent.occurred_at))
+            )
+        ).all()
+    )
+
+    author_ids: set[uuid.UUID] = {n.author_id for n in notes if n.author_id is not None}
+    for ev in rej_events:
+        if ev.actor_user_id is not None:
+            author_ids.add(ev.actor_user_id)
     authors: dict[uuid.UUID, str] = {}
     if author_ids:
         for u in (await db.scalars(select(User).where(User.id.in_(author_ids)))).all():
             authors[u.id] = u.full_name or u.email or str(u.id)
-    return PartnerAdminNoteListResponse(
-        items=[
+
+    items: list[PartnerAdminNoteRead] = [
+        PartnerAdminNoteRead(
+            id=n.id,
+            profile_id=n.profile_id,
+            dropshipper_id=n.dropshipper_id,
+            author_id=n.author_id,
+            author_name=authors.get(n.author_id) if n.author_id else None,
+            body=n.body,
+            created_at=n.created_at,
+        )
+        for n in notes
+    ]
+    existing_bodies = {n.body.strip() for n in notes}
+    for ev in rej_events:
+        reason_text = (ev.reason or "").strip()
+        if not reason_text:
+            continue
+        formatted = f"[Rejection reason] {reason_text}"
+        if formatted in existing_bodies:
+            continue
+        existing_bodies.add(formatted)
+        items.append(
             PartnerAdminNoteRead(
-                id=n.id,
-                profile_id=n.profile_id,
-                dropshipper_id=n.dropshipper_id,
-                author_id=n.author_id,
-                author_name=authors.get(n.author_id) if n.author_id else None,
-                body=n.body,
-                created_at=n.created_at,
+                id=ev.id,
+                profile_id=profile.id,
+                dropshipper_id=profile.user_id,
+                author_id=ev.actor_user_id,
+                author_name=authors.get(ev.actor_user_id) if ev.actor_user_id else None,
+                body=formatted,
+                created_at=ev.occurred_at,
             )
-            for n in notes
-        ],
-        total=len(notes),
-    )
+        )
+    items.sort(key=lambda item: item.created_at, reverse=True)
+    return PartnerAdminNoteListResponse(items=items, total=len(items))
 
 
 async def create_partner_note(

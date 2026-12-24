@@ -218,6 +218,7 @@ def _profile_read(
         returned_count=profile.returned_count,
         rto_rate=_rto_rate(profile.delivered_count, profile.returned_count),
         rejection_reason=profile.rejection_reason,
+        resubmitted_at=profile.resubmitted_at,
         approved_at=profile.approved_at,
         created_at=profile.created_at,
         updated_at=profile.updated_at,
@@ -635,6 +636,7 @@ async def apply_dropshipper(
         )
         existing.status = DropshipperStatus.PENDING.value
         existing.rejection_reason = None
+        existing.resubmitted_at = datetime.now(UTC)
         existing.shop_slug = slug
         existing.shop_name = payload.shop_name
         existing.shop_phone = payload.shop_phone
@@ -642,10 +644,19 @@ async def apply_dropshipper(
         existing.shop_logo_url = payload.shop_logo_url
         existing.shop_address = payload.shop_address
         existing.business_url = payload.business_url
+        nid_unchanged = (
+            not payload.nid_front_token
+            and not payload.nid_back_token
+            and nid_norm == existing.nid_number_normalized
+            and payload.nid_check_status is None
+            and payload.nid_check_details is None
+            and existing.nid_check_status is not None
+        )
         existing.nid_number = payload.nid_number
         existing.nid_number_normalized = nid_norm
-        existing.nid_check_status = nid_check_status
-        existing.nid_check_details = nid_check_details
+        if not nid_unchanged:
+            existing.nid_check_status = nid_check_status
+            existing.nid_check_details = nid_check_details
         # Never write public nid_front_url / nid_back_url; only store private keys.
         existing.nid_front_key = nid_front_key
         existing.nid_back_key = nid_back_key
@@ -748,6 +759,7 @@ async def _notify_application_submitted(
         admin_path=f"/admin/dropshipping/partners/{profile.id}",
         entity_id=str(profile.id),
     )
+    await dropship_notification_service.publish_admin_dropshipping_badges(db)
     await dropship_notification_service.notify_partner_event(
         db,
         profile=profile,
@@ -1361,9 +1373,7 @@ async def get_catalog_product(
             options=dict(v.options),
             label=variant_service.label_of(content, v.options),
             sku=v.sku,
-            dropship_price=(
-                v.dropship_price if v.dropship_price is not None else p.dropship_price
-            ),
+            dropship_price=(v.dropship_price if v.dropship_price is not None else p.dropship_price),
             suggested_retail_price=v.price,
             stock_quantity=v.quantity,
             weight_grams=v.weight_grams if v.weight_grams is not None else p.weight_grams,
@@ -1792,6 +1802,7 @@ async def admin_approve_partner(
             "rejection_reason": None,
         },
     )
+    await dropship_notification_service.publish_admin_dropshipping_badges(db)
     return _partner_read(profile, user)
 
 
@@ -1801,6 +1812,8 @@ async def admin_reject_partner(
     reason: str,
     actor: User,
 ) -> AdminDropshipperPartnerRead:
+    from app.models.dropshipping import DropshipperAdminNote
+
     profile, user = await _load_partner_pair(db, profile_id)
     cleaned = reason.strip()
     profile.status = DropshipperStatus.REJECTED.value
@@ -1823,6 +1836,15 @@ async def admin_reject_partner(
         status=DropshipperStatus.REJECTED.value,
         reason=cleaned,
     )
+    if cleaned:
+        db.add(
+            DropshipperAdminNote(
+                profile_id=profile.id,
+                dropshipper_id=profile.user_id,
+                author_id=actor.id,
+                body=f"[Rejection reason] {cleaned}",
+            )
+        )
     await db.commit()
     await db.refresh(profile)
 
@@ -1849,6 +1871,7 @@ async def admin_reject_partner(
             "rejection_reason": cleaned,
         },
     )
+    await dropship_notification_service.publish_admin_dropshipping_badges(db)
     return _partner_read(profile, user)
 
 

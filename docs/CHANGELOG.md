@@ -2,6 +2,16 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 10D: Dropshipper Application, Rejection, Resubmission & KYC (2026-12-24). Branch `fix/phase10d-application-kyc` → `testing`. Additive migration `0159`.**
+  - **Additive migration `0159_dropshipper_resubmitted_at.py` (`app/models/dropshipping.py`, `app/schemas/dropshipping.py`, `app/services/dropshipping_service.py`):** Adds nullable `dropshipper_profiles.resubmitted_at TIMESTAMPTZ` (working `downgrade()`, zero data loss). Resubmitting a rejected application sets `resubmitted_at` while preserving original `created_at`.
+  - **Deterministic NID OCR on resubmit (`app/services/dropshipping_service.py`):** When re-applying with unchanged existing NID images, unchanged NID number, and no new OCR payload, preserves `existing.nid_check_status` and `existing.nid_check_details` instead of wiping them to `"needs_review"`.
+  - **Admin notifications & live badge sync (`app/services/dropshipping_service.py`):** Broadcasts `dropshipping.badges` via `publish_admin_dropshipping_badges(db)` after `_notify_application_submitted` (apply & re-apply), `admin_approve_partner`, and `admin_reject_partner` so Overview and Applications & KYC counts stay synchronized in real time.
+  - **Rejection reason in Admin Notes tab (`app/services/dropshipping_service.py`, `app/services/admin_dropshipper_console_service.py`):** `admin_reject_partner` records a `[Rejection reason] ...` row in `DropshipperAdminNote`, and `list_partner_notes` merges historical `APPLICATION_REJECTED` account events (deduped) so prior rejection history is never lost.
+  - **HTTPS-aware private KYC signed preview URLs (`app/api/v1/endpoints/dropshipper.py`):** Added `_effective_api_base_url(request)` honoring `X-Forwarded-Proto`/`X-Forwarded-Host` on `/me/nid-urls` and `/profile/upload` while keeping NID files strictly private (`url=None`).
+  - Tests: `tests/test_phase10d_application_kyc.py`.
+  - **Frontend (`implesia-mart`):** Paired in branch `fix/phase10d-application-kyc`.
+  - Files touched: `alembic/versions/0159_dropshipper_resubmitted_at.py`, `app/models/dropshipping.py`, `app/schemas/dropshipping.py`, `app/services/dropshipping_service.py`, `app/services/admin_dropshipper_console_service.py`, `app/api/v1/endpoints/dropshipper.py`, `tests/test_phase10d_application_kyc.py`, `docs/CHANGELOG.md`, `docs/HANDOFF.md`.
+
 - **Phase 10B: Storefront Builder Predictability — Logo Sync & Renamed Page Heading Sync (2026-12-23). Branch `fix/phase10b-storefront-builder` → `testing`. No migrations.**
   - **Unified Logo Source of Truth (`app/services/dropshipper_store_service.py`, `app/services/storefront_engine_service.py`):** Synced `brand_config.logo_url` to `profile.shop_logo_url` on `update_my_store` and synced `logo_url` between `store.brand_config`, `draft.header_config`, and header sections on `publish_draft` so uploaded logos always appear on the public header.
   - **Renamed Page Heading Sync (`app/services/storefront_engine_service.py`):** When a page's `title` is renamed in `save_draft`, if its first `rich_text` section heading still matched the previous page title (or was empty), it updates automatically to the new title while preserving custom partner headings.

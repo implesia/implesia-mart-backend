@@ -47,6 +47,27 @@ async def get_dropshipper_me(
     return await dropshipping_service.get_me(db, user)
 
 
+def _effective_api_base_url(request: Request) -> str:
+    """Resolve public-facing API origin behind reverse proxies (avoiding http downgrade)."""
+    proto = (
+        (request.headers.get("x-forwarded-proto") or request.url.scheme or "https")
+        .split(",")[0]
+        .strip()
+    )
+    host = (
+        (
+            request.headers.get("x-forwarded-host")
+            or request.headers.get("host")
+            or request.url.netloc
+        )
+        .split(",")[0]
+        .strip()
+    )
+    if host:
+        return f"{proto}://{host}".rstrip("/")
+    return str(request.base_url).rstrip("/")
+
+
 @router.get("/me/nid-urls", response_model=DropshipperNidSignedUrlsRead)
 async def get_my_nid_urls(
     request: Request,
@@ -57,7 +78,7 @@ async def get_my_nid_urls(
     return await dropshipping_service.get_my_nid_signed_urls(
         db,
         user,
-        api_base_url=str(request.base_url).rstrip("/"),
+        api_base_url=_effective_api_base_url(request),
     )
 
 
@@ -101,7 +122,7 @@ async def upload_dropshipper_asset(
         user,
         file,
         field,
-        api_base_url=str(request.base_url).rstrip("/"),
+        api_base_url=_effective_api_base_url(request),
     )
 
 
