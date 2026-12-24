@@ -1,7 +1,9 @@
 import uuid
+from typing import Any
 
 from sqlalchemy import (
     DDL,
+    JSON,
     Boolean,
     CheckConstraint,
     ForeignKey,
@@ -55,6 +57,9 @@ class Category(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     meta_description: Mapped[str] = mapped_column(
         String(320), nullable=False, default="", server_default=""
+    )
+    seo_content: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict, server_default="{}"
     )
 
     def __repr__(self) -> str:

@@ -554,7 +554,9 @@ class DropshipperPayoutRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     payout_method_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("dropshipper_payout_methods.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("dropshipper_payout_methods.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
     amount: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(

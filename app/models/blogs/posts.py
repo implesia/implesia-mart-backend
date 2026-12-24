@@ -34,6 +34,9 @@ class BlogPost(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     read_time: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     tags: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     related_product_slugs: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    related_category_slugs: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list, server_default="[]"
+    )
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     blocks: Mapped[list["BlogPostBlock"]] = relationship(
         back_populates="post",
