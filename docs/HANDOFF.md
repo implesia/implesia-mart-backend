@@ -1,3 +1,12 @@
+# Phase 10D — Dropshipper Application, Rejection, Resubmission & KYC (`fix/phase10d-application-kyc`, 2026-12-24)
+
+- Additive migration `0159_dropshipper_resubmitted_at.py` (single head `0159`, backup before apply): adds nullable `dropshipper_profiles.resubmitted_at`. Resubmit sets `resubmitted_at` without modifying `created_at`.
+- Preserves deterministic `nid_check_status` / `nid_check_details` when re-applying with unchanged NID images & number.
+- Broadcasts `dropshipping.badges` on apply, re-apply, approve, and reject alongside `dropshipping.alert`.
+- Records rejection reasons into `DropshipperAdminNote` and surfaces historical `APPLICATION_REJECTED` events in `list_partner_notes`.
+- Honors `X-Forwarded-Proto` (`http`/`https`) and configured/trusted `X-Forwarded-Host` for private signed KYC preview URLs (`url=None`, never public).
+- Cross-repo: ship with frontend `fix/phase10d-application-kyc`.
+
 # Phase 10C — Products, Catalog & Offline-Order Bugs (`fix/phase10c-products-orders`, 2026-12-24)
 
 - `_enforce_partner_phone_ownership` now matches all BD phone variants (`01...`, `+8801...`, `8801...`) and returns bilingual `message_bn` on `403 fraud_check_phone_not_owned` (B-06 own-phone guard preserved).

@@ -399,6 +399,7 @@ class DropshipperProfileRead(BaseModel):
     returned_count: int
     rto_rate: float
     rejection_reason: str | None
+    resubmitted_at: datetime | None = None
     approved_at: datetime | None
     created_at: datetime
     updated_at: datetime

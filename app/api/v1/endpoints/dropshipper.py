@@ -1,11 +1,19 @@
 """Dropshipper partner endpoints (/api/v1/dropshipper/*)."""
 
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
 
-from app.api.deps import CurrentUser, DbSession, RequireApprovedDropshipper, no_store
+from app.api.deps import (
+    CurrentUser,
+    DbSession,
+    RequireApprovedDropshipper,
+    no_store,
+)
+from app.api.deps import _is_trusted as _is_trusted_proxy_ip
+from app.api.deps import _parse_ip as _parse_proxy_ip
 from app.core.config import settings
 from app.rate_limit import limiter
 from app.schemas.dropshipping import (
@@ -47,6 +55,59 @@ async def get_dropshipper_me(
     return await dropshipping_service.get_me(db, user)
 
 
+def _trusted_api_hosts(request: Request) -> set[str]:
+    """Hostnames (with optional port) allowed to appear in signed KYC preview URLs."""
+    hosts: set[str] = set()
+    req_netloc = (request.url.netloc or "").strip().lower()
+    if req_netloc:
+        hosts.add(req_netloc)
+    for raw in (
+        settings.admin_base_url,
+        settings.media_public_base_url,
+        *settings.cors_origins,
+    ):
+        val = (raw or "").strip()
+        if not val:
+            continue
+        parsed = urlsplit(val if "://" in val else f"https://{val}")
+        if parsed.netloc:
+            hosts.add(parsed.netloc.lower())
+    return hosts
+
+
+def _is_valid_host_header(candidate: str) -> bool:
+    if not candidate or len(candidate) > 255:
+        return False
+    return not any(ch in candidate for ch in ("/", "\\", "@", "?", "#", " ", "\t", "\r", "\n"))
+
+
+def _effective_api_base_url(request: Request) -> str:
+    """Resolve public-facing API origin behind reverse proxies without trusting arbitrary hosts."""
+    trust_proxy_headers = True
+    if settings.trusted_proxies:
+        peer_host = request.client.host if request.client else ""
+        peer_ip = _parse_proxy_ip(peer_host)
+        trust_proxy_headers = peer_ip is not None and _is_trusted_proxy_ip(peer_ip)
+
+    req_scheme = (request.url.scheme or "https").lower()
+    proto = req_scheme if req_scheme in ("http", "https") else "https"
+    if trust_proxy_headers:
+        fwd_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        if fwd_proto in ("http", "https"):
+            proto = fwd_proto
+
+    req_host = (request.url.netloc or "").strip()
+    host = req_host
+    if trust_proxy_headers:
+        fwd_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+        if _is_valid_host_header(fwd_host) and fwd_host.lower() in _trusted_api_hosts(request):
+            host = fwd_host
+
+    if host and _is_valid_host_header(host):
+        return f"{proto}://{host}".rstrip("/")
+    return str(request.base_url).rstrip("/")
+
+
 @router.get("/me/nid-urls", response_model=DropshipperNidSignedUrlsRead)
 async def get_my_nid_urls(
     request: Request,
@@ -57,7 +118,7 @@ async def get_my_nid_urls(
     return await dropshipping_service.get_my_nid_signed_urls(
         db,
         user,
-        api_base_url=str(request.base_url).rstrip("/"),
+        api_base_url=_effective_api_base_url(request),
     )
 
 
@@ -101,7 +162,7 @@ async def upload_dropshipper_asset(
         user,
         file,
         field,
-        api_base_url=str(request.base_url).rstrip("/"),
+        api_base_url=_effective_api_base_url(request),
     )
 
 
