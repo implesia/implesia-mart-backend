@@ -509,6 +509,92 @@ def _render_order_confirmation(lang: str, ctx: dict[str, Any]) -> RenderedEmail:
     )
 
 
+def _render_dropshipper_warning(lang: str, ctx: dict[str, Any]) -> RenderedEmail:
+    shop_name = str(ctx.get("shop_name") or "").strip()
+    title = str(ctx.get("title") or "Partner Policy Notice").strip()
+    message = str(ctx.get("message") or "").strip()
+    severity = str(ctx.get("severity") or "warning").strip().lower()
+    dashboard_url = str(ctx.get("dashboard_url") or "").strip()
+
+    sev_en = {
+        "warning": "Policy Warning",
+        "final_warning": "Final Warning",
+        "hold_notice": "Hold Notice",
+    }.get(severity, "Policy Warning")
+    sev_bn = {
+        "warning": "নীতিমালা সতর্কতা",
+        "final_warning": "চূড়ান্ত সতর্কতা",
+        "hold_notice": "হোল্ড নোটিশ",
+    }.get(severity, "নীতিমালা সতর্কতা")
+
+    safe_title = html_escape(title)
+    safe_message = html_escape(message).replace("\n", "<br>")
+    safe_url = html_escape(dashboard_url)
+
+    if lang == "en":
+        subject = f"[{sev_en}] {title} — Implesia Mart"
+        greeting = f"Hello {shop_name}," if shop_name else "Hello Partner,"
+        text = (
+            f"{greeting}\n\n"
+            f"[{sev_en}] {title}\n\n"
+            f"{message}\n\n"
+            + (f"Review your partner dashboard: {dashboard_url}\n" if dashboard_url else "")
+            + "\n— Implesia Mart Partner Compliance Team"
+        )
+        btn = (
+            f'<p style="margin:24px 0;"><a href="{safe_url}" '
+            'style="display:inline-block;background:#0b5e56;color:#ffffff;'
+            'text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:600;">'
+            "Open Partner Dashboard</a></p>"
+            if dashboard_url
+            else ""
+        )
+        body_html = (
+            f"<p>{html_escape(greeting)}</p>"
+            f'<p style="display:inline-block;padding:4px 10px;border-radius:999px;'
+            f'background:#fef3c7;color:#92400e;font-weight:700;font-size:12px;">'
+            f"{html_escape(sev_en)}</p>"
+            f'<h2 style="margin:12px 0 8px;font-size:18px;color:#0f172a;">{safe_title}</h2>'
+            f'<p style="color:#334155;line-height:1.6;">{safe_message}</p>'
+            f"{btn}"
+        )
+        footer = "Implesia Mart · Dropshipper Partner Compliance Notice"
+    else:
+        subject = f"[{sev_bn}] {title} — Implesia Mart"
+        greeting = f"প্রিয় {shop_name}," if shop_name else "প্রিয় পার্টনার,"
+        text = (
+            f"{greeting}\n\n"
+            f"[{sev_bn}] {title}\n\n"
+            f"{message}\n\n"
+            + (f"পার্টনার ড্যাশবোর্ড দেখুন: {dashboard_url}\n" if dashboard_url else "")
+            + "\n— ইমপ্লেসিয়া মার্ট পার্টনার কমপ্লায়েন্স টিম"
+        )
+        btn = (
+            f'<p style="margin:24px 0;"><a href="{safe_url}" '
+            'style="display:inline-block;background:#0b5e56;color:#ffffff;'
+            'text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:600;">'
+            "পার্টনার ড্যাশবোর্ড খুলুন</a></p>"
+            if dashboard_url
+            else ""
+        )
+        body_html = (
+            f"<p>{html_escape(greeting)}</p>"
+            f'<p style="display:inline-block;padding:4px 10px;border-radius:999px;'
+            f'background:#fef3c7;color:#92400e;font-weight:700;font-size:12px;">'
+            f"{html_escape(sev_bn)}</p>"
+            f'<h2 style="margin:12px 0 8px;font-size:18px;color:#0f172a;">{safe_title}</h2>'
+            f'<p style="color:#334155;line-height:1.6;">{safe_message}</p>'
+            f"{btn}"
+        )
+        footer = "Implesia Mart · ড্রপশিপার পার্টনার কমপ্লায়েন্স নোটিশ"
+
+    return RenderedEmail(
+        subject=subject,
+        text=text,
+        html=_wrap_html(lang=lang, title=subject, body_html=body_html, footer=footer),
+    )
+
+
 register_template("password_reset", _render_password_reset)
 register_template("password_changed", _render_password_changed)
 register_template("email_verification", _render_email_verification)
@@ -517,6 +603,7 @@ register_template("plan_expired", _render_plan_lifecycle)
 register_template("plan_grace_ending", _render_plan_lifecycle)
 register_template("order_hold_started", _render_plan_lifecycle)
 register_template("order_confirmation", _render_order_confirmation)
+register_template("dropshipper_warning", _render_dropshipper_warning)
 
 
 def _brevo_api_key() -> str:

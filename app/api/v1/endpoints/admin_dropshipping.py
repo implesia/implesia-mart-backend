@@ -3,7 +3,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile, status
 
 from app.api.deps import DbSession, RequireSuperadmin, no_store, require_module_access
 from app.models.user import User
@@ -26,6 +26,7 @@ from app.schemas.dropshipping import (
     AdminDropshipperPartnerRead,
     AdminDropshipperPayoutListResponse,
     AdminDropshipperTopupListResponse,
+    AdminDropshipperWarningCreate,
     AdminDropshippingBadgesRead,
     AdminDropshippingOverview,
     AdminPayoutMarkPaidRequest,
@@ -40,6 +41,8 @@ from app.schemas.dropshipping import (
     DropshipperPayoutRead,
     DropshipperProfileRead,
     DropshipperTopupRead,
+    DropshipperWarningListResponse,
+    DropshipperWarningRead,
     DropshippingSettingsRead,
     DropshippingSettingsUpdate,
     WalletReconciliationReportRead,
@@ -209,6 +212,35 @@ async def set_partner_auto_forward_lock(
         reason=payload.reason,
         actor=actor,
     )
+
+
+@router.post(
+    "/partners/{profile_id}/warnings",
+    response_model=DropshipperWarningRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def send_partner_warning(
+    profile_id: uuid.UUID,
+    payload: AdminDropshipperWarningCreate,
+    db: DbSession,
+    actor: RequireDropshippingWrite,
+) -> DropshipperWarningRead:
+    return await dropshipping_service.admin_send_partner_warning(
+        db, profile_id, payload, admin_user=actor
+    )
+
+
+@router.get(
+    "/partners/{profile_id}/warnings",
+    response_model=DropshipperWarningListResponse,
+)
+async def list_partner_warnings(
+    profile_id: uuid.UUID,
+    db: DbSession,
+    _actor: RequireDropshippingRead,
+    limit: int = Query(50, ge=1, le=100),
+) -> DropshipperWarningListResponse:
+    return await dropshipping_service.admin_list_partner_warnings(db, profile_id, limit=limit)
 
 
 # ---------------------------------------------------------------------------

@@ -1,3 +1,11 @@
+# Hybrid Admin Warning / Notice System (`feat/dropshipper-warnings-and-settings-ui`, 2026-12-24)
+
+- Additive migration `0165_dropshipper_warnings.py` (revises `0164`, single head `0165`, working `downgrade()`, backup before apply): adds `warning_count` (`0`) and nullable `last_warning_at` on `dropshipper_profiles`, plus `dropshipper_warnings` audit table with FK indexes.
+- Admin endpoints: `POST /api/v1/admin/dropshipping/partners/{profile_id}/warnings` and `GET /api/v1/admin/dropshipping/partners/{profile_id}/warnings`. Partner endpoint: `GET /api/v1/dropshipper/warnings`.
+- Issuing a warning increments `warning_count`, sets `last_warning_at`, creates an in-app `dropshipper_warning` notification, and attempts a bilingual email via `email_service` (`dropshipper_warning` template), catching SMTP errors gracefully (`email_sent=False`) and never auto-banning.
+- Admin partner list & detail expose `warning_count`, `last_warning_at`, and `advisory_high_risk` (`completed_orders >= auto_suspend_min_orders` and `rto_rate >= auto_suspend_max_rto_percent`).
+- Cross-repo: ship with frontend `feat/dropshipper-warnings-and-settings-ui`.
+
 # Dropshipper Policy v1.0 — Defaults, RTO Guard, Mandatory Acceptance & Payout Fees (`feat/dropshipper-policy-v1`, 2026-12-24)
 
 - Additive migration `0164_dropshipper_policy_v1_and_payout_fee.py` (revises `0163`, single head `0164`, working `downgrade()`, backup before apply): adds `trusted_max_rto_percent` (default `30`), `mfs_payout_fee_type` (`'percent'`), `mfs_payout_fee_value` (`0`), `bank_payout_fee_flat` (`0`) on `dropshipping_settings`; nullable `policy_version` + `policy_accepted_at` on `dropshipper_profiles`; `payout_fee_amount` (`0`) + nullable `net_payout_amount` on `dropshipper_payout_requests`; aligns Business plan (`max_external_products=100`, `max_templates=5`, `allow_priority_support=False`, `allow_own_courier_api=False`) and policy defaults (`-300`, `5`, `7` grace days, `15` auto-suspend min orders) without overwriting custom admin values or deleting external products.

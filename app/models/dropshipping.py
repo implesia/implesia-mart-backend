@@ -16,6 +16,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    Text,
     UniqueConstraint,
     false,
     func,
@@ -440,6 +441,10 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     policy_accepted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    warning_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    last_warning_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     pending_balance: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
@@ -790,6 +795,55 @@ class DropshipperMarketingEvent(UUIDPrimaryKeyMixin, Base):
         String(32), nullable=False, default="direct", server_default="direct"
     )
     session_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class DropshipperWarningSeverity(StrEnum):
+    WARNING = "warning"
+    FINAL_WARNING = "final_warning"
+    HOLD_NOTICE = "hold_notice"
+
+
+class DropshipperWarning(UUIDPrimaryKeyMixin, Base):
+    """Immutable audit log of admin warnings and notices sent to dropshipper partners."""
+
+    __tablename__ = "dropshipper_warnings"
+    __table_args__ = (
+        CheckConstraint(
+            "severity IN ('warning', 'final_warning', 'hold_notice')",
+            name="ck_ds_warnings_severity_known",
+        ),
+        Index("ix_dropshipper_warnings_profile_id", "profile_id"),
+        Index("ix_dropshipper_warnings_dropshipper_id", "dropshipper_id"),
+        Index("ix_dropshipper_warnings_created_by", "created_by"),
+        Index("ix_dropshipper_warnings_profile_created", "profile_id", "created_at"),
+    )
+
+    profile_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("dropshipper_profiles.id", ondelete="CASCADE"), nullable=False
+    )
+    dropshipper_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    severity: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default=DropshipperWarningSeverity.WARNING.value,
+        server_default=DropshipperWarningSeverity.WARNING.value,
+    )
+    reason_code: Mapped[str] = mapped_column(
+        String(48), nullable=False, default="custom", server_default="custom"
+    )
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    email_sent: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
