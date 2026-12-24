@@ -45,22 +45,55 @@ async def test_phase10d_apply_reject_resubmit_approve_flow(
         client, phone="01710400001", email="p10d_applicant@example.com"
     )
 
-    # 1. Private NID upload honors X-Forwarded-Proto/Host and never exposes a public url
-    upload_res = await client.post(
+    # 1. Private NID upload ignores arbitrary X-Forwarded-Host and never exposes a public url
+    spoof_res = await client.post(
         "/api/v1/dropshipper/profile/upload",
         headers={
             **cust_headers,
             "X-Forwarded-Proto": "https",
-            "X-Forwarded-Host": "api.example.com",
+            "X-Forwarded-Host": "evil.attacker.example",
         },
         data={"field": "nid_front"},
         files={"file": ("nid-front.png", _png_bytes(), "image/png")},
     )
-    assert upload_res.status_code == 200, upload_res.text
-    up_body = upload_res.json()
-    assert up_body["url"] is None
-    assert up_body["upload_token"]
-    assert up_body["preview_url"].startswith("https://api.example.com/")
+    assert spoof_res.status_code == 200, spoof_res.text
+    spoof_body = spoof_res.json()
+    assert spoof_body["url"] is None
+    assert "evil.attacker.example" not in spoof_body["preview_url"]
+    assert spoof_body["preview_url"].startswith("https://")
+
+    # Configured trusted host IS accepted, and invalid X-Forwarded-Proto is rejected
+    with patch(
+        "app.api.v1.endpoints.dropshipper.settings.admin_base_url", "https://api.example.com"
+    ):
+        upload_res = await client.post(
+            "/api/v1/dropshipper/profile/upload",
+            headers={
+                **cust_headers,
+                "X-Forwarded-Proto": "https",
+                "X-Forwarded-Host": "api.example.com",
+            },
+            data={"field": "nid_front"},
+            files={"file": ("nid-front.png", _png_bytes(), "image/png")},
+        )
+        assert upload_res.status_code == 200, upload_res.text
+        up_body = upload_res.json()
+        assert up_body["url"] is None
+        assert up_body["upload_token"]
+        assert up_body["preview_url"].startswith("https://api.example.com/")
+
+        bad_proto_res = await client.post(
+            "/api/v1/dropshipper/profile/upload",
+            headers={
+                **cust_headers,
+                "X-Forwarded-Proto": "javascript",
+                "X-Forwarded-Host": "api.example.com",
+            },
+            data={"field": "nid_front"},
+            files={"file": ("nid-front.png", _png_bytes(), "image/png")},
+        )
+        assert bad_proto_res.status_code == 200, bad_proto_res.text
+        assert not bad_proto_res.json()["preview_url"].startswith("javascript:")
 
     # 2. First submit with passed NID OCR emits admin alert + badges broadcast
     with patch(
