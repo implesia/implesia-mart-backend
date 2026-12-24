@@ -100,6 +100,8 @@ class DropshipperSubscriptionRead(BaseModel):
     warned_1d_at: datetime | None
     order_hold_active: bool = False
     order_hold_started_at: datetime | None = None
+    payment_method: str | None = None
+    is_admin_granted: bool = False
 
 
 class DropshipperSubscriptionUsage(BaseModel):
