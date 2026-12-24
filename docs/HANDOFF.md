@@ -1,6 +1,12 @@
+# Phase 10F follow-up — CMS homepage title & bilingual H1 (`feat/phase10f-category-seo-content`, 2026-12-24)
+
+- Homepage SEO title stays on existing `site_settings.seo_title`. Additive migration `0161_site_settings_seo_h1.py` adds nullable `seo_h1_bn` and `seo_h1_en` (`VARCHAR(160)`). Additive migration `0162_payout_method_id_index.py` indexes `dropshipper_payout_requests.payout_method_id`. Single head `0162`; backup before apply.
+- `GET /api/v1/site/settings` and admin `GET/PATCH /api/v1/admin/site/settings` return `seo_h1_bn` and `seo_h1_en` as string or `null`. Blank/`null` clears a field.
+- Cross-repo: frontend PR #101 reads `seo_title` for homepage `<title>` and `seo_h1_bn` / `seo_h1_en` for homepage H1, and edits them in Admin › Site › SEO.
+
 # Phase 10F — Category SEO Content, Blog Links & Read-Only SEO Audit (`feat/phase10f-category-seo-content`, 2026-12-24)
 
-- Additive migration `0160_phase10f_category_seo_and_blog_links.py` (single head `0160`, backup before apply): adds `categories.seo_content` (`JSON`, default `'{}'`) and `blog_posts.related_category_slugs` (`JSON`, default `'[]'`).
+- Additive migration `0160_phase10f_category_seo_and_blog_links.py` (revises `0159`; head is now `0162` after the homepage H1 and payout-index follow-ups, backup before apply): adds `categories.seo_content` (`JSON`, default `'{}'`) and `blog_posts.related_category_slugs` (`JSON`, default `'[]'`).
 - Public `/api/v1/categories/tree` and `/api/v1/categories/{slug}` return resolved `meta_title`, `meta_description`, and `seo_content` (admin-saved → Phase 10F appendix → dynamic category fallback for any future category).
 - `BlogPost` admin/public APIs support `related_category_slugs` alongside `related_product_slugs`.
 - Read-only dry-run audit (`uv run python scripts/audit_phase10f_seo.py`) reports stale hardcoded prices, missing blog links, and empty categories without rewriting existing catalog/blog rows.

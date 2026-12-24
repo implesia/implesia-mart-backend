@@ -64,7 +64,8 @@ def test_0156_is_additive_single_head_and_downgrade_safe(tmp_path: Path) -> None
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
     assert len(heads) == 1, f"Expected a single Alembic head, got {heads}"
-    assert heads[0] == "0156"
+    ancestors = {rev.revision for rev in script.walk_revisions(base="base", head=heads[0])}
+    assert "0156" in ancestors
     rev = script.get_revision("0156")
     assert rev is not None and rev.down_revision == "0155"
 

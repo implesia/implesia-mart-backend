@@ -6,7 +6,13 @@ from app.core.public_edge_cache import PUBLIC_EDGE_CACHE_CONTROL
 
 PUBLIC = "/api/v1/site/settings"
 ADMIN = "/api/v1/admin/site/settings"
-_KEYS = {"seo_title", "seo_description", "seo_title_template"}
+_KEYS = {
+    "seo_title",
+    "seo_description",
+    "seo_title_template",
+    "seo_h1_bn",
+    "seo_h1_en",
+}
 
 
 def _fields(response: Response) -> set[str]:
@@ -20,6 +26,8 @@ async def test_public_settings_start_empty(client: AsyncClient) -> None:
         "seo_title": None,
         "seo_description": None,
         "seo_title_template": None,
+        "seo_h1_bn": None,
+        "seo_h1_en": None,
     }
     assert set(response.json()) == _KEYS
     assert response.headers["cache-control"] == PUBLIC_EDGE_CACHE_CONTROL
@@ -56,6 +64,8 @@ async def test_admin_settings_require_an_editor(
     assert admin.status_code == 200
     assert admin.headers["cache-control"] == "no-store"
     assert admin.json()["seo_title"] is None
+    assert admin.json()["seo_h1_bn"] is None
+    assert admin.json()["seo_h1_en"] is None
 
 
 async def test_editor_saves_seo_and_the_public_read_follows(
@@ -76,6 +86,8 @@ async def test_editor_saves_seo_and_the_public_read_follows(
         "seo_title": "ইমপ্লেসিয়া মার্ট",
         "seo_description": "Home goods, delivered.",
         "seo_title_template": "%s | Implesia Mart",
+        "seo_h1_bn": None,
+        "seo_h1_en": None,
     }
 
     public = await client.get(PUBLIC)
@@ -100,8 +112,55 @@ async def test_editor_saves_seo_and_the_public_read_follows(
         "seo_title": None,
         "seo_description": "A shorter line.",
         "seo_title_template": None,
+        "seo_h1_bn": None,
+        "seo_h1_en": None,
     }
     assert (await client.get(PUBLIC)).json()["seo_title"] is None
+
+
+async def test_editor_saves_homepage_h1_and_blank_clears_it(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    saved = await client.patch(
+        ADMIN,
+        headers=auth_headers,
+        json={
+            "seo_title": "  Custom   Home Title ",
+            "seo_h1_bn": "  কাস্টম   শিরোনাম ",
+            "seo_h1_en": "  Custom   heading ",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["seo_title"] == "Custom Home Title"
+    assert saved.json()["seo_h1_bn"] == "কাস্টম শিরোনাম"
+    assert saved.json()["seo_h1_en"] == "Custom heading"
+
+    public = await client.get(PUBLIC)
+    assert public.json()["seo_h1_bn"] == "কাস্টম শিরোনাম"
+    assert public.json()["seo_h1_en"] == "Custom heading"
+
+    too_long = await client.patch(ADMIN, headers=auth_headers, json={"seo_h1_en": "x" * 161})
+    assert too_long.status_code == 422, too_long.text
+    assert _fields(too_long) == {"seo_h1_en"}
+
+    exact = await client.patch(
+        ADMIN,
+        headers=auth_headers,
+        json={"seo_h1_bn": "ব" * 160, "seo_h1_en": "e" * 160},
+    )
+    assert exact.status_code == 200, exact.text
+    assert len(exact.json()["seo_h1_bn"]) == 160
+    assert len(exact.json()["seo_h1_en"]) == 160
+
+    cleared = await client.patch(
+        ADMIN,
+        headers=auth_headers,
+        json={"seo_h1_bn": None, "seo_h1_en": ""},
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["seo_title"] == "Custom Home Title"
+    assert cleared.json()["seo_h1_bn"] is None
+    assert cleared.json()["seo_h1_en"] is None
 
 
 async def test_lengths_and_template_shape_are_rejected(
@@ -116,6 +175,7 @@ async def test_lengths_and_template_shape_are_rejected(
         "seo_title": "x" * 71,
         "seo_description": "y" * 171,
         "seo_title_template": "%s " + ("z" * 80),
+        "seo_h1_bn": "h" * 161,
     }
     for field, value in too_long.items():
         bad = await client.patch(ADMIN, headers=auth_headers, json={field: value})
