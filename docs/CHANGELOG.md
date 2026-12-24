@@ -2,6 +2,15 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 10F: Category SEO Content, Blog Related Categories & Read-Only SEO Audit (2026-12-24). Branch `feat/phase10f-category-seo-content` → `testing`. Additive migration `0160`.**
+  - **Additive migration `0160_phase10f_category_seo_and_blog_links.py` (`app/models/category.py`, `app/models/blogs/posts.py`):** Adds `categories.seo_content` (`JSON`, server default `'{}'`) for editable BN/EN intro, buying guide, and FAQ per category, and `blog_posts.related_category_slugs` (`JSON`, server default `'[]'`). Working `downgrade()`, zero data loss.
+  - **Reusable category SEO & appendix seed (`app/services/category_seo_seed.py`, `app/schemas/category.py`, `app/services/category_service.py`):** Exposes `meta_title`, `meta_description`, and `seo_content` on `CategoryNode`, `CategoryDetail`, and `CategoryAdminRead`. Resolves admin-saved content first, then Phase 10F appendix copy for current production categories, then a safe category-driven fallback for any future category without a code change.
+  - **Blog related categories (`app/schemas/blogs/posts.py`, `app/services/blogs/posts_service.py`):** Accepts and exposes `related_category_slugs` on `PostPublic`, `PostAdmin`, and `PostWrite`.
+  - **Read-only dry-run audit (`app/services/category_seo_seed.py`, `scripts/audit_phase10f_seo.py`):** Reports products with stale hardcoded prices, blog posts missing category/product links (with topic suggestions), and empty categories without rewriting existing rows.
+  - Tests: `tests/test_phase10f_category_seo.py`.
+  - **Frontend (`implesia-mart`):** Paired in branch `feat/phase10f-category-seo-content`.
+  - Files touched: `alembic/versions/0160_phase10f_category_seo_and_blog_links.py`, `app/models/category.py`, `app/models/blogs/posts.py`, `app/schemas/category.py`, `app/schemas/blogs/posts.py`, `app/services/category_seo_seed.py`, `app/services/category_service.py`, `app/services/blogs/posts_service.py`, `scripts/audit_phase10f_seo.py`, `tests/test_phase10f_category_seo.py`, `docs/CHANGELOG.md`, `docs/HANDOFF.md`.
+
 - **Phase 10D: Dropshipper Application, Rejection, Resubmission & KYC (2026-12-24). Branch `fix/phase10d-application-kyc` → `testing`. Additive migration `0159`.**
   - **Additive migration `0159_dropshipper_resubmitted_at.py` (`app/models/dropshipping.py`, `app/schemas/dropshipping.py`, `app/services/dropshipping_service.py`):** Adds nullable `dropshipper_profiles.resubmitted_at TIMESTAMPTZ` (working `downgrade()`, zero data loss). Resubmitting a rejected application sets `resubmitted_at` while preserving original `created_at`.
   - **Deterministic NID OCR on resubmit (`app/services/dropshipping_service.py`):** When re-applying with unchanged existing NID images, unchanged NID number, and no new OCR payload, preserves `existing.nid_check_status` and `existing.nid_check_details` instead of wiping them to `"needs_review"`.

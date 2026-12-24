@@ -1,3 +1,11 @@
+# Phase 10F — Category SEO Content, Blog Links & Read-Only SEO Audit (`feat/phase10f-category-seo-content`, 2026-12-24)
+
+- Additive migration `0160_phase10f_category_seo_and_blog_links.py` (single head `0160`, backup before apply): adds `categories.seo_content` (`JSON`, default `'{}'`) and `blog_posts.related_category_slugs` (`JSON`, default `'[]'`).
+- Public `/api/v1/categories/tree` and `/api/v1/categories/{slug}` return resolved `meta_title`, `meta_description`, and `seo_content` (admin-saved → Phase 10F appendix → dynamic category fallback for any future category).
+- `BlogPost` admin/public APIs support `related_category_slugs` alongside `related_product_slugs`.
+- Read-only dry-run audit (`uv run python scripts/audit_phase10f_seo.py`) reports stale hardcoded prices, missing blog links, and empty categories without rewriting existing catalog/blog rows.
+- Cross-repo: ship with frontend `feat/phase10f-category-seo-content`.
+
 # Phase 10D — Dropshipper Application, Rejection, Resubmission & KYC (`fix/phase10d-application-kyc`, 2026-12-24)
 
 - Additive migration `0159_dropshipper_resubmitted_at.py` (single head `0159`, backup before apply): adds nullable `dropshipper_profiles.resubmitted_at`. Resubmit sets `resubmitted_at` without modifying `created_at`.
