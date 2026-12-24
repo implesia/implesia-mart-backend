@@ -419,11 +419,12 @@ async def _suppliers_by_id(
 
 
 async def _insert_product(db: AsyncSession, payload: ProductCreate) -> Product:
-    if payload.slug:
-        taken = await db.scalar(select(Product.id).where(Product.slug == payload.slug).limit(1))
+    explicit_slug = (payload.slug or "").strip()
+    if explicit_slug:
+        taken = await db.scalar(select(Product.id).where(Product.slug == explicit_slug).limit(1))
         if taken is not None:
             raise ConflictError("A product with this slug already exists")
-        slug = payload.slug
+        slug = explicit_slug
     else:
         slug = await allocate_slug(db, payload.title)
     # A slug in use now wins over another product's old slug.
