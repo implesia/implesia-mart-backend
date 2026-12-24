@@ -1,3 +1,10 @@
+# Phase 10G — SEO Technical Fixes (`fix/phase10g-seo-technical`, 2026-12-24)
+
+- Additive migration `0161_phase10g_site_contact_address_hours.py` (revises `0159` on `testing`; repoint `down_revision` to `0160` if Phase 10F merges first; backup before apply): adds `site_contact.address` and `site_contact.opening_hours` (both empty `""` by default).
+- Read-only CLI `uv run python scripts/audit_phase10g_seo.py` reports wrong menu/footer category links, misspelled `home-applinces`, and product brand mismatches without mutating any DB rows.
+- Idempotent dry-run CLI `uv run python scripts/fix_category_slug_home_appliances.py` (default dry-run; `--apply` only after Tushar's approval & DB backup) renames `home-applinces` → `home-appliances` and updates saved menu links.
+- Cross-repo: ship with frontend `fix/phase10g-seo-technical`.
+
 # Phase 10D — Dropshipper Application, Rejection, Resubmission & KYC (`fix/phase10d-application-kyc`, 2026-12-24)
 
 - Additive migration `0159_dropshipper_resubmitted_at.py` (single head `0159`, backup before apply): adds nullable `dropshipper_profiles.resubmitted_at`. Resubmit sets `resubmitted_at` without modifying `created_at`.

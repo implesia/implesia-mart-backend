@@ -30,6 +30,8 @@ class SiteContactWrite(WriteModel):
     phone: str
     whatsapp: str
     email: str
+    address: str = ""
+    opening_hours: str = ""
 
     @field_validator("phone", "whatsapp", mode="before")
     @classmethod
@@ -48,6 +50,26 @@ class SiteContactWrite(WriteModel):
             raise ValueError("Enter a valid email address such as name@example.com")
         return email
 
+    @field_validator("address", mode="before")
+    @classmethod
+    def _address(cls, value: object) -> str:
+        if value is None:
+            return ""
+        text = str(value).strip()
+        if len(text) > 400:
+            raise ValueError("Address must be 400 characters or fewer")
+        return text
+
+    @field_validator("opening_hours", mode="before")
+    @classmethod
+    def _opening_hours(cls, value: object) -> str:
+        if value is None:
+            return ""
+        text = str(value).strip()
+        if len(text) > 240:
+            raise ValueError("Opening hours must be 240 characters or fewer")
+        return text
+
 
 class SiteContactPublic(BaseModel):
     """What the storefront renders. The links are derived from the stored values."""
@@ -55,6 +77,8 @@ class SiteContactPublic(BaseModel):
     phone: str
     whatsapp: str
     email: str
+    address: str = ""
+    opening_hours: str = ""
     tel_href: str
     whatsapp_href: str
     mailto_href: str

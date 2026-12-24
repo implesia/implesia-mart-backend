@@ -2,6 +2,14 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 10G: SEO Technical Fixes (2026-12-24). Branch `fix/phase10g-seo-technical` → `testing`. Additive migration `0161`.**
+  - **Additive migration `0161_phase10g_site_contact_address_hours.py` (`app/models/site_contact.py`, `app/schemas/site_contact.py`, `app/services/site_contact_service.py`):** Adds `site_contact.address` (VARCHAR 400, default `""`) and `site_contact.opening_hours` (VARCHAR 240, default `""`) with reversible `downgrade()`. Never invents an address — stays empty until an admin enters verified details.
+  - **Read-only Phase 10G SEO audit (`app/services/seo_technical_audit.py`, `scripts/audit_phase10g_seo.py`):** Audits saved `site_header` and `site_footer` category links for wrong targets (e.g. `Electric Kettles` → `electric-kettle-2`, `Room Heaters` → `room-heater`), flags misspelled `home-applinces`, and reports product brand mismatches (e.g. RFL KookS showing Vision, Tynor showing category name as brand) without mutating any DB rows.
+  - **Idempotent dry-run slug repair (`scripts/fix_category_slug_home_appliances.py`):** Defaults to dry-run (`--apply` opt-in after DB backup and approval) to rename `home-applinces` → `home-appliances` / `"Home Appliances"` and update saved header/footer links without deleting any CMS menu.
+  - Tests: `tests/test_phase10g_seo_technical.py`, `tests/test_site_contact.py`.
+  - **Frontend (`implesia-mart`):** Paired in branch `fix/phase10g-seo-technical`.
+  - Files touched: `alembic/versions/0161_phase10g_site_contact_address_hours.py`, `app/models/site_contact.py`, `app/schemas/site_contact.py`, `app/services/site_contact_service.py`, `app/services/seo_technical_audit.py`, `scripts/audit_phase10g_seo.py`, `scripts/fix_category_slug_home_appliances.py`, `tests/test_phase10g_seo_technical.py`, `tests/test_site_contact.py`, `docs/CHANGELOG.md`, `docs/HANDOFF.md`.
+
 - **Phase 10D: Dropshipper Application, Rejection, Resubmission & KYC (2026-12-24). Branch `fix/phase10d-application-kyc` → `testing`. Additive migration `0159`.**
   - **Additive migration `0159_dropshipper_resubmitted_at.py` (`app/models/dropshipping.py`, `app/schemas/dropshipping.py`, `app/services/dropshipping_service.py`):** Adds nullable `dropshipper_profiles.resubmitted_at TIMESTAMPTZ` (working `downgrade()`, zero data loss). Resubmitting a rejected application sets `resubmitted_at` while preserving original `created_at`.
   - **Deterministic NID OCR on resubmit (`app/services/dropshipping_service.py`):** When re-applying with unchanged existing NID images, unchanged NID number, and no new OCR payload, preserves `existing.nid_check_status` and `existing.nid_check_details` instead of wiping them to `"needs_review"`.
