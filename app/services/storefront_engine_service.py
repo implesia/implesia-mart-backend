@@ -882,16 +882,30 @@ async def save_draft(
             )
             validated_pages.append((p, clean_sections))
 
+        existing_pages = (
+            await db.scalars(select(StorePage).where(StorePage.version_id == draft.id))
+        ).all()
+        old_title_by_key = {ep.page_key: (ep.title or "").strip() for ep in existing_pages}
+
         await db.execute(delete(StorePage).where(StorePage.version_id == draft.id))
         await db.flush()
         for idx, (p, clean_sections) in enumerate(validated_pages):
+            new_title = p.title.strip()[:160]
+            old_title = old_title_by_key.get(p.page_key, "")
+            if old_title and new_title and new_title != old_title:
+                for sec in clean_sections:
+                    if sec.get("type") == "rich_text" and isinstance(sec.get("settings"), dict):
+                        sec_title = str(sec["settings"].get("title") or "").strip()
+                        if not sec_title or sec_title == old_title:
+                            sec["settings"]["title"] = new_title[:160]
+                        break
             db.add(
                 StorePage(
                     version_id=draft.id,
                     page_key=p.page_key,
                     page_type=p.page_type,
                     path=p.path,
-                    title=p.title.strip()[:160],
+                    title=new_title,
                     enabled=bool(p.enabled),
                     sort_order=p.sort_order if p.sort_order else idx,
                     seo_config=p.seo_config,
@@ -936,6 +950,33 @@ async def publish_draft(
     draft.published_at = now
     if note.strip():
         draft.note = note.strip()[:240]
+
+    # Sync logo_url between draft header_config/header section and store.brand_config
+    brand_dict = dict(store.brand_config or {})
+    hdr_dict = dict(draft.header_config or {})
+    draft_pages_for_logo = (
+        await db.scalars(select(StorePage).where(StorePage.version_id == draft.id))
+    ).all()
+    section_logo = ""
+    for pg in draft_pages_for_logo:
+        for sec in pg.sections or []:
+            if isinstance(sec, dict) and sec.get("type") == "header" and sec.get("enabled", True):
+                candidate = str((sec.get("settings") or {}).get("logo_url") or "").strip()
+                if candidate:
+                    section_logo = candidate
+                    break
+        if section_logo:
+            break
+    effective_logo = (
+        section_logo
+        or str(brand_dict.get("logo_url") or "").strip()
+        or str(hdr_dict.get("logo_url") or "").strip()
+    )
+    if effective_logo:
+        brand_dict["logo_url"] = effective_logo
+        hdr_dict["logo_url"] = effective_logo
+        store.brand_config = brand_dict
+        draft.header_config = hdr_dict
 
     was_published = bool(store.is_published)
     store.published_version_id = draft.id

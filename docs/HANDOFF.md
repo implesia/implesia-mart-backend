@@ -1,3 +1,10 @@
+# Phase 10B — Storefront Builder Predictability (`fix/phase10b-storefront-builder`, 2026-12-23)
+
+- Synced `logo_url` across `store.brand_config`, `profile.shop_logo_url`, and `published_version.header_config` on save and publish.
+- Renaming a page in `save_draft` updates its default `rich_text` heading when the partner has not set a separate custom heading.
+- No DB migrations (Alembic head stays `0158`).
+- Cross-repo: ship with frontend `fix/phase10b-storefront-builder`.
+
 # Phase 10A — Release Blockers (`fix/phase10a-release-blockers`, 2026-12-23)
 
 - `GET /api/v1/dropshipper/store/preview` now attaches `resolve_owner_draft_preview_version` to `published_version` (authenticated owner-only), fixing the Live Preview iframe rendering legacy templates instead of current drafts.
