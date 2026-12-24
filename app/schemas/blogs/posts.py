@@ -95,6 +95,7 @@ class PostPublic(BaseModel):
     read_time: str
     tags: list[str]
     related_product_slugs: list[str]
+    related_category_slugs: list[str] = Field(default_factory=list)
     blocks: list[BlockPublic]
 
 
@@ -129,6 +130,7 @@ class PostWrite(WriteModel):
     read_time: str = Field(default="", max_length=40)
     tags: list[str] = Field(default_factory=list, max_length=12)
     related_product_slugs: list[str] = Field(default_factory=list, max_length=8)
+    related_category_slugs: list[str] = Field(default_factory=list, max_length=8)
     blocks: list[BlockWrite] = Field(default_factory=list, max_length=40)
 
     @field_validator(
@@ -167,14 +169,14 @@ class PostWrite(WriteModel):
     def _lower_slug(cls, value: str) -> str:
         return value.lower()
 
-    @field_validator("tags", "related_product_slugs", mode="before")
+    @field_validator("tags", "related_product_slugs", "related_category_slugs", mode="before")
     @classmethod
     def _strings(cls, value: object) -> object:
         if not isinstance(value, list):
             return value
         return [item.strip() for item in value if isinstance(item, str) and item.strip()]
 
-    @field_validator("related_product_slugs", mode="after")
+    @field_validator("related_product_slugs", "related_category_slugs", mode="after")
     @classmethod
     def _product_slugs(cls, value: list[str]) -> list[str]:
         return [item.lower() for item in value]

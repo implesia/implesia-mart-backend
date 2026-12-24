@@ -13,12 +13,12 @@ import argparse
 import asyncio
 import json
 
-from app.db.session import AsyncSessionLocal
+from app.db.session import SessionLocal
 from app.services.seo_technical_audit import fix_home_appliances_category_slug
 
 
 async def _main(apply: bool) -> None:
-    async with AsyncSessionLocal() as db:
+    async with SessionLocal() as db:
         result = await fix_home_appliances_category_slug(db, apply=apply)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 

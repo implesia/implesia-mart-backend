@@ -41,6 +41,31 @@ def _slug(value: str) -> str:
     return cleaned
 
 
+class CategoryFaqItem(BaseModel):
+    q_bn: str = Field(default="", max_length=240)
+    a_bn: str = Field(default="", max_length=800)
+    q_en: str = Field(default="", max_length=240)
+    a_en: str = Field(default="", max_length=800)
+
+    @field_validator("q_bn", "a_bn", "q_en", "a_en")
+    @classmethod
+    def _clean_faq(cls, value: str) -> str:
+        return value.replace("\x00", "").strip()
+
+
+class CategorySeoContent(BaseModel):
+    intro_bn: str = Field(default="", max_length=2000)
+    intro_en: str = Field(default="", max_length=2000)
+    buying_guide_bn: str = Field(default="", max_length=4000)
+    buying_guide_en: str = Field(default="", max_length=4000)
+    faqs: list[CategoryFaqItem] = Field(default_factory=list, max_length=12)
+
+    @field_validator("intro_bn", "intro_en", "buying_guide_bn", "buying_guide_en")
+    @classmethod
+    def _clean_copy(cls, value: str) -> str:
+        return value.replace("\x00", "").strip()
+
+
 class CategoryRef(BaseModel):
     """Minimal pointer used in breadcrumbs and product cards."""
 
@@ -59,6 +84,7 @@ class CategoryWrite(WriteModel):
     is_active: bool = True
     meta_title: str = Field("", max_length=160)
     meta_description: str = Field("", max_length=320)
+    seo_content: CategorySeoContent | None = None
 
     @field_validator("name")
     @classmethod
@@ -91,6 +117,7 @@ class CategoryUpdate(WriteModel):
     is_active: bool | None = None
     meta_title: str | None = Field(None, max_length=160)
     meta_description: str | None = Field(None, max_length=320)
+    seo_content: CategorySeoContent | None = None
 
     @field_validator("name")
     @classmethod
@@ -133,6 +160,7 @@ class CategoryAdminRead(BaseModel):
     sort_order: int
     meta_title: str
     meta_description: str
+    seo_content: CategorySeoContent = Field(default_factory=CategorySeoContent)
     created_at: datetime
     updated_at: datetime
     depth: int = 1
@@ -158,6 +186,9 @@ class CategoryNode(BaseModel):
     name: str
     description: str
     image_src: str
+    meta_title: str = ""
+    meta_description: str = ""
+    seo_content: CategorySeoContent = Field(default_factory=CategorySeoContent)
     depth: int
     product_count: int
     # Last change to the category row (sitemap lastmod).
@@ -177,6 +208,7 @@ class CategoryDetail(BaseModel):
     image_src: str
     meta_title: str
     meta_description: str
+    seo_content: CategorySeoContent = Field(default_factory=CategorySeoContent)
     depth: int
     product_count: int
     path: list[CategoryRef]

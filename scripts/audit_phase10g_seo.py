@@ -14,12 +14,12 @@ from __future__ import annotations
 import asyncio
 import json
 
-from app.db.session import AsyncSessionLocal
+from app.db.session import SessionLocal
 from app.services.seo_technical_audit import audit_phase10g_seo
 
 
 async def _main() -> None:
-    async with AsyncSessionLocal() as db:
+    async with SessionLocal() as db:
         report = await audit_phase10g_seo(db)
     print(json.dumps(report, ensure_ascii=False, indent=2))
 

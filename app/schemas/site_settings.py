@@ -8,6 +8,7 @@ from app.schemas.product import clean_line
 SEO_TITLE_MAX = 70
 SEO_DESCRIPTION_MAX = 170
 SEO_TITLE_TEMPLATE_MAX = 80
+SEO_H1_MAX = 160
 
 
 def _empty_to_none(value: str | None, max_length: int) -> str | None:
@@ -32,6 +33,8 @@ class SiteSettingsRead(BaseModel):
     seo_title: str | None = None
     seo_description: str | None = None
     seo_title_template: str | None = None
+    seo_h1_bn: str | None = None
+    seo_h1_en: str | None = None
 
 
 class SiteSettingsUpdate(WriteModel):
@@ -40,6 +43,8 @@ class SiteSettingsUpdate(WriteModel):
     seo_title: str | None = None
     seo_description: str | None = None
     seo_title_template: str | None = None
+    seo_h1_bn: str | None = None
+    seo_h1_en: str | None = None
 
     @field_validator("seo_title")
     @classmethod
@@ -55,3 +60,8 @@ class SiteSettingsUpdate(WriteModel):
     @classmethod
     def _seo_title_template(cls, value: str | None) -> str | None:
         return _template(value)
+
+    @field_validator("seo_h1_bn", "seo_h1_en")
+    @classmethod
+    def _seo_h1(cls, value: str | None) -> str | None:
+        return _empty_to_none(value, SEO_H1_MAX)

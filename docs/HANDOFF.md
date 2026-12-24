@@ -1,9 +1,31 @@
 # Phase 10G — SEO Technical Fixes (`fix/phase10g-seo-technical`, 2026-12-24)
 
-- Additive migration `0161_phase10g_site_contact_address_hours.py` (revises `0159` on `testing`; repoint `down_revision` to `0160` if Phase 10F merges first; backup before apply): adds `site_contact.address` and `site_contact.opening_hours` (both empty `""` by default).
+- Additive migration `0163_phase10g_site_contact_address_hours.py` (revises `0162`, single head `0163`, backup before apply): adds `site_contact.address` and `site_contact.opening_hours` (both empty `""` by default).
 - Read-only CLI `uv run python scripts/audit_phase10g_seo.py` reports wrong menu/footer category links, misspelled `home-applinces`, and product brand mismatches without mutating any DB rows.
 - Idempotent dry-run CLI `uv run python scripts/fix_category_slug_home_appliances.py` (default dry-run; `--apply` only after Tushar's approval & DB backup) renames `home-applinces` → `home-appliances` and updates saved menu links.
 - Cross-repo: ship with frontend `fix/phase10g-seo-technical`.
+
+# Phase 10F follow-up — CMS homepage title & bilingual H1 (`feat/phase10f-category-seo-content`, 2026-12-24)
+
+- Homepage SEO title stays on existing `site_settings.seo_title`. Additive migration `0161_site_settings_home_h1.py` adds nullable `seo_h1_bn` and `seo_h1_en` (`VARCHAR(160)`). Additive migration `0162_payout_method_id_index.py` indexes `dropshipper_payout_requests.payout_method_id`. Single head `0162`; backup before apply.
+- `GET /api/v1/site/settings` and admin `GET/PATCH /api/v1/admin/site/settings` return `seo_h1_bn` and `seo_h1_en` as string or `null`. Blank/`null` clears a field.
+- Cross-repo: frontend PR #101 reads `seo_title` for homepage `<title>` and `seo_h1_bn` / `seo_h1_en` for homepage H1, and edits them in Admin › Site › SEO.
+
+# Phase 10F — Category SEO Content, Blog Links & Read-Only SEO Audit (`feat/phase10f-category-seo-content`, 2026-12-24)
+
+- Additive migration `0160_phase10f_category_seo_and_blog_links.py` (revises `0159`; head is now `0162` after the homepage H1 and payout-index follow-ups, backup before apply): adds `categories.seo_content` (`JSON`, default `'{}'`) and `blog_posts.related_category_slugs` (`JSON`, default `'[]'`).
+- Public `/api/v1/categories/tree` and `/api/v1/categories/{slug}` return resolved `meta_title`, `meta_description`, and `seo_content` (admin-saved → Phase 10F appendix → dynamic category fallback for any future category).
+- `BlogPost` admin/public APIs support `related_category_slugs` alongside `related_product_slugs`.
+- Read-only dry-run audit (`uv run python scripts/audit_phase10f_seo.py`) reports stale hardcoded prices, missing blog links, and empty categories without rewriting existing catalog/blog rows.
+- Default footer no longer includes legacy `category=fashion` / `গর্জিয়াস ড্রেস` or `category=gadgets` / `Trending Gadgets` links.
+- Cross-repo: ship with frontend `feat/phase10f-category-seo-content`.
+
+# Phase 10E — Partner Wallet, Billing, Payout-Method Delete & Language (`fix/phase10e-wallet-billing-i18n`, 2026-12-24)
+
+- Exposed additive `payment_method` and `is_admin_granted` on `DropshipperSubscriptionRead` (populated from the latest `DropshipperSubscriptionPeriod`) so free `admin_grant` plans never trigger insufficient-wallet warnings in partner billing.
+- Verified `DELETE /api/v1/dropshipper/payout-methods/{id}` returns `204 No Content`, default Hybrid RTO reserve stays `৳500`, and top-up realtime alerts (`dropshipping.alert`) continue firing cleanly.
+- No DB migrations (Alembic head stays `0159`).
+- Cross-repo: ship with frontend `fix/phase10e-wallet-billing-i18n`.
 
 # Phase 10D — Dropshipper Application, Rejection, Resubmission & KYC (`fix/phase10d-application-kyc`, 2026-12-24)
 

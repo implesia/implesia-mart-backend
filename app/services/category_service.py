@@ -33,10 +33,12 @@ from app.schemas.category import (
     CategoryNode,
     CategoryOrder,
     CategoryRef,
+    CategorySeoContent,
     CategoryTree,
     CategoryUpdate,
     CategoryWrite,
 )
+from app.services.category_seo_seed import resolve_category_seo_fields
 from app.services.image_storage import delete_owned_media, owned_refs, read_image, store_image
 
 _MEDIA = "categories"
@@ -196,12 +198,22 @@ def rollup(index: CategoryIndex, direct: dict[uuid.UUID, int]) -> dict[uuid.UUID
 def _node(
     index: CategoryIndex, row: Category, counts: dict[uuid.UUID, int], depth: int
 ) -> CategoryNode:
+    eff_title, eff_desc, eff_content = resolve_category_seo_fields(
+        slug=row.slug,
+        name=row.name,
+        meta_title=row.meta_title,
+        meta_description=row.meta_description,
+        seo_content=row.seo_content,
+    )
     return CategoryNode(
         id=row.id,
         slug=row.slug,
         name=row.name,
         description=row.description,
         image_src=row.image_src,
+        meta_title=eff_title,
+        meta_description=eff_desc,
+        seo_content=CategorySeoContent.model_validate(eff_content),
         depth=depth,
         product_count=counts.get(row.id, 0),
         updated_at=row.updated_at,
@@ -228,14 +240,22 @@ async def public_detail(db: AsyncSession, slug: str) -> CategoryDetail:
         raise NotFoundError("Category not found")
     counts = rollup(index, await _direct_counts(db, published_only=True))
     chain = index.path(row.id)
+    eff_title, eff_desc, eff_content = resolve_category_seo_fields(
+        slug=row.slug,
+        name=row.name,
+        meta_title=row.meta_title,
+        meta_description=row.meta_description,
+        seo_content=row.seo_content,
+    )
     return CategoryDetail(
         id=row.id,
         slug=row.slug,
         name=row.name,
         description=row.description,
         image_src=row.image_src,
-        meta_title=row.meta_title,
-        meta_description=row.meta_description,
+        meta_title=eff_title,
+        meta_description=eff_desc,
+        seo_content=CategorySeoContent.model_validate(eff_content),
         depth=len(chain),
         product_count=counts.get(row.id, 0),
         path=[index.ref(item) for item in chain],
@@ -408,6 +428,7 @@ async def create(
             sort_order=_next_order(index, data.parent_id),
             meta_title=data.meta_title,
             meta_description=data.meta_description,
+            seo_content=data.seo_content.model_dump() if data.seo_content is not None else {},
         )
         db.add(row)
         try:

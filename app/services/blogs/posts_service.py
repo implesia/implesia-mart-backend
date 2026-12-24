@@ -68,6 +68,7 @@ def _post_public(post: BlogPost) -> PostPublic:
         read_time=post.read_time,
         tags=list(post.tags or []),
         related_product_slugs=list(post.related_product_slugs or []),
+        related_category_slugs=list(post.related_category_slugs or []),
         blocks=blocks,
     )
 
@@ -131,6 +132,10 @@ def _problems(payload: PostWrite) -> list[dict[str, Any]]:
         found.append(
             _problem(("related_product_slugs",), "Related product links need a valid slug.")
         )
+    if any(not slug_ok(item) for item in payload.related_category_slugs):
+        found.append(
+            _problem(("related_category_slugs",), "Related category links need a valid slug.")
+        )
     return found
 
 
@@ -163,6 +168,7 @@ def _apply(post: BlogPost, payload: PostWrite, category_id: uuid.UUID) -> None:
     post.read_time = payload.read_time
     post.tags = list(payload.tags)
     post.related_product_slugs = list(payload.related_product_slugs)
+    post.related_category_slugs = list(payload.related_category_slugs)
     post.blocks.clear()
     for index, block in enumerate(payload.blocks):
         post.blocks.append(

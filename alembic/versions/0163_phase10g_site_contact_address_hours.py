@@ -1,7 +1,7 @@
 """Phase 10G: add admin-editable address and opening_hours to site_contact.
 
-Revision ID: 0161
-Revises: 0159
+Revision ID: 0163
+Revises: 0162
 Create Date: 2026-12-24
 """
 
@@ -11,8 +11,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0161"
-down_revision: str | Sequence[str] | None = "0159"
+revision: str = "0163"
+down_revision: str | Sequence[str] | None = "0162"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -408,9 +408,9 @@ Code: `app/core/public_edge_cache.py`, `app/middleware.py`.
 
 Code: `app/services/site_settings_service.py`, `app/schemas/site_settings.py`.
 
-- One `site_settings` row (slug `main`) holds the home/default document title, the default meta description, and an optional title template. There is no second settings table for this.
-- Lengths, counted in characters: `seo_title` ≤ 70, `seo_description` ≤ 170, `seo_title_template` ≤ 80. A template that is set contains `%s` exactly once and no other `%` (`%s | Implesia Mart`). The storefront replaces `%s` with that page's title.
-- Empty is stored and returned as `null`. The storefront then keeps its built-in copy. The API does not invent a fallback title.
+- One `site_settings` row (slug `main`) holds the home/default document title, the default meta description, an optional title template, and optional homepage H1 copy in Bangla and English. There is no second settings table for this.
+- Lengths, counted in characters: `seo_title` ≤ 70, `seo_description` ≤ 170, `seo_title_template` ≤ 80, `seo_h1_bn` ≤ 160, `seo_h1_en` ≤ 160. A template that is set contains `%s` exactly once and no other `%` (`%s | Implesia Mart`). The storefront replaces `%s` with that page's title.
+- Empty is stored and returned as `null`. The storefront then keeps its built-in copy. Homepage `<title>` uses `seo_title`. Homepage H1 uses `seo_h1_bn` and `seo_h1_en`. The API does not invent a fallback title or H1.
 - PATCH leaves out a field to keep it. `null` or a blank string clears it. Whitespace collapses to one space.
 - Public `GET /api/v1/site/settings` uses the public catalog cache header on an anonymous 200 (`Cache-Control: public, max-age=0, s-maxage=60, stale-while-revalidate=300`). The handler still reads the database (Redis may serve the JSON for 60s). Admin GET and PATCH are `Cache-Control: no-store`. Editor or above. A viewer is 403.
 

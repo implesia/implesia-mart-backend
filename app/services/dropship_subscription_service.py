@@ -281,7 +281,11 @@ def _to_plan_read(plan: DropshipperPlan) -> DropshipperPlanRead:
     )
 
 
-def _to_sub_read(sub: DropshipperSubscription) -> DropshipperSubscriptionRead:
+def _to_sub_read(
+    sub: DropshipperSubscription,
+    *,
+    latest_payment_method: str | None = None,
+) -> DropshipperSubscriptionRead:
     return DropshipperSubscriptionRead(
         id=sub.id,
         plan_id=sub.plan_id,
@@ -298,7 +302,27 @@ def _to_sub_read(sub: DropshipperSubscription) -> DropshipperSubscriptionRead:
         warned_1d_at=sub.warned_1d_at,
         order_hold_active=sub.order_hold_active,
         order_hold_started_at=sub.order_hold_started_at,
+        payment_method=latest_payment_method,
+        is_admin_granted=latest_payment_method == SubscriptionPeriodMethod.ADMIN_GRANT.value,
     )
+
+
+async def _latest_period_payment_method(
+    db: AsyncSession,
+    dropshipper_id: uuid.UUID,
+    plan_id: uuid.UUID,
+) -> str | None:
+    return (
+        await db.execute(
+            select(DropshipperSubscriptionPeriod.payment_method)
+            .where(
+                DropshipperSubscriptionPeriod.dropshipper_id == dropshipper_id,
+                DropshipperSubscriptionPeriod.plan_id == plan_id,
+            )
+            .order_by(DropshipperSubscriptionPeriod.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
 
 
 def _to_payment_read(
@@ -543,9 +567,15 @@ async def resolve_effective_plan(
         return _finish(_to_plan_read(starter), None, False, None)
 
     plan = sub.plan
+    latest_method = await _latest_period_payment_method(db, dropshipper_id, plan.id)
     renewal_price = _plan_price(plan, sub.billing_cycle)
     if (renewal_price <= 0 and plan.slug == "starter") or sub.current_period_end is None:
-        return _finish(_to_plan_read(plan), _to_sub_read(sub), False, None)
+        return _finish(
+            _to_plan_read(plan),
+            _to_sub_read(sub, latest_payment_method=latest_method),
+            False,
+            None,
+        )
 
     period_end = _utc(sub.current_period_end)
 
@@ -564,7 +594,12 @@ async def resolve_effective_plan(
             await db.commit()
             await db.refresh(sub)
 
-        return _finish(_to_plan_read(plan), _to_sub_read(sub), False, days_rem)
+        return _finish(
+            _to_plan_read(plan),
+            _to_sub_read(sub, latest_payment_method=latest_method),
+            False,
+            days_rem,
+        )
 
     # Case B: Past current_period_end — attempt atomic wallet auto-renew first (if priced & active)
     if sub.auto_renew and renewal_price > 0 and not _is_price_tbd(plan, sub.billing_cycle):
@@ -638,7 +673,12 @@ async def resolve_effective_plan(
                 await db.commit()
                 await db.refresh(sub)
                 new_days = max(1, int(((new_end - now_dt).total_seconds() + 86399) // 86400))
-                return _finish(_to_plan_read(plan), _to_sub_read(sub), False, new_days)
+                return _finish(
+                    _to_plan_read(plan),
+                    _to_sub_read(sub, latest_payment_method=SubscriptionPeriodMethod.WALLET.value),
+                    False,
+                    new_days,
+                )
             except IntegrityError:
                 pass
 
@@ -698,7 +738,12 @@ async def resolve_effective_plan(
     await db.refresh(sub)
 
     if in_grace:
-        return _finish(_to_plan_read(plan), _to_sub_read(sub), True, 0)
+        return _finish(
+            _to_plan_read(plan),
+            _to_sub_read(sub, latest_payment_method=latest_method),
+            True,
+            0,
+        )
 
     hold_active = (
         bool(sub.order_hold_active)
@@ -707,7 +752,7 @@ async def resolve_effective_plan(
     )
     return _finish(
         _to_plan_read(starter),
-        _to_sub_read(sub),
+        _to_sub_read(sub, latest_payment_method=latest_method),
         False,
         0,
         hold_active=hold_active,
@@ -955,6 +1000,7 @@ async def resolve_effective_plan_readonly(
         return _finish(await _starter_read(), None, False, None)
 
     plan = sub.plan
+    latest_method = await _latest_period_payment_method(db, dropshipper_id, plan.id)
     hold_active = (
         bool(sub.order_hold_active)
         and not bool(settings_row.launch_free_mode)
@@ -964,7 +1010,7 @@ async def resolve_effective_plan_readonly(
     if (renewal_price <= 0 and plan.slug == "starter") or sub.current_period_end is None:
         return _finish(
             _to_plan_read(plan),
-            _to_sub_read(sub),
+            _to_sub_read(sub, latest_payment_method=latest_method),
             False,
             None,
             hold_active=hold_active,
@@ -977,7 +1023,7 @@ async def resolve_effective_plan_readonly(
         days_rem = max(1, int((rem_sec + 86399) // 86400))
         return _finish(
             _to_plan_read(plan),
-            _to_sub_read(sub),
+            _to_sub_read(sub, latest_payment_method=latest_method),
             False,
             days_rem,
             hold_active=hold_active,
@@ -990,7 +1036,7 @@ async def resolve_effective_plan_readonly(
     if now_dt <= grace_end:
         return _finish(
             _to_plan_read(plan),
-            _to_sub_read(sub),
+            _to_sub_read(sub, latest_payment_method=latest_method),
             True,
             0,
             hold_active=hold_active,
@@ -999,7 +1045,7 @@ async def resolve_effective_plan_readonly(
 
     return _finish(
         await _starter_read(),
-        _to_sub_read(sub),
+        _to_sub_read(sub, latest_payment_method=latest_method),
         False,
         0,
         hold_active=hold_active,
