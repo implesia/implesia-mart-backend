@@ -716,6 +716,9 @@ async def update_my_store(
         store.theme_config = payload.theme_config.model_dump()
     if payload.brand_config is not None:
         store.brand_config = payload.brand_config.model_dump()
+        logo_val = store.brand_config.get("logo_url")
+        if logo_val is not None or "logo_url" in payload.brand_config.model_fields_set:
+            profile.shop_logo_url = logo_val or None
     if payload.hero_config is not None:
         store.hero_config = payload.hero_config.model_dump()
     if payload.sections_config is not None:

@@ -2,6 +2,12 @@
 
 New entries first. Every task adds an entry: date, what changed, files touched, and anything the frontend repo (`implesia-mart`) must change.
 
+- **Phase 10B: Storefront Builder Predictability — Logo Sync & Renamed Page Heading Sync (2026-12-23). Branch `fix/phase10b-storefront-builder` → `testing`. No migrations.**
+  - **Unified Logo Source of Truth (`app/services/dropshipper_store_service.py`, `app/services/storefront_engine_service.py`):** Synced `brand_config.logo_url` to `profile.shop_logo_url` on `update_my_store` and synced `logo_url` between `store.brand_config`, `draft.header_config`, and header sections on `publish_draft` so uploaded logos always appear on the public header.
+  - **Renamed Page Heading Sync (`app/services/storefront_engine_service.py`):** When a page's `title` is renamed in `save_draft`, if its first `rich_text` section heading still matched the previous page title (or was empty), it updates automatically to the new title while preserving custom partner headings.
+  - Tests: `tests/test_phase10b_storefront_builder.py`.
+  - Files touched: `app/services/dropshipper_store_service.py`, `app/services/storefront_engine_service.py`, `tests/test_phase10b_storefront_builder.py`, `docs/CHANGELOG.md`, `docs/HANDOFF.md`.
+
 - **Phase 10A: Staging QA Release Blockers — Owner Draft Live Preview (2026-12-23). Branch `fix/phase10a-release-blockers` → `testing`. No migrations.**
   - **Live Preview Draft Resolution (`app/services/storefront_engine_service.py`, `app/services/dropshipper_store_service.py`):** Added `resolve_owner_draft_preview_version` and populated `res.published_version` on the authenticated owner-only `GET /api/v1/dropshipper/store/preview` endpoint so the Live Preview iframe renders the partner's current draft version (all pages, sections, and tokens) immediately without publishing. Public `GET /api/v1/public/stores/{slug}` stays strictly on the last published version.
   - Tests: `tests/test_phase10a_preview_draft.py`.
