@@ -4,7 +4,15 @@
 - Public `/api/v1/categories/tree` and `/api/v1/categories/{slug}` return resolved `meta_title`, `meta_description`, and `seo_content` (admin-saved → Phase 10F appendix → dynamic category fallback for any future category).
 - `BlogPost` admin/public APIs support `related_category_slugs` alongside `related_product_slugs`.
 - Read-only dry-run audit (`uv run python scripts/audit_phase10f_seo.py`) reports stale hardcoded prices, missing blog links, and empty categories without rewriting existing catalog/blog rows.
+- Default footer no longer includes legacy `category=fashion` / `গর্জিয়াস ড্রেস` or `category=gadgets` / `Trending Gadgets` links.
 - Cross-repo: ship with frontend `feat/phase10f-category-seo-content`.
+
+# Phase 10E — Partner Wallet, Billing, Payout-Method Delete & Language (`fix/phase10e-wallet-billing-i18n`, 2026-12-24)
+
+- Exposed additive `payment_method` and `is_admin_granted` on `DropshipperSubscriptionRead` (populated from the latest `DropshipperSubscriptionPeriod`) so free `admin_grant` plans never trigger insufficient-wallet warnings in partner billing.
+- Verified `DELETE /api/v1/dropshipper/payout-methods/{id}` returns `204 No Content`, default Hybrid RTO reserve stays `৳500`, and top-up realtime alerts (`dropshipping.alert`) continue firing cleanly.
+- No DB migrations (Alembic head stays `0159`).
+- Cross-repo: ship with frontend `fix/phase10e-wallet-billing-i18n`.
 
 # Phase 10D — Dropshipper Application, Rejection, Resubmission & KYC (`fix/phase10d-application-kyc`, 2026-12-24)
 
