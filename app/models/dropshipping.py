@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
@@ -13,6 +14,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     UniqueConstraint,
     false,
@@ -111,6 +113,22 @@ class DropshippingSettings(TimestampMixin, Base):
             name="platform_fee_percent_range",
         ),
         CheckConstraint("packaging_fee_flat >= 0", name="packaging_fee_flat_non_negative"),
+        CheckConstraint(
+            "trusted_max_rto_percent >= 0 AND trusted_max_rto_percent <= 100",
+            name="trusted_max_rto_percent_range",
+        ),
+        CheckConstraint(
+            "mfs_payout_fee_type IN ('percent', 'flat')",
+            name="mfs_payout_fee_type_known",
+        ),
+        CheckConstraint(
+            "mfs_payout_fee_value >= 0",
+            name="mfs_payout_fee_value_non_negative",
+        ),
+        CheckConstraint(
+            "bank_payout_fee_flat >= 0",
+            name="bank_payout_fee_flat_non_negative",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
@@ -121,13 +139,16 @@ class DropshippingSettings(TimestampMixin, Base):
         Integer, nullable=False, default=0, server_default="0"
     )
     new_seller_max_active_orders: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=3, server_default="3"
+        Integer, nullable=False, default=5, server_default="5"
     )
     trusted_delivery_threshold: Mapped[int] = mapped_column(
         Integer, nullable=False, default=5, server_default="5"
     )
+    trusted_max_rto_percent: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=30, server_default="30"
+    )
     negative_wallet_limit: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=-200, server_default="-200"
+        Integer, nullable=False, default=-300, server_default="-300"
     )
     payout_unlock_days: Mapped[int] = mapped_column(
         Integer, nullable=False, default=3, server_default="3"
@@ -154,7 +175,7 @@ class DropshippingSettings(TimestampMixin, Base):
         Integer, nullable=False, default=0, server_default="0"
     )
     subscription_grace_days: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=3, server_default="3"
+        Integer, nullable=False, default=7, server_default="7"
     )
     subscription_expiry_policy: Mapped[str] = mapped_column(
         String(32),
@@ -245,7 +266,7 @@ class DropshippingSettings(TimestampMixin, Base):
         Boolean, nullable=False, default=False, server_default=false()
     )
     auto_suspend_min_orders: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=10, server_default="10"
+        Integer, nullable=False, default=15, server_default="15"
     )
     auto_suspend_max_rto_percent: Mapped[int] = mapped_column(
         Integer, nullable=False, default=45, server_default="45"
@@ -291,6 +312,15 @@ class DropshippingSettings(TimestampMixin, Base):
     )
     dropship_rto_reserve_amount: Mapped[int] = mapped_column(
         Integer, nullable=False, default=500, server_default="500"
+    )
+    mfs_payout_fee_type: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="percent", server_default="percent"
+    )
+    mfs_payout_fee_value: Mapped[Decimal] = mapped_column(
+        Numeric(6, 2), nullable=False, default=Decimal("0"), server_default="0"
+    )
+    bank_payout_fee_flat: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
     )
 
 
@@ -405,6 +435,10 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     auto_forward_locked_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    policy_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    policy_accepted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
     pending_balance: Mapped[int] = mapped_column(
@@ -534,6 +568,7 @@ class DropshipperPayoutRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "dropshipper_payout_requests"
     __table_args__ = (
         CheckConstraint("amount > 0", name="amount_positive"),
+        CheckConstraint("payout_fee_amount >= 0", name="payout_fee_non_negative"),
         CheckConstraint("status IN ('pending', 'paid', 'rejected')", name="status_known"),
         CheckConstraint(
             "payout_method IN ('bkash', 'nagad', 'rocket', 'bank')",
@@ -559,6 +594,10 @@ class DropshipperPayoutRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         index=True,
     )
     amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    payout_fee_amount: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    net_payout_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(
         String(24),
         nullable=False,

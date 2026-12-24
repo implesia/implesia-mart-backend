@@ -136,6 +136,7 @@ async def test_kyc_apply_reject_reapply_approve_suspend_reactivate_and_staff_saf
         "nid_number": "1234567890",
         "payout_method": "bkash",
         "payout_account_number": "01711223344",
+        "policy_accepted": True,
         "payout_account_name": "Rafiqul Islam",
     }
     applied = await client.post(
@@ -328,6 +329,7 @@ async def test_catalog_never_leaks_cost_price_or_supplier_and_admin_settings_wor
             "shop_phone": "01811223344",
             "payout_method": "nagad",
             "payout_account_number": "01811223344",
+            "policy_accepted": True,
         },
     )
     assert applied.status_code == 201, applied.text

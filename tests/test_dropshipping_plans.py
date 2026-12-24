@@ -206,7 +206,7 @@ async def test_wallet_subscribe_warnings_autorenew_grace_and_soft_downgrade(
     assert fresh_prof is not None
     assert fresh_prof.available_balance == 701 - 499  # 202
 
-    # 4. Next expiry with balance 202 < 499 -> 3-Day Grace Period keeps Growth active!
+    # 4. Next expiry with balance 202 < 499 -> 7-Day Grace Period keeps Growth active!
     sub_row = await db_session.scalar(
         select(DropshipperSubscription).where(DropshipperSubscription.dropshipper_id == user_id)
     )
@@ -219,9 +219,9 @@ async def test_wallet_subscribe_warnings_autorenew_grace_and_soft_downgrade(
     assert eff_grace.in_grace_period is True
     assert eff_grace.subscription is not None and eff_grace.subscription.status == "grace"
 
-    # 5. Past 3-day grace -> Soft Downgrade to Starter (Free)!
+    # 5. Past 7-day grace -> Soft Downgrade to Starter (Free)!
     eff_expired = await dropship_subscription_service.resolve_effective_plan(
-        db_session, user_id, now=next_end + timedelta(days=5)
+        db_session, user_id, now=next_end + timedelta(days=8)
     )
     assert eff_expired.plan.slug == "starter"
     assert eff_expired.subscription is not None and eff_expired.subscription.status == "expired"

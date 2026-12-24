@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -96,15 +96,18 @@ def _utc_aware(dt: datetime) -> datetime:
 
 async def _get_settings(db: AsyncSession) -> DropshippingSettings:
     """Read singleton settings without committing (safe inside outer transactions)."""
+    from decimal import Decimal
+
     row = await db.get(DropshippingSettings, 1)
     if row is None:
         return DropshippingSettings(
             id=1,
             enabled=True,
             registration_fee=0,
-            new_seller_max_active_orders=3,
+            new_seller_max_active_orders=5,
             trusted_delivery_threshold=5,
-            negative_wallet_limit=-200,
+            trusted_max_rto_percent=30,
+            negative_wallet_limit=-300,
             payout_unlock_days=3,
             require_cod_reconciled=False,
             min_withdrawal_amount=500,
@@ -112,8 +115,45 @@ async def _get_settings(db: AsyncSession) -> DropshippingSettings:
             rto_fixed_fee=130,
             platform_fee_percent=0,
             packaging_fee_flat=0,
+            subscription_grace_days=7,
+            auto_suspend_min_orders=15,
+            mfs_payout_fee_type="percent",
+            mfs_payout_fee_value=Decimal("0"),
+            bank_payout_fee_flat=0,
         )
     return row
+
+
+def compute_payout_fee(amount: int, method: str, settings: DropshippingSettings) -> tuple[int, int]:
+    """Compute (payout_fee_amount, net_payout_amount) server-side for a payout method.
+
+    Bank transfers use `bank_payout_fee_flat` (default 0 / Free).
+    MFS transfers (bKash/Nagad/Rocket) use `mfs_payout_fee_type` ('percent' | 'flat')
+    and `mfs_payout_fee_value`. Uses ROUND_HALF_UP so server and JS Math.round match.
+    """
+    from decimal import ROUND_HALF_UP, Decimal
+
+    if method == PayoutMethod.BANK.value:
+        fee = max(0, int(getattr(settings, "bank_payout_fee_flat", 0) or 0))
+    else:
+        fee_type = str(getattr(settings, "mfs_payout_fee_type", "percent") or "percent").lower()
+        raw_val = getattr(settings, "mfs_payout_fee_value", 0) or 0
+        dec_val = Decimal(str(raw_val))
+        if dec_val <= 0:
+            fee = 0
+        elif fee_type == "flat":
+            fee = max(0, int(dec_val.quantize(Decimal("1"), rounding=ROUND_HALF_UP)))
+        else:
+            fee = max(
+                0,
+                int(
+                    (Decimal(amount) * dec_val / Decimal(100)).quantize(
+                        Decimal("1"), rounding=ROUND_HALF_UP
+                    )
+                ),
+            )
+    net = amount - fee
+    return fee, net
 
 
 async def _lock_profile_by_user(db: AsyncSession, user_id: uuid.UUID) -> DropshipperProfile | None:
@@ -181,11 +221,16 @@ def _payout_to_read(
         if settings is not None
         else (payout.status == PayoutRequestStatus.PENDING.value)
     )
+    fee_amount = int(getattr(payout, "payout_fee_amount", 0) or 0)
+    raw_net = getattr(payout, "net_payout_amount", None)
+    net_amount = int(raw_net) if raw_net is not None else (payout.amount - fee_amount)
     return DropshipperPayoutRead(
         id=payout.id,
         dropshipper_id=payout.dropshipper_id,
         payout_method_id=payout.payout_method_id,
         amount=payout.amount,
+        payout_fee_amount=fee_amount,
+        net_payout_amount=net_amount,
         status=PayoutRequestStatus(payout.status),
         payout_method=PayoutMethod(payout.payout_method),
         payout_account_number=payout.payout_account_number,
@@ -449,9 +494,13 @@ async def on_dropship_order_delivered(db: AsyncSession, order: Order) -> bool:
         profile.total_earned += profit
 
     promoted = False
+    total_final = profile.delivered_count + profile.returned_count
+    rto_pct = (profile.returned_count / total_final) * 100.0 if total_final > 0 else 0.0
+    max_rto_pct = int(getattr(settings, "trusted_max_rto_percent", 30) or 0)
     if (
         profile.tier == DropshipperTier.NEW.value
         and profile.delivered_count >= settings.trusted_delivery_threshold
+        and rto_pct <= max_rto_pct
     ):
         profile.tier = DropshipperTier.TRUSTED.value
         promoted = True
@@ -718,6 +767,9 @@ async def get_wallet_summary(
     eff_min = await _effective_min_withdrawal(db, user.id, settings)
     sched = dropship_payout_schedule_service.compute_next_payout_schedule(settings, now=now)
 
+    raw_fee_type = str(getattr(settings, "mfs_payout_fee_type", "percent") or "percent").lower()
+    fee_type: Literal["percent", "flat"] = "flat" if raw_fee_type == "flat" else "percent"
+
     return DropshipperWalletSummary(
         pending_balance=profile.pending_balance,
         available_balance=profile.available_balance,
@@ -732,6 +784,7 @@ async def get_wallet_summary(
         active_orders_count=active_orders,
         new_seller_max_active_orders=settings.new_seller_max_active_orders,
         trusted_delivery_threshold=settings.trusted_delivery_threshold,
+        trusted_max_rto_percent=int(getattr(settings, "trusted_max_rto_percent", 30) or 0),
         negative_wallet_limit=settings.negative_wallet_limit,
         min_withdrawal_amount=settings.min_withdrawal_amount,
         effective_min_withdrawal_amount=eff_min,
@@ -746,6 +799,9 @@ async def get_wallet_summary(
         rto_reserve_configured=rto_reserve_configured,
         rto_reserve_amount=rto_reserve_amount,
         withdrawable_balance=withdrawable_balance,
+        mfs_payout_fee_type=fee_type,
+        mfs_payout_fee_value=float(getattr(settings, "mfs_payout_fee_value", 0) or 0),
+        bank_payout_fee_flat=int(getattr(settings, "bank_payout_fee_flat", 0) or 0),
     )
 
 
@@ -961,11 +1017,20 @@ async def create_payout_request(
         method_id = None
     masked_acc = dropship_payout_schedule_service.mask_payout_account(account_number)
     sched = dropship_payout_schedule_service.compute_next_payout_schedule(settings, now=current_utc)
+    payout_fee_amount, net_payout_amount = compute_payout_fee(payload.amount, method, settings)
+    if net_payout_amount <= 0:
+        raise UnprocessableError(
+            "Requested amount must be greater than the applicable payout fee.",
+            code="payout_fee_exceeds_amount",
+            message_bn="উত্তোলনের পরিমাণ অবশ্যই প্রযোজ্য পেআউট ফি-এর চেয়ে বেশি হতে হবে।",
+        )
 
     payout = DropshipperPayoutRequest(
         dropshipper_id=user.id,
         payout_method_id=method_id,
         amount=payload.amount,
+        payout_fee_amount=payout_fee_amount,
+        net_payout_amount=net_payout_amount,
         status=PayoutRequestStatus.PENDING.value,
         payout_method=method,
         payout_account_number=account_number,

@@ -90,8 +90,8 @@ def test_default_plans_match_finalized_3plan_matrix() -> None:
     assert growth["allow_multi_page_templates"] is False
 
     business = by_slug["business"]
-    assert business["max_templates"] is None
-    assert business["max_external_products"] is None
+    assert business["max_templates"] == 5
+    assert business["max_external_products"] == 100
     assert business["allow_landing_funnel"] is True
     assert business["max_landing_pages"] is None
     assert business["allow_incomplete_recovery"] is True

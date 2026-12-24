@@ -134,20 +134,20 @@ _DEFAULT_PLANS = (
         "name": "Business",
         "name_bn": "বিজনেস",
         "description": (
-            "All 5 storefront templates (including 2 premium multi-page), unlimited external "
-            "products & landing funnels, custom domain, and white-label footer."
+            "All 5 storefront templates (including 2 premium multi-page), up to 100 external "
+            "products, unlimited landing funnels, custom domain, and white-label footer."
         ),
         "description_bn": (
             "সব ৫টি স্টোরফ্রন্ট টেমপ্লেট (২টি প্রিমিয়াম মাল্টি-পেজসহ), "
-            "আনলিমিটেড এক্সটার্নাল প্রোডাক্ট ও ল্যান্ডিং ফানেল, কাস্টম ডোমেইন ও হোয়াইট-লেবেল ফুটার।"
+            "সর্বোচ্চ ১০০টি এক্সটার্নাল প্রোডাক্ট, আনলিমিটেড ল্যান্ডিং ফানেল, কাস্টম ডোমেইন ও হোয়াইট-লেবেল ফুটার।"
         ),
         "monthly_price": 999,
         "yearly_price": 9990,
         "monthly_price_tbd": False,
         "yearly_price_tbd": False,
-        "max_external_products": None,
+        "max_external_products": 100,
         "max_monthly_offline_orders": None,
-        "max_templates": None,
+        "max_templates": 5,
         "allow_landing_funnel": True,
         "max_landing_pages": None,
         "allow_incomplete_recovery": True,
@@ -155,7 +155,7 @@ _DEFAULT_PLANS = (
         "allow_ad_profit_analytics": True,
         "allow_custom_domain": True,
         "allow_own_courier_api": False,
-        "allow_priority_support": True,
+        "allow_priority_support": False,
         "hide_powered_by": True,
         "allow_multi_page_templates": True,
         "is_public": True,
@@ -949,7 +949,7 @@ async def resolve_effective_plan_readonly(
         settings_row = DropshippingSettings(
             id=1,
             launch_free_mode=False,
-            subscription_grace_days=3,
+            subscription_grace_days=7,
             subscription_expiry_policy="soft_downgrade",
         )
     now_dt = _utc(now) if now is not None else datetime.now(UTC)

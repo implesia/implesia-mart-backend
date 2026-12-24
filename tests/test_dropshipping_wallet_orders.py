@@ -60,6 +60,7 @@ async def _create_approved_dropshipper(
             "shop_address": "Mirpur, Dhaka",
             "payout_method": "bkash",
             "payout_account_number": phone,
+            "policy_accepted": True,
             "payout_account_name": "Dropship Owner",
         },
     )
@@ -218,36 +219,32 @@ async def test_a_new_seller_active_order_cap_and_trusted_promotion(
     assert q_data["profit_amount"] == 300
     assert q_data["can_place_order"] is True
 
-    # Place 3 active orders (default new_seller_max_active_orders = 3)
+    # Place 5 active orders (Policy v1.0 default new_seller_max_active_orders = 5)
     placed_ids: list[uuid.UUID] = []
-    for _ in range(3):
+    for _ in range(5):
         order_data = await _place_ds_order(client, ds_headers, product_id)
         placed_ids.append(uuid.UUID(order_data["id"]))
 
-    # 4th active order MUST be rejected for a "new" seller
-    fourth = await client.post(
+    # 6th active order MUST be rejected for a "new" seller
+    sixth = await client.post(
         "/api/v1/dropshipper/orders",
-        headers={**ds_headers, "Idempotency-Key": f"fourth-{uuid.uuid4().hex}"},
+        headers={**ds_headers, "Idempotency-Key": f"sixth-{uuid.uuid4().hex}"},
         json={
             "items": [{"product_id": product_id, "quantity": 1, "selling_price": 800}],
             "district": "Dhaka",
             "area": "Dhanmondi",
             "delivery_zone": "dhaka_inside",
-            "customer_name": "Fourth Buyer",
+            "customer_name": "Sixth Buyer",
             "phone": "01811223399",
-            "address": "House 4, Dhaka",
+            "address": "House 6, Dhaka",
         },
     )
-    assert fourth.status_code == 422, fourth.text
-    assert "New seller limit reached" in fourth.text
+    assert sixth.status_code == 422, sixth.text
+    assert "New seller limit reached" in sixth.text
 
-    # Deliver all 3 orders, then place & deliver 2 more (5 deliveries => auto-promote to trusted)
+    # Deliver all 5 orders (5 deliveries with 0% RTO <= 30% => auto-promote to trusted)
     for oid in placed_ids:
         await _deliver_order(db_session, oid)
-
-    for _ in range(2):
-        od = await _place_ds_order(client, ds_headers, product_id)
-        await _deliver_order(db_session, uuid.UUID(od["id"]))
 
     wallet = await client.get("/api/v1/dropshipper/wallet", headers=ds_headers)
     assert wallet.status_code == 200

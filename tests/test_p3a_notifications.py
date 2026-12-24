@@ -239,6 +239,7 @@ async def test_admin_alerts_chat_fallback_and_sidebar_badges(
             "shop_phone": phone,
             "payout_method": "bkash",
             "payout_account_number": phone,
+            "policy_accepted": True,
         },
     )
     assert apply_res.status_code == 201, apply_res.text

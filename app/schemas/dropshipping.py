@@ -25,6 +25,7 @@ class DropshippingSettingsRead(BaseModel):
     registration_fee: int
     new_seller_max_active_orders: int
     trusted_delivery_threshold: int
+    trusted_max_rto_percent: int = 30
     negative_wallet_limit: int
     payout_unlock_days: int
     require_cod_reconciled: bool
@@ -33,7 +34,7 @@ class DropshippingSettingsRead(BaseModel):
     rto_fixed_fee: int
     platform_fee_percent: int
     packaging_fee_flat: int
-    subscription_grace_days: int = 3
+    subscription_grace_days: int = 7
     subscription_expiry_policy: Literal["downgrade_to_free", "hold_new_orders"] = (
         "downgrade_to_free"
     )
@@ -61,7 +62,7 @@ class DropshippingSettingsRead(BaseModel):
     auto_forward_eligible_min_delivered: int = 5
     auto_forward_eligible_max_rto_percent: int = 20
     auto_suspend_enabled: bool = False
-    auto_suspend_min_orders: int = 10
+    auto_suspend_min_orders: int = 15
     auto_suspend_max_rto_percent: int = 45
     new_partner_call_confirm_orders: int = 3
     risk_min_finished_parcels: int = 3
@@ -77,6 +78,9 @@ class DropshippingSettingsRead(BaseModel):
     payout_holidays: str = ""
     payout_account_change_cooldown_hours: int = 48
     dropship_rto_reserve_amount: int = 500
+    mfs_payout_fee_type: Literal["percent", "flat"] = "percent"
+    mfs_payout_fee_value: float = 0.0
+    bank_payout_fee_flat: int = 0
     updated_at: datetime
 
 
@@ -87,6 +91,7 @@ class DropshippingSettingsUpdate(BaseModel):
     registration_fee: int | None = Field(default=None, ge=0, le=100_000)
     new_seller_max_active_orders: int | None = Field(default=None, ge=0, le=1_000)
     trusted_delivery_threshold: int | None = Field(default=None, ge=0, le=10_000)
+    trusted_max_rto_percent: int | None = Field(default=None, ge=0, le=100)
     negative_wallet_limit: int | None = Field(default=None, le=0, ge=-1_000_000)
     payout_unlock_days: int | None = Field(default=None, ge=0, le=90)
     require_cod_reconciled: bool | None = None
@@ -136,6 +141,9 @@ class DropshippingSettingsUpdate(BaseModel):
     payout_holidays: str | None = Field(default=None, max_length=500)
     payout_account_change_cooldown_hours: int | None = Field(default=None, ge=0, le=720)
     dropship_rto_reserve_amount: int | None = Field(default=None, ge=0, le=100_000)
+    mfs_payout_fee_type: Literal["percent", "flat"] | None = None
+    mfs_payout_fee_value: float | None = Field(default=None, ge=0, le=100_000)
+    bank_payout_fee_flat: int | None = Field(default=None, ge=0, le=100_000)
 
 
 class DropshippingSettingsSummary(BaseModel):
@@ -143,14 +151,18 @@ class DropshippingSettingsSummary(BaseModel):
     registration_fee: int
     new_seller_max_active_orders: int
     trusted_delivery_threshold: int
+    trusted_max_rto_percent: int = 30
     payout_unlock_days: int
     min_withdrawal_amount: int
     dropship_rto_reserve_amount: int = 500
+    mfs_payout_fee_type: Literal["percent", "flat"] = "percent"
+    mfs_payout_fee_value: float = 0.0
+    bank_payout_fee_flat: int = 0
     rto_charge_mode: RtoChargeMode
     rto_fixed_fee: int
     platform_fee_percent: int
     packaging_fee_flat: int
-    subscription_grace_days: int = 3
+    subscription_grace_days: int = 7
     subscription_expiry_policy: Literal["downgrade_to_free", "hold_new_orders"] = (
         "downgrade_to_free"
     )
@@ -293,6 +305,8 @@ class DropshipperApplyRequest(BaseModel):
     bank_branch: str | None = Field(default=None, max_length=120)
     auto_forward_orders: bool | None = None
     turnstile_token: str | None = Field(default=None, max_length=2048)
+    policy_accepted: bool = False
+    policy_version: str = Field(default="v1.0", min_length=1, max_length=32)
 
     @field_validator("email", "contact_email", mode="before")
     @classmethod
@@ -401,6 +415,8 @@ class DropshipperProfileRead(BaseModel):
     rejection_reason: str | None
     resubmitted_at: datetime | None = None
     approved_at: datetime | None
+    policy_version: str | None = None
+    policy_accepted_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -776,6 +792,10 @@ class DropshipperWalletSummary(BaseModel):
     rto_reserve_configured: int = 500
     rto_reserve_amount: int = 0
     withdrawable_balance: int = 0
+    trusted_max_rto_percent: int = 30
+    mfs_payout_fee_type: Literal["percent", "flat"] = "percent"
+    mfs_payout_fee_value: float = 0.0
+    bank_payout_fee_flat: int = 0
 
 
 class DropshipperPayoutMethodCreate(BaseModel):
@@ -923,6 +943,8 @@ class DropshipperPayoutRead(BaseModel):
     dropshipper_id: uuid.UUID
     payout_method_id: uuid.UUID | None = None
     amount: int
+    payout_fee_amount: int = 0
+    net_payout_amount: int | None = None
     status: PayoutRequestStatus
     payout_method: PayoutMethod
     payout_account_number: str

@@ -508,6 +508,7 @@ async def test_email_verification_and_dropshipper_email_requirement(
         "shop_phone": phone,
         "payout_method": "bkash",
         "payout_account_number": phone,
+        "policy_accepted": True,
     }
     apply_fail = await client.post("/api/v1/dropshipper/apply", headers=headers, json=apply_base)
     assert apply_fail.status_code == 422
