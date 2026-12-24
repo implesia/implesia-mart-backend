@@ -821,12 +821,17 @@ async def _enforce_partner_phone_ownership(
     """Enforce B-06 own-phone guard when dropship_fraud_check_own_phones_only is enabled."""
     from app.core.config import settings as app_settings
     from app.models.dropshipper_hybrid import DropshipperIncompleteOrder
+    from app.services.order_risk_service import normalize_bd_phone_candidates
 
     if not app_settings.dropship_fraud_check_own_phones_only:
         return
+    canonical, variants = normalize_bd_phone_candidates(normalized_phone)
+    phone_candidates = list(
+        dict.fromkeys([normalized_phone, *variants, *([canonical] if canonical else [])])
+    )
     has_order = await db.scalar(
         select(Order.id)
-        .where(Order.dropshipper_id == actor.id, Order.phone == normalized_phone)
+        .where(Order.dropshipper_id == actor.id, Order.phone.in_(phone_candidates))
         .limit(1)
     )
     has_incomplete = (
@@ -836,7 +841,7 @@ async def _enforce_partner_phone_ownership(
             select(DropshipperIncompleteOrder.id)
             .where(
                 DropshipperIncompleteOrder.dropshipper_id == actor.id,
-                DropshipperIncompleteOrder.phone == normalized_phone,
+                DropshipperIncompleteOrder.phone.in_(phone_candidates),
             )
             .limit(1)
         )
@@ -845,6 +850,7 @@ async def _enforce_partner_phone_ownership(
         raise PermissionDeniedError(
             "You can only run fraud checks for phones from your own orders or checkouts.",
             code="fraud_check_phone_not_owned",
+            message_bn="আপনি শুধুমাত্র আপনার নিজের অর্ডার বা চেকআউটের ফোন নম্বর যাচাই করতে পারবেন।",
         )
 
 

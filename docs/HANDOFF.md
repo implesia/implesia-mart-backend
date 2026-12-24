@@ -4,8 +4,17 @@
 - Preserves deterministic `nid_check_status` / `nid_check_details` when re-applying with unchanged NID images & number.
 - Broadcasts `dropshipping.badges` on apply, re-apply, approve, and reject alongside `dropshipping.alert`.
 - Records rejection reasons into `DropshipperAdminNote` and surfaces historical `APPLICATION_REJECTED` events in `list_partner_notes`.
-- Honors `X-Forwarded-Proto`/`X-Forwarded-Host` for private signed KYC preview URLs (`url=None`, never public).
+- Honors `X-Forwarded-Proto` (`http`/`https`) and configured/trusted `X-Forwarded-Host` for private signed KYC preview URLs (`url=None`, never public).
 - Cross-repo: ship with frontend `fix/phase10d-application-kyc`.
+
+# Phase 10C — Products, Catalog & Offline-Order Bugs (`fix/phase10c-products-orders`, 2026-12-24)
+
+- `_enforce_partner_phone_ownership` now matches all BD phone variants (`01...`, `+8801...`, `8801...`) and returns bilingual `message_bn` on `403 fraud_check_phone_not_owned` (B-06 own-phone guard preserved).
+- Hardened `_insert_product` whitespace slug handling so new products derive slugs from their own title; verified duplicate rename regenerates `-copy` slugs and preserves `ProductSlugRedirect`. Existing wrong slugs/descriptions were NOT rewritten automatically (DECISION NEEDED).
+- Verified `_get_product_for_store` returns each product's own `content["description"]` (Prestige kettle mismatch is stored data from duplication, not a join bug).
+- Documented that retail `Product.tiers` bulk discounts are intentionally excluded on partner storefronts (`/s/<slug>`) because partners control their own fixed `selling_price` and margin.
+- No DB migrations (Alembic head stays `0158`).
+- Cross-repo: ship with frontend `fix/phase10c-products-orders`.
 
 # Phase 10B — Storefront Builder Predictability (`fix/phase10b-storefront-builder`, 2026-12-23)
 
