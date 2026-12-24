@@ -182,3 +182,13 @@ async def test_phase10f_blog_related_categories_and_dry_run_audit(
         for b in report["missing_blog_links"]
     )
     assert any(c["slug"] == "empty-demo" for c in report["empty_categories"])
+
+
+def test_extract_hardcoded_prices_skips_non_price_clauses() -> None:
+    from app.services.category_seo_seed import extract_hardcoded_prices
+
+    assert extract_hardcoded_prices("ডেলিভারি চার্জ ৳৮০। ৳১০০০ অর্ডারে ফ্রি ডেলিভারি।") == []
+    assert (
+        extract_hardcoded_prices("Free delivery on orders over ৳1,000; shipping charge ৳80.") == []
+    )
+    assert extract_hardcoded_prices("NOVA 2.2L কেটলি মাত্র ৳৭৩৫। ডেলিভারি চার্জ ৳৮০।") == [735]

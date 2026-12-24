@@ -304,12 +304,38 @@ def resolve_category_seo_fields(
     return eff_title, eff_desc, eff_content
 
 
+_CLAUSE_BREAK_RE = re.compile(r"[.।,;—–|\n!?]")
+_NON_PRICE_CLAUSE_RE = re.compile(
+    r"(?:ডেলিভারি|delivery|shipping|courier|কুরিয়ার|চার্জ|charge|ভাড়া|fee"
+    r"|ফ্রি\s*ডেলিভারি|free\s*delivery|free\s*shipping|অর্ডারে|order\s*(?:of|above|over)"
+    r"|সর্বনিম্ন|minimum|ছাড়|ডিসকাউন্ট|discount|save|সেভ|ক্যাশব্যাক|cashback"
+    r"|অগ্রিম|advance|বুকিং|booking|voucher|ভাউচার|কুপন|coupon)",
+    re.IGNORECASE,
+)
+
+
+def _enclosing_clause(text: str, start: int, end: int) -> str:
+    left = 0
+    for m in _CLAUSE_BREAK_RE.finditer(text, 0, start):
+        left = m.end()
+    m_right = _CLAUSE_BREAK_RE.search(text, end)
+    right = m_right.start() if m_right else len(text)
+    return text[left:right]
+
+
 def extract_hardcoded_prices(text: str) -> list[int]:
-    """Extract numeric Taka prices mentioned in copy (supports English & Bengali numerals)."""
+    """Extract numeric product Taka prices mentioned in copy (supports EN & BN numerals).
+
+    Skips non-price amounts such as delivery charges, free-delivery order thresholds,
+    discounts, cashback, or advance/booking fees.
+    """
     if not text:
         return []
     found: list[int] = []
     for match in _PRICE_TOKEN_RE.finditer(text):
+        clause = _enclosing_clause(text, match.start(), match.end())
+        if _NON_PRICE_CLAUSE_RE.search(clause):
+            continue
         raw = next((g for g in match.groups() if g), "")
         digits = raw.translate(_BN_DIGITS).replace(",", "").strip()
         if not digits.isdigit():

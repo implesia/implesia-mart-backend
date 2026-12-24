@@ -85,7 +85,7 @@ async def test_empty_table_serves_the_previous_footer_exactly(client: AsyncClien
     assert live["description"] == DEFAULTS["description"]
     assert live["copyright_text"] == DEFAULTS["copyright_text"]
     assert [s["title"] for s in live["sections"]] == ["Shop", "Company", "Support"]
-    assert [len(s["links"]) for s in live["sections"]] == [4, 4, 5]
+    assert [len(s["links"]) for s in live["sections"]] == [2, 4, 5]
     assert len(live["trust_points"]) == 3 and len(live["legal_links"]) == 4
     assert live["address"] == "" and live["logo_src"] == ""
 

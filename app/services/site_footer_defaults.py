@@ -9,7 +9,7 @@ from typing import Any
 DEFAULTS: dict[str, Any] = {
     "brand_name": "Implesia Mart",
     "description": (
-        "ট্রেন্ডিং গ্যাজেট আর হাতে তৈরি গর্জিয়াস ড্রেস — ক্যাশ অন ডেলিভারিতে সারাদেশে, নিশ্চিন্তে কিনুন।"
+        "ঘর, রান্নাঘর, ইলেকট্রনিক্স ও হেলথকেয়ারের মানসম্মত পণ্য — ক্যাশ অন ডেলিভারিতে সারাদেশে, নিশ্চিন্তে কিনুন।"
     ),
     "logo_src": "",
     "logo_alt": "",
@@ -24,16 +24,6 @@ DEFAULTS: dict[str, Any] = {
             "enabled": True,
             "links": [
                 {"label": "সব প্রোডাক্ট", "href": "/products", "enabled": True},
-                {
-                    "label": "Trending Gadgets",
-                    "href": "/products?category=gadgets",
-                    "enabled": True,
-                },
-                {
-                    "label": "গর্জিয়াস ড্রেস",
-                    "href": "/products?category=fashion",
-                    "enabled": True,
-                },
                 {"label": "গাইড ও ব্লগ", "href": "/blogs", "enabled": True},
             ],
         },
