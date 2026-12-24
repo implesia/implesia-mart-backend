@@ -6,13 +6,7 @@ from app.core.public_edge_cache import PUBLIC_EDGE_CACHE_CONTROL
 
 PUBLIC = "/api/v1/site/settings"
 ADMIN = "/api/v1/admin/site/settings"
-_KEYS = {
-    "seo_title",
-    "seo_description",
-    "seo_title_template",
-    "seo_h1_bn",
-    "seo_h1_en",
-}
+_KEYS = {"seo_title", "seo_description", "seo_title_template", "seo_h1_bn", "seo_h1_en"}
 
 
 def _fields(response: Response) -> set[str]:
@@ -78,6 +72,8 @@ async def test_editor_saves_seo_and_the_public_read_follows(
             "seo_title": "  ইমপ্লেসিয়া   মার্ট ",
             "seo_description": "  Home   goods, delivered. ",
             "seo_title_template": "  %s   |   Implesia Mart ",
+            "seo_h1_bn": "  কাস্টম   শিরোনাম ",
+            "seo_h1_en": "  Custom   homepage heading ",
         },
     )
     assert saved.status_code == 200, saved.text
@@ -86,8 +82,8 @@ async def test_editor_saves_seo_and_the_public_read_follows(
         "seo_title": "ইমপ্লেসিয়া মার্ট",
         "seo_description": "Home goods, delivered.",
         "seo_title_template": "%s | Implesia Mart",
-        "seo_h1_bn": None,
-        "seo_h1_en": None,
+        "seo_h1_bn": "কাস্টম শিরোনাম",
+        "seo_h1_en": "Custom homepage heading",
     }
 
     public = await client.get(PUBLIC)
@@ -105,7 +101,7 @@ async def test_editor_saves_seo_and_the_public_read_follows(
     cleared = await client.patch(
         ADMIN,
         headers=auth_headers,
-        json={"seo_title": "", "seo_title_template": None},
+        json={"seo_title": "", "seo_title_template": None, "seo_h1_bn": "", "seo_h1_en": None},
     )
     assert cleared.status_code == 200, cleared.text
     assert cleared.json() == {
@@ -116,6 +112,7 @@ async def test_editor_saves_seo_and_the_public_read_follows(
         "seo_h1_en": None,
     }
     assert (await client.get(PUBLIC)).json()["seo_title"] is None
+    assert (await client.get(PUBLIC)).json()["seo_h1_bn"] is None
 
 
 async def test_editor_saves_homepage_h1_and_blank_clears_it(
@@ -176,6 +173,7 @@ async def test_lengths_and_template_shape_are_rejected(
         "seo_description": "y" * 171,
         "seo_title_template": "%s " + ("z" * 80),
         "seo_h1_bn": "h" * 161,
+        "seo_h1_en": "e" * 161,
     }
     for field, value in too_long.items():
         bad = await client.patch(ADMIN, headers=auth_headers, json={field: value})

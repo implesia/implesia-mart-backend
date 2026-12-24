@@ -1103,7 +1103,7 @@ Own-site history for one phone, plus a cached courier fraud check. `Cache-Contro
 
 Home/default storefront SEO. There is no separate settings resource; this is the one row.
 
-`SiteSettings`: `seo_title` (string ≤ 70, or `null`), `seo_description` (string ≤ 170, or `null`), `seo_title_template` (string ≤ 80, or `null`), `seo_h1_bn` (string ≤ 160, or `null`), `seo_h1_en` (string ≤ 160, or `null`). `null` means the storefront keeps its built-in copy for that field. Homepage `<title>` uses `seo_title`. Homepage H1 uses `seo_h1_bn` / `seo_h1_en`. A template that is set contains `%s` exactly once, for example `%s | Implesia Mart`, and no other `%`. The storefront replaces `%s` with the page title.
+`SiteSettings`: `seo_title` (string ≤ 70, or `null`), `seo_description` (string ≤ 170, or `null`), `seo_title_template` (string ≤ 80, or `null`), `seo_h1_bn` (string ≤ 160, or `null`), `seo_h1_en` (string ≤ 160, or `null`). `null` means the storefront keeps its built-in copy for that field. Homepage `<title>` uses `seo_title`. Homepage H1 uses `seo_h1_bn` / `seo_h1_en` when set. A template that is set contains `%s` exactly once, for example `%s | Implesia Mart`, and no other `%`. The storefront replaces `%s` with the page title.
 
 PATCH omits a field to keep it. `null` or `""` clears it (stored and returned as `null`). Whitespace is collapsed. An unknown field is 422. Editor or above. A viewer is 403. Anonymous is 401. Admin responses are `Cache-Control: no-store`. A successful PATCH is an `ADMIN_WRITE` audit row.
 

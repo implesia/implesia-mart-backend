@@ -1,6 +1,6 @@
 # Phase 10F follow-up — CMS homepage title & bilingual H1 (`feat/phase10f-category-seo-content`, 2026-12-24)
 
-- Homepage SEO title stays on existing `site_settings.seo_title`. Additive migration `0161_site_settings_seo_h1.py` adds nullable `seo_h1_bn` and `seo_h1_en` (`VARCHAR(160)`). Additive migration `0162_payout_method_id_index.py` indexes `dropshipper_payout_requests.payout_method_id`. Single head `0162`; backup before apply.
+- Homepage SEO title stays on existing `site_settings.seo_title`. Additive migration `0161_site_settings_home_h1.py` adds nullable `seo_h1_bn` and `seo_h1_en` (`VARCHAR(160)`). Additive migration `0162_payout_method_id_index.py` indexes `dropshipper_payout_requests.payout_method_id`. Single head `0162`; backup before apply.
 - `GET /api/v1/site/settings` and admin `GET/PATCH /api/v1/admin/site/settings` return `seo_h1_bn` and `seo_h1_en` as string or `null`. Blank/`null` clears a field.
 - Cross-repo: frontend PR #101 reads `seo_title` for homepage `<title>` and `seo_h1_bn` / `seo_h1_en` for homepage H1, and edits them in Admin › Site › SEO.
 

@@ -23,7 +23,9 @@ body:json {
   {
     "seo_title": "Implesia Mart",
     "seo_description": "Home goods, delivered across Bangladesh.",
-    "seo_title_template": "%s | Implesia Mart"
+    "seo_title_template": "%s | Implesia Mart",
+    "seo_h1_bn": null,
+    "seo_h1_en": null
   }
 }
 
@@ -36,12 +38,13 @@ docs {
   Omit a field to keep it. `null` or `""` clears it (stored and returned as
   `null`). Whitespace is collapsed. Unknown fields are 422.
 
-  Lengths: `seo_title` ≤ 70, `seo_description` ≤ 170, `seo_title_template` ≤ 80.
+  Lengths: `seo_title` ≤ 70, `seo_description` ≤ 170, `seo_title_template` ≤ 80,
+  `seo_h1_bn` ≤ 160, `seo_h1_en` ≤ 160.
   A template that is set must contain `%s` exactly once and no other `%`.
 
   ## Response `200`
 
-  The three fields after the update. The public `GET /api/v1/site/settings`
+  The settings fields after the update. The public `GET /api/v1/site/settings`
   returns the same object.
 }
 
@@ -62,7 +65,9 @@ example {
       {
         "seo_title": "Implesia Mart",
         "seo_description": "Home goods, delivered across Bangladesh.",
-        "seo_title_template": "%s | Implesia Mart"
+        "seo_title_template": "%s | Implesia Mart",
+        "seo_h1_bn": null,
+        "seo_h1_en": null
       }
     }
   }
@@ -84,7 +89,9 @@ example {
         {
           "seo_title": "Implesia Mart",
           "seo_description": "Home goods, delivered across Bangladesh.",
-          "seo_title_template": "%s | Implesia Mart"
+          "seo_title_template": "%s | Implesia Mart",
+          "seo_h1_bn": null,
+          "seo_h1_en": null
         }
       '''
     }
