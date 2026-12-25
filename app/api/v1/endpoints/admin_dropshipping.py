@@ -32,6 +32,7 @@ from app.schemas.dropshipping import (
     AdminPayoutMarkPaidRequest,
     AdminPayoutRejectRequest,
     AdminPayoutRunOverviewRead,
+    AdminReferralOverviewResponse,
     AdminRejectPartnerRequest,
     AdminSuspendPartnerRequest,
     AdminTopupApproveRequest,
@@ -50,6 +51,7 @@ from app.schemas.dropshipping import (
 from app.services import (
     dropship_admin_automation_service,
     dropship_notification_service,
+    dropship_referral_service,
     dropship_wallet_service,
     dropshipper_hybrid_service,
     dropshipper_store_service,
@@ -77,6 +79,18 @@ async def get_dropshipping_overview(
     _actor: RequireDropshippingRead,
 ) -> AdminDropshippingOverview:
     return await dropshipping_service.admin_overview(db)
+
+
+@router.get("/referrals", response_model=AdminReferralOverviewResponse)
+async def get_admin_referrals(
+    db: DbSession,
+    _actor: RequireDropshippingRead,
+    status_filter: str | None = Query(default=None, alias="status"),
+    limit: int = Query(default=50, ge=1, le=100),
+) -> AdminReferralOverviewResponse:
+    return await dropship_referral_service.get_admin_referral_overview(
+        db, status_filter=status_filter, limit=limit
+    )
 
 
 @router.get("/store-diagnostic", response_model=AdminStoreDiagnosticRead)
