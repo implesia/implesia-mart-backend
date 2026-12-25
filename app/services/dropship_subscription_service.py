@@ -1338,6 +1338,16 @@ async def subscribe_with_wallet(
         notif_type="dropshipper_subscription",
         url="/dropshipper/billing",
     )
+    if amount > 0:
+        from app.services import dropship_referral_service
+
+        await dropship_referral_service.maybe_credit_first_paid_plan(
+            db,
+            referee_user_id=user.id,
+            paid_amount=amount,
+            billing_cycle=payload.billing_cycle,
+            trigger_ref=idem,
+        )
     await db.commit()
     return await resolve_effective_plan(db, user.id)
 
@@ -1687,6 +1697,16 @@ async def admin_approve_plan_payment(
             "transaction_id": req.transaction_id,
         },
     )
+    if req.amount > 0:
+        from app.services import dropship_referral_service
+
+        await dropship_referral_service.maybe_credit_first_paid_plan(
+            db,
+            referee_user_id=req.dropshipper_id,
+            paid_amount=req.amount,
+            billing_cycle=req.billing_cycle,
+            trigger_ref=req.transaction_id,
+        )
     await db.commit()
     loaded = (
         await db.execute(

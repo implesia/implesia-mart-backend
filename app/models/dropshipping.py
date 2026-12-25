@@ -66,6 +66,7 @@ class WalletEntryType(StrEnum):
     ADMIN_ADJUSTMENT = "admin_adjustment"
     SUBSCRIPTION_PAYMENT = "subscription_payment"
     PROFIT_CLAWBACK = "profit_clawback"
+    REFERRAL_BONUS = "referral_bonus"
 
 
 class WalletBucket(StrEnum):
@@ -129,6 +130,26 @@ class DropshippingSettings(TimestampMixin, Base):
         CheckConstraint(
             "bank_payout_fee_flat >= 0",
             name="bank_payout_fee_flat_non_negative",
+        ),
+        CheckConstraint(
+            "referral_min_delivered_orders >= 1",
+            name="referral_min_delivered_orders_positive",
+        ),
+        CheckConstraint(
+            "referral_delivery_bonus_referrer >= 0",
+            name="referral_delivery_bonus_referrer_non_negative",
+        ),
+        CheckConstraint(
+            "referral_delivery_bonus_referee >= 0",
+            name="referral_delivery_bonus_referee_non_negative",
+        ),
+        CheckConstraint(
+            "referral_plan_bonus_monthly_pct >= 0 AND referral_plan_bonus_monthly_pct <= 100",
+            name="referral_plan_bonus_monthly_pct_range",
+        ),
+        CheckConstraint(
+            "referral_plan_bonus_yearly_pct >= 0 AND referral_plan_bonus_yearly_pct <= 100",
+            name="referral_plan_bonus_yearly_pct_range",
         ),
     )
 
@@ -323,6 +344,24 @@ class DropshippingSettings(TimestampMixin, Base):
     bank_payout_fee_flat: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
+    referral_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    referral_min_delivered_orders: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=5, server_default="5"
+    )
+    referral_delivery_bonus_referrer: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=250, server_default="250"
+    )
+    referral_delivery_bonus_referee: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=100, server_default="100"
+    )
+    referral_plan_bonus_monthly_pct: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=20, server_default="20"
+    )
+    referral_plan_bonus_yearly_pct: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=10, server_default="10"
+    )
 
 
 class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -445,6 +484,10 @@ class DropshipperProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Integer, nullable=False, default=0, server_default="0"
     )
     last_warning_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    referral_code: Mapped[str | None] = mapped_column(String(24), nullable=True, unique=True)
+    referred_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
 
     pending_balance: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
@@ -496,7 +539,8 @@ class DropshipperWalletTransaction(UUIDPrimaryKeyMixin, Base):
         CheckConstraint(
             "entry_type IN ('credit_pending', 'unlock_available', 'debit_rto', "
             "'debit_withdrawal_lock', 'withdrawal_paid', 'withdrawal_refund', "
-            "'credit_topup', 'admin_adjustment', 'subscription_payment', 'profit_clawback')",
+            "'credit_topup', 'admin_adjustment', 'subscription_payment', "
+            "'profit_clawback', 'referral_bonus')",
             name="entry_type_known",
         ),
         CheckConstraint(
@@ -843,6 +887,75 @@ class DropshipperWarning(UUIDPrimaryKeyMixin, Base):
     )
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class ReferralRewardType(StrEnum):
+    DELIVERY_MILESTONE_REFERRER = "delivery_milestone_referrer"
+    DELIVERY_MILESTONE_REFEREE = "delivery_milestone_referee"
+    FIRST_PAID_PLAN_REFERRER = "first_paid_plan_referrer"
+
+
+class ReferralRewardStatus(StrEnum):
+    CREDITED = "credited"
+    BLOCKED_FRAUD = "blocked_fraud"
+    SKIPPED = "skipped"
+
+
+class DropshipperReferralReward(UUIDPrimaryKeyMixin, Base):
+    """Idempotent audit log of 1-level dropshipper referral rewards & anti-fraud blocks."""
+
+    __tablename__ = "dropshipper_referral_rewards"
+    __table_args__ = (
+        UniqueConstraint(
+            "referrer_id",
+            "referee_id",
+            "reward_type",
+            name="uq_ds_referral_rewards_pair_type",
+        ),
+        CheckConstraint(
+            "reward_type IN ('delivery_milestone_referrer', "
+            "'delivery_milestone_referee', 'first_paid_plan_referrer')",
+            name="ck_ds_referral_rewards_type_known",
+        ),
+        CheckConstraint(
+            "status IN ('credited', 'blocked_fraud', 'skipped')",
+            name="ck_ds_referral_rewards_status_known",
+        ),
+        CheckConstraint(
+            "amount_bdt >= 0",
+            name="ck_ds_referral_rewards_amount_non_negative",
+        ),
+        Index("ix_ds_referral_rewards_referrer_id", "referrer_id"),
+        Index("ix_ds_referral_rewards_referee_id", "referee_id"),
+        Index("ix_ds_referral_rewards_wallet_tx_id", "wallet_tx_id"),
+        Index("ix_ds_referral_rewards_created_at", "created_at"),
+    )
+
+    referrer_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    referee_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    reward_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    amount_bdt: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    trigger_ref: Mapped[str] = mapped_column(
+        String(120), nullable=False, default="", server_default=""
+    )
+    status: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default=ReferralRewardStatus.CREDITED.value,
+        server_default=ReferralRewardStatus.CREDITED.value,
+    )
+    fraud_reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    wallet_tx_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("dropshipper_wallet_transactions.id", ondelete="SET NULL"),
+        nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

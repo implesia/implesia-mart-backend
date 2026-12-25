@@ -1,3 +1,10 @@
+# 1-Level Direct Dropshipper Referral Program (`feat/dropshipper-referral-program`, 2026-12-24)
+
+- Additive migration `0166_dropshipper_referral_program.py` (revises `0165`, single head `0166`, working `downgrade()`, backup before apply): adds 6 dynamic referral settings on `dropshipping_settings`, nullable `referral_code` & `referred_by_id` on `dropshipper_profiles`, `dropshipper_referral_rewards` table with unique `(referrer_id, referee_id, reward_type)`, and `'referral_bonus'` in `ck_dropshipper_wallet_transactions_entry_type_known`.
+- Endpoints: partner `GET /api/v1/dropshipper/referrals`, `GET /api/v1/dropshipper/referral-code/check`, admin `GET /api/v1/admin/dropshipping/referrals`, and 6 dynamic settings fields in `GET`/`PATCH /api/v1/admin/dropshipping/settings`.
+- Automatic savepoint-guarded crediting triggers: (1) T+3 delivery milestone (`settle_matured_pending_profits`) credits both referrer and referee; (2) first paid plan activation (`subscribe_with_wallet` & `admin_approve_plan_payment`) credits monthly/yearly % one-time. Anti-fraud blocks shared user ID, normalized NID, phone, or payout account with `status='blocked_fraud'`.
+- Cross-repo: ship with frontend `feat/dropshipper-referral-program`.
+
 # Hybrid Admin Warning / Notice System (`feat/dropshipper-warnings-and-settings-ui`, 2026-12-24)
 
 - Additive migration `0165_dropshipper_warnings.py` (revises `0164`, single head `0165`, working `downgrade()`, backup before apply): adds `warning_count` (`0`) and nullable `last_warning_at` on `dropshipper_profiles`, plus `dropshipper_warnings` audit table with FK indexes.

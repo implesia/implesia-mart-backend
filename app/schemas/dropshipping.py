@@ -81,6 +81,12 @@ class DropshippingSettingsRead(BaseModel):
     mfs_payout_fee_type: Literal["percent", "flat"] = "percent"
     mfs_payout_fee_value: float = 0.0
     bank_payout_fee_flat: int = 0
+    referral_enabled: bool = True
+    referral_min_delivered_orders: int = 5
+    referral_delivery_bonus_referrer: int = 250
+    referral_delivery_bonus_referee: int = 100
+    referral_plan_bonus_monthly_pct: int = 20
+    referral_plan_bonus_yearly_pct: int = 10
     updated_at: datetime
 
 
@@ -144,6 +150,12 @@ class DropshippingSettingsUpdate(BaseModel):
     mfs_payout_fee_type: Literal["percent", "flat"] | None = None
     mfs_payout_fee_value: float | None = Field(default=None, ge=0, le=100_000)
     bank_payout_fee_flat: int | None = Field(default=None, ge=0, le=100_000)
+    referral_enabled: bool | None = None
+    referral_min_delivered_orders: int | None = Field(default=None, ge=1, le=1000)
+    referral_delivery_bonus_referrer: int | None = Field(default=None, ge=0, le=100_000)
+    referral_delivery_bonus_referee: int | None = Field(default=None, ge=0, le=100_000)
+    referral_plan_bonus_monthly_pct: int | None = Field(default=None, ge=0, le=100)
+    referral_plan_bonus_yearly_pct: int | None = Field(default=None, ge=0, le=100)
 
 
 class DropshippingSettingsSummary(BaseModel):
@@ -158,6 +170,12 @@ class DropshippingSettingsSummary(BaseModel):
     mfs_payout_fee_type: Literal["percent", "flat"] = "percent"
     mfs_payout_fee_value: float = 0.0
     bank_payout_fee_flat: int = 0
+    referral_enabled: bool = True
+    referral_min_delivered_orders: int = 5
+    referral_delivery_bonus_referrer: int = 250
+    referral_delivery_bonus_referee: int = 100
+    referral_plan_bonus_monthly_pct: int = 20
+    referral_plan_bonus_yearly_pct: int = 10
     rto_charge_mode: RtoChargeMode
     rto_fixed_fee: int
     platform_fee_percent: int
@@ -321,6 +339,7 @@ class DropshipperApplyRequest(BaseModel):
     turnstile_token: str | None = Field(default=None, max_length=2048)
     policy_accepted: bool = False
     policy_version: str = Field(default="v1.0", min_length=1, max_length=32)
+    referral_code: str | None = Field(default=None, max_length=24)
 
     @field_validator("email", "contact_email", mode="before")
     @classmethod
@@ -433,6 +452,8 @@ class DropshipperProfileRead(BaseModel):
     policy_accepted_at: datetime | None = None
     warning_count: int = 0
     last_warning_at: datetime | None = None
+    referral_code: str | None = None
+    referred_by_id: uuid.UUID | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -1210,3 +1231,68 @@ class PartnerNotificationPreferencesUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     items: list[PartnerNotificationPrefPatchItem] = Field(min_length=1, max_length=10)
+
+
+class ReferralConfigSummary(BaseModel):
+    referral_enabled: bool = True
+    referral_min_delivered_orders: int = 5
+    referral_delivery_bonus_referrer: int = 250
+    referral_delivery_bonus_referee: int = 100
+    referral_plan_bonus_monthly_pct: int = 20
+    referral_plan_bonus_yearly_pct: int = 10
+
+
+class PublicReferralCodeCheckResponse(BaseModel):
+    valid: bool
+    referrer_shop_name: str | None = None
+    referee_bonus_bdt: int = 100
+    min_delivered_orders: int = 5
+    referral_enabled: bool = True
+
+
+class PartnerReferralItemRead(BaseModel):
+    referee_id: uuid.UUID
+    referee_shop_name: str
+    referee_status: str
+    joined_at: datetime
+    settled_delivered_orders: int = 0
+    required_delivered_orders: int = 5
+    delivery_bonus_status: str = "in_progress"
+    delivery_bonus_amount: int = 0
+    plan_bonus_status: str = "pending"
+    plan_bonus_amount: int = 0
+    fraud_reason: str | None = None
+    overall_status: Literal["in_progress", "credited", "flagged"] = "in_progress"
+
+
+class PartnerReferralSummaryResponse(BaseModel):
+    referral_code: str | None = None
+    config: ReferralConfigSummary
+    total_invited: int = 0
+    qualified_partners: int = 0
+    pending_progress: int = 0
+    total_earned_bdt: int = 0
+    items: list[PartnerReferralItemRead] = Field(default_factory=list)
+
+
+class AdminReferralRewardRead(BaseModel):
+    id: uuid.UUID
+    referrer_id: uuid.UUID
+    referrer_shop_name: str = ""
+    referee_id: uuid.UUID
+    referee_shop_name: str = ""
+    reward_type: str
+    amount_bdt: int
+    trigger_ref: str | None = None
+    status: str
+    fraud_reason: str | None = None
+    wallet_tx_id: uuid.UUID | None = None
+    created_at: datetime
+
+
+class AdminReferralOverviewResponse(BaseModel):
+    config: ReferralConfigSummary
+    total_credited_bdt: int = 0
+    credited_count: int = 0
+    blocked_fraud_count: int = 0
+    items: list[AdminReferralRewardRead] = Field(default_factory=list)

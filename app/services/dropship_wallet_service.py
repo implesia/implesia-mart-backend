@@ -736,6 +736,9 @@ async def settle_matured_pending_profits(
 
     if unlocked_total != 0:
         await db.flush()
+        from app.services import dropship_referral_service
+
+        await dropship_referral_service.maybe_credit_delivery_milestone(db, dropshipper_id)
     return unlocked_total
 
 
