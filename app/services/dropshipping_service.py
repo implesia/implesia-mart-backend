@@ -462,6 +462,8 @@ async def get_public_settings(db: AsyncSession) -> PublicDropshippingSettingsRea
         )
         or 0
     )
+    raw_fee_type = str(getattr(row, "mfs_payout_fee_type", "percent") or "percent").lower()
+    fee_type: Literal["percent", "flat"] = "flat" if raw_fee_type == "flat" else "percent"
     return PublicDropshippingSettingsRead(
         enabled=row.enabled,
         registration_fee=row.registration_fee,
@@ -484,6 +486,30 @@ async def get_public_settings(db: AsyncSession) -> PublicDropshippingSettingsRea
         active_catalog_count=active_catalog_count,
         active_partners_count=approved_partners if approved_partners >= 10 else None,
         show_home_dual_strip=row.show_home_dual_strip,
+        payout_weekdays=row.payout_weekdays,
+        payout_cutoff_hour_dhaka=row.payout_cutoff_hour_dhaka,
+        payout_account_change_cooldown_hours=row.payout_account_change_cooldown_hours,
+        dropship_rto_reserve_amount=int(getattr(row, "dropship_rto_reserve_amount", 500) or 0),
+        negative_wallet_limit=int(getattr(row, "negative_wallet_limit", -300) or -300),
+        mfs_payout_fee_type=fee_type,
+        mfs_payout_fee_value=float(getattr(row, "mfs_payout_fee_value", 0) or 0),
+        bank_payout_fee_flat=int(getattr(row, "bank_payout_fee_flat", 0) or 0),
+        referral_enabled=bool(getattr(row, "referral_enabled", True)),
+        referral_min_delivered_orders=max(
+            1, int(getattr(row, "referral_min_delivered_orders", 5) or 5)
+        ),
+        referral_delivery_bonus_referrer=max(
+            0, int(getattr(row, "referral_delivery_bonus_referrer", 250) or 0)
+        ),
+        referral_delivery_bonus_referee=max(
+            0, int(getattr(row, "referral_delivery_bonus_referee", 100) or 0)
+        ),
+        referral_plan_bonus_monthly_pct=max(
+            0, min(100, int(getattr(row, "referral_plan_bonus_monthly_pct", 20) or 0))
+        ),
+        referral_plan_bonus_yearly_pct=max(
+            0, min(100, int(getattr(row, "referral_plan_bonus_yearly_pct", 10) or 0))
+        ),
     )
 
 
