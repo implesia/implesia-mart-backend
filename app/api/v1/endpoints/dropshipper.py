@@ -28,8 +28,10 @@ from app.schemas.dropshipping import (
     DropshipperWarningListResponse,
     PartnerNotificationPreferencesRead,
     PartnerNotificationPreferencesUpdate,
+    PartnerReferralSummaryResponse,
+    PublicReferralCodeCheckResponse,
 )
-from app.services import dropshipping_service, private_kyc_storage
+from app.services import dropship_referral_service, dropshipping_service, private_kyc_storage
 
 router = APIRouter(dependencies=[Depends(no_store)])
 
@@ -54,6 +56,22 @@ async def get_dropshipper_me(
     user: CurrentUser,
 ) -> DropshipperMeResponse:
     return await dropshipping_service.get_me(db, user)
+
+
+@router.get("/referrals", response_model=PartnerReferralSummaryResponse)
+async def get_my_referrals(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> PartnerReferralSummaryResponse:
+    return await dropship_referral_service.get_partner_referral_summary(db, user)
+
+
+@router.get("/referral-code/check", response_model=PublicReferralCodeCheckResponse)
+async def check_referral_code(
+    db: DbSession,
+    code: str = Query(..., min_length=1, max_length=32),
+) -> PublicReferralCodeCheckResponse:
+    return await dropship_referral_service.check_public_referral_code(db, code)
 
 
 @router.get("/warnings", response_model=DropshipperWarningListResponse)

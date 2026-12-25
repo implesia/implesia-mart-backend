@@ -228,6 +228,8 @@ def _profile_read(
         policy_accepted_at=profile.policy_accepted_at,
         warning_count=int(getattr(profile, "warning_count", 0) or 0),
         last_warning_at=getattr(profile, "last_warning_at", None),
+        referral_code=getattr(profile, "referral_code", None),
+        referred_by_id=getattr(profile, "referred_by_id", None),
         created_at=profile.created_at,
         updated_at=profile.updated_at,
     )
@@ -344,6 +346,22 @@ def _settings_read(row: DropshippingSettings) -> DropshippingSettingsRead:
         mfs_payout_fee_type=fee_type,
         mfs_payout_fee_value=float(getattr(row, "mfs_payout_fee_value", 0) or 0),
         bank_payout_fee_flat=int(getattr(row, "bank_payout_fee_flat", 0) or 0),
+        referral_enabled=bool(getattr(row, "referral_enabled", True)),
+        referral_min_delivered_orders=max(
+            1, int(getattr(row, "referral_min_delivered_orders", 5) or 5)
+        ),
+        referral_delivery_bonus_referrer=max(
+            0, int(getattr(row, "referral_delivery_bonus_referrer", 250) or 0)
+        ),
+        referral_delivery_bonus_referee=max(
+            0, int(getattr(row, "referral_delivery_bonus_referee", 100) or 0)
+        ),
+        referral_plan_bonus_monthly_pct=max(
+            0, min(100, int(getattr(row, "referral_plan_bonus_monthly_pct", 20) or 0))
+        ),
+        referral_plan_bonus_yearly_pct=max(
+            0, min(100, int(getattr(row, "referral_plan_bonus_yearly_pct", 10) or 0))
+        ),
         updated_at=row.updated_at,
     )
 
@@ -363,6 +381,22 @@ def _settings_summary(row: DropshippingSettings) -> DropshippingSettingsSummary:
         mfs_payout_fee_type=fee_type,
         mfs_payout_fee_value=float(getattr(row, "mfs_payout_fee_value", 0) or 0),
         bank_payout_fee_flat=int(getattr(row, "bank_payout_fee_flat", 0) or 0),
+        referral_enabled=bool(getattr(row, "referral_enabled", True)),
+        referral_min_delivered_orders=max(
+            1, int(getattr(row, "referral_min_delivered_orders", 5) or 5)
+        ),
+        referral_delivery_bonus_referrer=max(
+            0, int(getattr(row, "referral_delivery_bonus_referrer", 250) or 0)
+        ),
+        referral_delivery_bonus_referee=max(
+            0, int(getattr(row, "referral_delivery_bonus_referee", 100) or 0)
+        ),
+        referral_plan_bonus_monthly_pct=max(
+            0, min(100, int(getattr(row, "referral_plan_bonus_monthly_pct", 20) or 0))
+        ),
+        referral_plan_bonus_yearly_pct=max(
+            0, min(100, int(getattr(row, "referral_plan_bonus_yearly_pct", 10) or 0))
+        ),
         rto_charge_mode=RtoChargeMode(row.rto_charge_mode),
         rto_fixed_fee=row.rto_fixed_fee,
         platform_fee_percent=row.platform_fee_percent,
@@ -711,6 +745,12 @@ async def apply_dropshipper(
         existing.payout_account_name = payload.payout_account_name
         existing.bank_name = payload.bank_name
         existing.bank_branch = payload.bank_branch
+        if existing.referred_by_id is None and payload.referral_code:
+            from app.services import dropship_referral_service
+
+            existing.referred_by_id = await dropship_referral_service.resolve_referrer_by_code(
+                db, payload.referral_code, applicant_user_id=user.id
+            )
         await dropship_history_service.record_account_event(
             db,
             dropshipper_id=user.id,
@@ -748,6 +788,14 @@ async def apply_dropshipper(
         else None
     )
 
+    referred_by_id: uuid.UUID | None = None
+    if payload.referral_code:
+        from app.services import dropship_referral_service
+
+        referred_by_id = await dropship_referral_service.resolve_referrer_by_code(
+            db, payload.referral_code, applicant_user_id=user.id
+        )
+
     slug = await _unique_shop_slug(db, payload.shop_slug or payload.shop_name)
     profile = DropshipperProfile(
         user_id=user.id,
@@ -773,6 +821,7 @@ async def apply_dropshipper(
         bank_branch=payload.bank_branch,
         policy_version=accepted_version,
         policy_accepted_at=accepted_at,
+        referred_by_id=referred_by_id,
     )
     db.add(profile)
     await db.flush()
@@ -1822,8 +1871,9 @@ async def admin_approve_partner(
         status=DropshipperStatus.APPROVED.value,
         metadata={"shop_name": profile.shop_name, "shop_slug": profile.shop_slug},
     )
-    from app.services import storefront_revalidation
+    from app.services import dropship_referral_service, storefront_revalidation
 
+    await dropship_referral_service.ensure_partner_referral_code(db, profile, commit=False)
     storefront_revalidation.mark_plan_changed(db, dropshipper_id=user.id)
     await db.commit()
     await db.refresh(profile)
