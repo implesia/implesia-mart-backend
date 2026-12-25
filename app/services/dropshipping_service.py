@@ -2303,6 +2303,23 @@ async def admin_send_partner_warning(
             )
             warning.email_sent = False
 
+    from app.services import admin_dropshipper_console_service
+
+    await admin_dropshipper_console_service.record_account_event(
+        db,
+        dropshipper_id=profile.user_id,
+        event_type="warning_sent",
+        summary=f"[{payload.severity}] {title}",
+        actor_id=admin_user.id,
+        details={
+            "warning_id": str(warning.id),
+            "severity": payload.severity,
+            "reason_code": reason_code[:48],
+            "title": title[:180],
+            "email_sent": warning.email_sent,
+        },
+    )
+
     await db.commit()
     await db.refresh(warning)
     return _warning_read(warning, created_by_name=admin_user.full_name)

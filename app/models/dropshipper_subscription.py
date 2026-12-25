@@ -98,6 +98,7 @@ class AccountEventType(StrEnum):
     PAYOUT_ACCOUNT_CHANGE_APPROVED = "payout_account_change_approved"
     PAYOUT_ACCOUNT_CHANGE_REJECTED = "payout_account_change_rejected"
     WALLET_ADJUSTED = "wallet_adjusted"
+    WARNING_SENT = "warning_sent"
     AUTO_FORWARD_SWITCHED = "auto_forward_switched"
     AUTO_FORWARD_LOCKED = "auto_forward_locked"
 

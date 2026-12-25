@@ -288,6 +288,7 @@ class AdminWalletAdjustmentRow(BaseModel):
     dropshipper_id: uuid.UUID
     profile_id: uuid.UUID | None = None
     shop_name: str
+    entry_type: str = "admin_adjustment"
     bucket: str
     amount: int
     balance_after: int | None = None
