@@ -182,9 +182,11 @@ async def list_incomplete_orders(
     db: DbSession,
     user: RequireApprovedDropshipper,
     status_filter: str | None = Query(default=None, alias="status"),
+    q: str | None = Query(default=None, max_length=120),
+    limit: int = Query(default=200, ge=1, le=500),
 ) -> DropshipperIncompleteOrderListResponse:
     return await dropshipper_hybrid_service.list_incomplete_orders(
-        db, user, status_filter=status_filter
+        db, user, status_filter=status_filter, q=q, limit=limit
     )
 
 
