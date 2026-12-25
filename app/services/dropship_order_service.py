@@ -699,8 +699,11 @@ async def list_orders(
         )
     ).all()
 
-    held_ids = await dropship_routing_service.get_orders_held_for_admin_review(
-        db, [o.id for o in orders]
+    pending_partner_ids = [o.id for o in orders if o.status == "pending_partner"]
+    held_ids = (
+        await dropship_routing_service.get_orders_held_for_admin_review(db, pending_partner_ids)
+        if pending_partner_ids
+        else set()
     )
     return DropshipOrderListResponse(
         items=[_order_to_summary(o, needs_admin_review=(o.id in held_ids)) for o in orders],
@@ -711,20 +714,144 @@ async def list_orders(
     )
 
 
+def _match_order_ref_clause(order_ref: str) -> Any:
+    try:
+        parsed_uuid = uuid.UUID(order_ref)
+    except ValueError:
+        return Order.number == order_ref
+    return (Order.id == parsed_uuid) | (Order.number == order_ref)
+
+
+def _build_tracking_response(
+    order: Order, shipment: CourierShipment | None
+) -> DropshipOrderTrackingResponse:
+    events: list[DropshipOrderTrackingEvent] = []
+    if shipment is not None and isinstance(shipment.tracking_events, list):
+        for ev in shipment.tracking_events:
+            if isinstance(ev, dict):
+                events.append(
+                    DropshipOrderTrackingEvent(
+                        status=str(ev.get("status") or ""),
+                        message=str(ev.get("message") or ""),
+                        timestamp=ev.get("timestamp"),
+                        source=str(ev.get("source") or "courier"),
+                    )
+                )
+    return DropshipOrderTrackingResponse(
+        order_number=order.number,
+        order_status=order.status,
+        courier_name=order.courier_name,
+        tracking_number=order.tracking_number,
+        consignment_id=shipment.consignment_id if shipment else None,
+        delivery_status=shipment.delivery_status if shipment else None,
+        return_status=shipment.return_status if shipment else None,
+        is_final=bool(shipment.is_final) if shipment else False,
+        is_return_received=bool(shipment.is_return_received) if shipment else False,
+        last_synced_at=shipment.last_synced_at if shipment else None,
+        events=events,
+    )
+
+
 async def get_order(db: AsyncSession, user: User, order_number: str) -> DropshipOrderDetail:
+    from app.models.dropshipping import DropshipperWalletTransaction, WalletEntryType
+    from app.schemas.dropshipping import DropshipOrderWalletEntryRead
     from app.services import dropship_routing_service
 
     order = (
         await db.execute(
             select(Order)
             .options(selectinload(Order.items))
-            .where(Order.number == order_number, Order.dropshipper_id == user.id)
+            .where(_match_order_ref_clause(order_number), Order.dropshipper_id == user.id)
         )
     ).scalar_one_or_none()
     if order is None:
         raise NotFoundError("Order not found")
-    held = await dropship_routing_service.is_order_held_for_admin_review(db, order.id)
-    return _order_to_detail(order, needs_admin_review=held)
+
+    held = (
+        await dropship_routing_service.is_order_held_for_admin_review(db, order.id)
+        if order.status == "pending_partner"
+        else False
+    )
+    detail = _order_to_detail(order, needs_admin_review=held)
+
+    wallet_rows = list(
+        (
+            await db.scalars(
+                select(DropshipperWalletTransaction)
+                .where(
+                    DropshipperWalletTransaction.order_id == order.id,
+                    DropshipperWalletTransaction.dropshipper_id == user.id,
+                )
+                .order_by(DropshipperWalletTransaction.created_at.asc())
+            )
+        ).all()
+    )
+    shipment = (
+        await db.execute(
+            select(CourierShipment)
+            .where(CourierShipment.order_id == order.id)
+            .order_by(CourierShipment.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    profit_unlock_at: datetime | None = None
+    profit_unlocked_at: datetime | None = None
+    rto_debit_amount = 0
+    has_pending = False
+    has_unlocked = False
+    has_clawback = False
+
+    entries: list[DropshipOrderWalletEntryRead] = []
+    for row in wallet_rows:
+        entries.append(
+            DropshipOrderWalletEntryRead(
+                id=row.id,
+                entry_type=row.entry_type,
+                amount=int(row.amount or 0),
+                balance_bucket=row.balance_bucket,
+                unlock_at=row.unlock_at,
+                unlocked_at=row.unlocked_at,
+                note=row.note or "",
+                created_at=row.created_at,
+            )
+        )
+        if row.entry_type == WalletEntryType.CREDIT_PENDING.value:
+            has_pending = True
+            if row.unlock_at is not None:
+                profit_unlock_at = row.unlock_at
+            if row.unlocked_at is not None:
+                profit_unlocked_at = row.unlocked_at
+                has_unlocked = True
+        elif row.entry_type == WalletEntryType.UNLOCK_AVAILABLE.value:
+            has_unlocked = True
+            profit_unlocked_at = row.unlocked_at or row.created_at
+        elif row.entry_type == WalletEntryType.PROFIT_CLAWBACK.value:
+            has_clawback = True
+        elif row.entry_type == WalletEntryType.DEBIT_RTO.value:
+            rto_debit_amount += abs(int(row.amount or 0))
+
+    if has_clawback:
+        profit_status: Any = "clawed_back"
+    elif rto_debit_amount > 0:
+        profit_status = "rto_debited"
+    elif has_unlocked:
+        profit_status = "unlocked"
+    elif has_pending:
+        profit_status = "pending"
+    else:
+        profit_status = "none"
+
+    return detail.model_copy(
+        update={
+            "profit_unlock_at": profit_unlock_at,
+            "profit_unlocked_at": profit_unlocked_at,
+            "profit_status": profit_status,
+            "rto_debit_amount": rto_debit_amount,
+            "wallet_entries": entries,
+            "tracking": _build_tracking_response(order, shipment),
+        }
+    )
 
 
 async def get_order_tracking(
@@ -732,7 +859,9 @@ async def get_order_tracking(
 ) -> DropshipOrderTrackingResponse:
     order = (
         await db.execute(
-            select(Order).where(Order.number == order_number, Order.dropshipper_id == user.id)
+            select(Order).where(
+                _match_order_ref_clause(order_number), Order.dropshipper_id == user.id
+            )
         )
     ).scalar_one_or_none()
     if order is None:
@@ -747,32 +876,7 @@ async def get_order_tracking(
         )
     ).scalar_one_or_none()
 
-    events: list[DropshipOrderTrackingEvent] = []
-    if shipment is not None and isinstance(shipment.tracking_events, list):
-        for ev in shipment.tracking_events:
-            if isinstance(ev, dict):
-                events.append(
-                    DropshipOrderTrackingEvent(
-                        status=str(ev.get("status") or ""),
-                        message=str(ev.get("message") or ""),
-                        timestamp=ev.get("timestamp"),
-                        source=str(ev.get("source") or "courier"),
-                    )
-                )
-
-    return DropshipOrderTrackingResponse(
-        order_number=order.number,
-        order_status=order.status,
-        courier_name=order.courier_name,
-        tracking_number=order.tracking_number,
-        consignment_id=shipment.consignment_id if shipment else None,
-        delivery_status=shipment.delivery_status if shipment else None,
-        return_status=shipment.return_status if shipment else None,
-        is_final=bool(shipment.is_final) if shipment else False,
-        is_return_received=bool(shipment.is_return_received) if shipment else False,
-        last_synced_at=shipment.last_synced_at if shipment else None,
-        events=events,
-    )
+    return _build_tracking_response(order, shipment)
 
 
 _FRAUD_REFRESH_MEM: dict[str, int] = {}

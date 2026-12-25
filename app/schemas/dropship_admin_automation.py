@@ -113,8 +113,18 @@ class PayoutBatchImportPreviewResponse(BaseModel):
     rows: list[PayoutBatchImportPreviewRow]
 
 
+class AutoSuspendSimulatedPartner(BaseModel):
+    profile_id: uuid.UUID
+    shop_name: str
+    delivered_count: int
+    returned_count: int
+    rto_percent: float
+
+
 class AutoSuspendEvaluateResponse(BaseModel):
     enabled: bool
     dry_run: bool
+    simulation_only: bool = False
     evaluated_count: int
     suspended_partner_ids: list[uuid.UUID]
+    affected_partners: list[AutoSuspendSimulatedPartner] = Field(default_factory=list)

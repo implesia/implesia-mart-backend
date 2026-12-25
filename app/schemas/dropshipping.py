@@ -599,6 +599,7 @@ class DropshipperWarningRead(BaseModel):
     email_sent: bool = False
     created_by: uuid.UUID | None = None
     created_by_name: str | None = None
+    acknowledged_at: datetime | None = None
     created_at: datetime
 
 
@@ -787,26 +788,6 @@ class DropshipOrderSummary(BaseModel):
     needs_admin_review: bool = False
 
 
-class DropshipOrderDetail(DropshipOrderSummary):
-    address: str
-    note: str
-    delivery_zone: str
-    white_label_shop_name: str | None
-    white_label_shop_phone: str | None
-    white_label_logo_url: str | None
-    items: list[DropshipOrderItemRead]
-    low_profit_warning: bool = False
-    low_profit_threshold: int | None = None
-
-
-class DropshipOrderListResponse(BaseModel):
-    items: list[DropshipOrderSummary]
-    total: int
-    page: int
-    page_size: int
-    pages: int
-
-
 class DropshipOrderTrackingEvent(BaseModel):
     status: str
     message: str = ""
@@ -826,6 +807,43 @@ class DropshipOrderTrackingResponse(BaseModel):
     is_return_received: bool = False
     last_synced_at: datetime | None = None
     events: list[DropshipOrderTrackingEvent]
+
+
+class DropshipOrderWalletEntryRead(BaseModel):
+    id: uuid.UUID
+    entry_type: str
+    amount: int
+    balance_bucket: str
+    unlock_at: datetime | None = None
+    unlocked_at: datetime | None = None
+    note: str = ""
+    created_at: datetime
+
+
+class DropshipOrderDetail(DropshipOrderSummary):
+    address: str
+    note: str
+    delivery_zone: str
+    white_label_shop_name: str | None
+    white_label_shop_phone: str | None
+    white_label_logo_url: str | None
+    items: list[DropshipOrderItemRead]
+    low_profit_warning: bool = False
+    low_profit_threshold: int | None = None
+    profit_unlock_at: datetime | None = None
+    profit_unlocked_at: datetime | None = None
+    profit_status: Literal["pending", "unlocked", "clawed_back", "rto_debited", "none"] = "none"
+    rto_debit_amount: int = 0
+    wallet_entries: list[DropshipOrderWalletEntryRead] = Field(default_factory=list)
+    tracking: DropshipOrderTrackingResponse | None = None
+
+
+class DropshipOrderListResponse(BaseModel):
+    items: list[DropshipOrderSummary]
+    total: int
+    page: int
+    page_size: int
+    pages: int
 
 
 class DropshipperWalletSummary(BaseModel):

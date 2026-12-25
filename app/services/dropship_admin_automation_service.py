@@ -603,13 +603,18 @@ async def evaluate_auto_suspend_risk(
     actor: User | None = None,
     dry_run: bool = False,
 ) -> AutoSuspendEvaluateResponse:
+    from app.schemas.dropship_admin_automation import AutoSuspendSimulatedPartner
+
     settings = await dropshipping_service.get_settings_row(db)
-    if not settings.auto_suspend_enabled:
+    is_enabled = bool(settings.auto_suspend_enabled)
+    if not is_enabled and not dry_run:
         return AutoSuspendEvaluateResponse(
             enabled=False,
-            dry_run=dry_run,
+            dry_run=False,
+            simulation_only=False,
             evaluated_count=0,
             suspended_partner_ids=[],
+            affected_partners=[],
         )
 
     profiles = list(
@@ -622,6 +627,7 @@ async def evaluate_auto_suspend_risk(
         ).all()
     )
     suspended_ids: list[uuid.UUID] = []
+    affected_partners: list[AutoSuspendSimulatedPartner] = []
     for prof in profiles:
         total_completed = prof.delivered_count + prof.returned_count
         if total_completed < settings.auto_suspend_min_orders:
@@ -630,7 +636,16 @@ async def evaluate_auto_suspend_risk(
         if rto_pct < float(settings.auto_suspend_max_rto_percent):
             continue
         suspended_ids.append(prof.id)
-        if dry_run:
+        affected_partners.append(
+            AutoSuspendSimulatedPartner(
+                profile_id=prof.id,
+                shop_name=prof.shop_name,
+                delivered_count=prof.delivered_count,
+                returned_count=prof.returned_count,
+                rto_percent=rto_pct,
+            )
+        )
+        if dry_run or not is_enabled:
             continue
         reason = (
             f"Auto-suspended: RTO {rto_pct:.1f}% >= {settings.auto_suspend_max_rto_percent}% "
@@ -667,14 +682,16 @@ async def evaluate_auto_suspend_risk(
 
         storefront_revalidation.mark_plan_changed(db, dropshipper_id=prof.user_id)
 
-    if suspended_ids and not dry_run:
+    if suspended_ids and not dry_run and is_enabled:
         await db.commit()
 
     return AutoSuspendEvaluateResponse(
-        enabled=True,
+        enabled=is_enabled,
         dry_run=dry_run,
+        simulation_only=bool(dry_run and not is_enabled),
         evaluated_count=len(profiles),
         suspended_partner_ids=suspended_ids,
+        affected_partners=affected_partners,
     )
 
 

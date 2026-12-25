@@ -1177,6 +1177,8 @@ async def list_incomplete_orders(
     user: User,
     *,
     status_filter: str | None = None,
+    q: str | None = None,
+    limit: int = 200,
 ) -> DropshipperIncompleteOrderListResponse:
     from app.core.exceptions import PlanLimitError
     from app.services import dropship_subscription_service
@@ -1192,17 +1194,34 @@ async def list_incomplete_orders(
             limit=None,
         )
 
-    stmt = select(DropshipperIncompleteOrder).where(
-        DropshipperIncompleteOrder.dropshipper_id == user.id
-    )
+    conds = [DropshipperIncompleteOrder.dropshipper_id == user.id]
     if status_filter:
-        stmt = stmt.where(DropshipperIncompleteOrder.status == status_filter)
+        conds.append(DropshipperIncompleteOrder.status == status_filter)
+    if q and q.strip():
+        term = f"%{q.strip().lower()}%"
+        conds.append(
+            func.lower(DropshipperIncompleteOrder.customer_name).like(term)
+            | func.lower(DropshipperIncompleteOrder.phone).like(term)
+            | func.lower(DropshipperIncompleteOrder.district).like(term)
+            | func.lower(DropshipperIncompleteOrder.area).like(term)
+        )
+
+    total = int(
+        await db.scalar(select(func.count(DropshipperIncompleteOrder.id)).where(*conds)) or 0
+    )
     rows = list(
-        (await db.scalars(stmt.order_by(DropshipperIncompleteOrder.updated_at.desc()))).all()
+        (
+            await db.scalars(
+                select(DropshipperIncompleteOrder)
+                .where(*conds)
+                .order_by(DropshipperIncompleteOrder.updated_at.desc())
+                .limit(max(1, min(limit, 500)))
+            )
+        ).all()
     )
     return DropshipperIncompleteOrderListResponse(
         items=[_incomplete_to_read(r) for r in rows],
-        total=len(rows),
+        total=total,
     )
 
 

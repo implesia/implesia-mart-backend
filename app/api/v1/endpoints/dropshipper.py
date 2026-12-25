@@ -1,5 +1,6 @@
 """Dropshipper partner endpoints (/api/v1/dropshipper/*)."""
 
+import uuid
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -26,6 +27,7 @@ from app.schemas.dropshipping import (
     DropshipperProfileUpdate,
     DropshipperUploadResponse,
     DropshipperWarningListResponse,
+    DropshipperWarningRead,
     PartnerNotificationPreferencesRead,
     PartnerNotificationPreferencesUpdate,
     PartnerReferralSummaryResponse,
@@ -81,6 +83,15 @@ async def get_my_warnings(
     limit: int = Query(10, ge=1, le=50),
 ) -> DropshipperWarningListResponse:
     return await dropshipping_service.list_my_warnings(db, user.id, limit=limit)
+
+
+@router.post("/warnings/{warning_id}/acknowledge", response_model=DropshipperWarningRead)
+async def acknowledge_my_warning(
+    warning_id: uuid.UUID,
+    db: DbSession,
+    user: CurrentUser,
+) -> DropshipperWarningRead:
+    return await dropshipping_service.partner_acknowledge_warning(db, user.id, warning_id)
 
 
 def _trusted_api_hosts(request: Request) -> set[str]:

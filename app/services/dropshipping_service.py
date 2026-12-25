@@ -2212,6 +2212,7 @@ def _warning_read(
         email_sent=bool(row.email_sent),
         created_by=row.created_by,
         created_by_name=created_by_name,
+        acknowledged_at=getattr(row, "acknowledged_at", None),
         created_at=row.created_at,
     )
 
@@ -2381,3 +2382,24 @@ async def list_my_warnings(
     )
     items = [_warning_read(w) for w in rows]
     return DropshipperWarningListResponse(items=items, total=total)
+
+
+async def partner_acknowledge_warning(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    warning_id: uuid.UUID,
+) -> DropshipperWarningRead:
+    """Idempotently record when a partner acknowledges an admin warning."""
+    warning = await db.scalar(
+        select(DropshipperWarning).where(
+            DropshipperWarning.id == warning_id,
+            DropshipperWarning.dropshipper_id == user_id,
+        )
+    )
+    if warning is None:
+        raise NotFoundError("Warning not found.")
+    if warning.acknowledged_at is None:
+        warning.acknowledged_at = datetime.now(UTC)
+        await db.commit()
+        await db.refresh(warning)
+    return _warning_read(warning)
