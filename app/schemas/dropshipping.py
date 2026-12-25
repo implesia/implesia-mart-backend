@@ -199,6 +199,20 @@ class PublicDropshippingSettingsRead(BaseModel):
     active_catalog_count: int = 0
     active_partners_count: int | None = None
     show_home_dual_strip: bool = True
+    payout_weekdays: str = "mon,thu"
+    payout_cutoff_hour_dhaka: int = 14
+    payout_account_change_cooldown_hours: int = 48
+    dropship_rto_reserve_amount: int = 500
+    negative_wallet_limit: int = -300
+    mfs_payout_fee_type: Literal["percent", "flat"] = "percent"
+    mfs_payout_fee_value: float = 0.0
+    bank_payout_fee_flat: int = 0
+    referral_enabled: bool = True
+    referral_min_delivered_orders: int = 5
+    referral_delivery_bonus_referrer: int = 250
+    referral_delivery_bonus_referee: int = 100
+    referral_plan_bonus_monthly_pct: int = 20
+    referral_plan_bonus_yearly_pct: int = 10
     payout_methods: list[PayoutMethod] = Field(
         default_factory=lambda: [
             PayoutMethod.BKASH,
@@ -896,6 +910,10 @@ class DropshipperPayoutMethodRead(BaseModel):
     routing_number: str | None = None
     is_default: bool = False
     is_verified: bool = True
+    in_cooldown: bool = False
+    cooldown_ends_at: datetime | None = None
+    cooldown_remaining_seconds: int = 0
+    cooldown_hours: int = 48
     created_at: datetime
     updated_at: datetime
 

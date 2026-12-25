@@ -1,7 +1,7 @@
 """Dropshipper order, tracking, fraud-check, wallet, payout & top-up endpoints."""
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request, Response, status
 
@@ -143,13 +143,18 @@ async def dropshipper_risk_check(
     user: RequireApprovedDropshipper,
     phone: Annotated[str, Query(min_length=1, max_length=40)],
     refresh: bool = Query(default=False),
+    context: Literal["order", "offline_order"] = Query(default="order"),
 ) -> PartnerOrderRiskRead:
     """Privacy-safe unified risk check for partners (badge, reasons, aggregate own-DB counts)."""
     from app.services import order_risk_service
 
     del request
     return await order_risk_service.assess_phone_risk_for_partner(
-        db, phone, refresh_courier=refresh, actor=user
+        db,
+        phone,
+        refresh_courier=refresh,
+        actor=user,
+        allow_offline_draft=(context == "offline_order"),
     )
 
 

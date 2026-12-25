@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -913,12 +914,6 @@ async def create_payout_request(
         )
         if selected_saved_method is None:
             raise NotFoundError("Saved payout method not found")
-        if not selected_saved_method.is_verified:
-            raise UnprocessableError(
-                "Selected payout method is not verified yet.",
-                code="payout_account_not_verified",
-                message_bn="নির্বাচিত পেআউট মেথডটি এখনো যাচাইকৃত নয়।",
-            )
     else:
         # Verified payout account enforcement (never allow arbitrary unverified account override)
         if not (profile.payout_account_number or "").strip():
@@ -978,7 +973,7 @@ async def create_payout_request(
             "Wait for admin review before requesting a withdrawal.",
             code="payout_account_change_pending",
         )
-    cooldown_hours = max(0, int(getattr(settings, "payout_account_change_cooldown_hours", 48) or 0))
+    cooldown_hours = _resolve_cooldown_hours(settings)
     if cooldown_hours > 0:
         recent_approved = await db.scalar(
             select(DropshipperPayoutAccountChangeRequest.processed_at)
@@ -998,6 +993,37 @@ async def create_payout_request(
                     "for security.",
                     code="payout_account_change_cooldown",
                 )
+
+    method_for_cooldown = selected_saved_method
+    if method_for_cooldown is None and cooldown_hours > 0:
+        method_for_cooldown = await db.scalar(
+            select(DropshipperPayoutMethod)
+            .where(
+                DropshipperPayoutMethod.dropshipper_id == user.id,
+                DropshipperPayoutMethod.method == profile.payout_method,
+                DropshipperPayoutMethod.account_number
+                == (profile.payout_account_number or "").strip(),
+            )
+            .order_by(
+                DropshipperPayoutMethod.is_default.desc(), DropshipperPayoutMethod.created_at.desc()
+            )
+            .limit(1)
+        )
+    if method_for_cooldown is not None and cooldown_hours > 0:
+        in_cooldown, _ends_at, rem_seconds = _compute_payout_method_cooldown(
+            method_for_cooldown, cooldown_hours, now=current_utc
+        )
+        if in_cooldown:
+            rem_en, rem_bn = _format_cooldown_remaining(rem_seconds)
+            raise UnprocessableError(
+                f"This payout method is in a {cooldown_hours}-hour security cooldown "
+                f"({rem_en} remaining). Please wait or choose an older verified payout method.",
+                code="payout_method_cooldown",
+                message_bn=(
+                    f"নিরাপত্তার জন্য এই পেআউট মেথডে {cooldown_hours} ঘণ্টার কুলডাউন চলছে "
+                    f"({rem_bn} বাকি)। অনুগ্রহ করে অপেক্ষা করুন অথবা পুরোনো যাচাইকৃত মেথড নির্বাচন করুন।"
+                ),
+            )
 
     if selected_saved_method is not None:
         method = selected_saved_method.method
@@ -1299,7 +1325,52 @@ async def list_my_topups(
 # ---------------------------------------------------------------------------
 
 
-def _payout_method_to_read(row: DropshipperPayoutMethod) -> DropshipperPayoutMethodRead:
+def _resolve_cooldown_hours(settings: DropshippingSettings) -> int:
+    raw = getattr(settings, "payout_account_change_cooldown_hours", None)
+    if raw is None:
+        return 48
+    return max(0, int(raw))
+
+
+def _compute_payout_method_cooldown(
+    row: DropshipperPayoutMethod,
+    cooldown_hours: int,
+    *,
+    now: datetime | None = None,
+) -> tuple[bool, datetime | None, int]:
+    """Return `(in_cooldown, cooldown_ends_at, remaining_seconds)` for a payout method."""
+    if cooldown_hours <= 0 or row.created_at is None:
+        return False, None, 0
+    current = _utc_aware(now) if now is not None else datetime.now(UTC)
+    ends_at = _utc_aware(row.created_at) + timedelta(hours=cooldown_hours)
+    if current < ends_at:
+        rem = max(1, int(math.ceil((ends_at - current).total_seconds())))
+        return True, ends_at, rem
+    return False, None, 0
+
+
+def _format_cooldown_remaining(remaining_seconds: int) -> tuple[str, str]:
+    """Format remaining cooldown seconds into compact EN & BN strings (e.g. '47h 30m')."""
+    total_mins = max(1, int(math.ceil(remaining_seconds / 60)))
+    hours, mins = divmod(total_mins, 60)
+    if hours > 0 and mins > 0:
+        return f"{hours}h {mins}m", f"{hours} ঘণ্টা {mins} মিনিট"
+    if hours > 0:
+        return f"{hours}h", f"{hours} ঘণ্টা"
+    return f"{mins}m", f"{mins} মিনিট"
+
+
+def _payout_method_to_read(
+    row: DropshipperPayoutMethod,
+    *,
+    cooldown_hours: int = 48,
+    now: datetime | None = None,
+) -> DropshipperPayoutMethodRead:
+    in_cooldown, ends_at, rem_seconds = _compute_payout_method_cooldown(
+        row, cooldown_hours, now=now
+    )
+    # A method is ready/verified once its security cooldown has elapsed (or cooldown is 0).
+    effective_verified = not in_cooldown
     return DropshipperPayoutMethodRead(
         id=row.id,
         dropshipper_id=row.dropshipper_id,
@@ -1310,7 +1381,11 @@ def _payout_method_to_read(row: DropshipperPayoutMethod) -> DropshipperPayoutMet
         branch_name=row.branch_name,
         routing_number=row.routing_number,
         is_default=bool(row.is_default),
-        is_verified=bool(row.is_verified),
+        is_verified=effective_verified,
+        in_cooldown=in_cooldown,
+        cooldown_ends_at=ends_at,
+        cooldown_remaining_seconds=rem_seconds,
+        cooldown_hours=max(0, cooldown_hours),
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -1330,6 +1405,9 @@ def _sync_default_method_to_profile(
 async def list_my_payout_methods(
     db: AsyncSession, user: User
 ) -> DropshipperPayoutMethodListResponse:
+    settings = await _get_settings(db)
+    cooldown_hours = _resolve_cooldown_hours(settings)
+    now = datetime.now(UTC)
     rows = list(
         (
             await db.scalars(
@@ -1348,6 +1426,7 @@ async def list_my_payout_methods(
             select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
         )
         if profile is not None and (profile.payout_account_number or "").strip():
+            seeded_at = profile.approved_at or profile.created_at or now
             seeded = DropshipperPayoutMethod(
                 dropshipper_id=user.id,
                 method=profile.payout_method or PayoutMethod.BKASH.value,
@@ -1358,13 +1437,15 @@ async def list_my_payout_methods(
                 routing_number=None,
                 is_default=True,
                 is_verified=True,
+                created_at=seeded_at,
+                updated_at=seeded_at,
             )
             db.add(seeded)
             await db.commit()
             await db.refresh(seeded)
             rows = [seeded]
     return DropshipperPayoutMethodListResponse(
-        items=[_payout_method_to_read(r) for r in rows],
+        items=[_payout_method_to_read(r, cooldown_hours=cooldown_hours, now=now) for r in rows],
         total=len(rows),
     )
 
@@ -1377,6 +1458,10 @@ async def create_my_payout_method(
     profile = await _lock_profile_by_user(db, user.id)
     if profile is None or profile.status != DropshipperStatus.APPROVED.value:
         raise PermissionDeniedError("Only approved dropshippers can manage payout methods")
+
+    settings = await _get_settings(db)
+    cooldown_hours = _resolve_cooldown_hours(settings)
+    now = datetime.now(UTC)
 
     existing = list(
         (
@@ -1401,14 +1486,16 @@ async def create_my_payout_method(
         branch_name=payload.branch_name if payload.method == PayoutMethod.BANK else None,
         routing_number=payload.routing_number if payload.method == PayoutMethod.BANK else None,
         is_default=make_default,
-        is_verified=True,
+        is_verified=(cooldown_hours == 0),
+        created_at=now,
+        updated_at=now,
     )
     db.add(created)
     if make_default:
         _sync_default_method_to_profile(profile, created)
     await db.commit()
     await db.refresh(created)
-    return _payout_method_to_read(created)
+    return _payout_method_to_read(created, cooldown_hours=cooldown_hours, now=now)
 
 
 async def update_my_payout_method(
@@ -1421,6 +1508,10 @@ async def update_my_payout_method(
     if profile is None or profile.status != DropshipperStatus.APPROVED.value:
         raise PermissionDeniedError("Only approved dropshippers can manage payout methods")
 
+    settings = await _get_settings(db)
+    cooldown_hours = _resolve_cooldown_hours(settings)
+    now = datetime.now(UTC)
+
     target = await db.scalar(
         select(DropshipperPayoutMethod).where(
             DropshipperPayoutMethod.id == method_id,
@@ -1429,6 +1520,14 @@ async def update_my_payout_method(
     )
     if target is None:
         raise NotFoundError("Payout method not found")
+
+    prev_destination = (
+        target.method,
+        (target.account_number or "").strip(),
+        target.bank_name,
+        target.branch_name,
+        target.routing_number,
+    )
 
     next_method = payload.method.value if payload.method is not None else target.method
     next_bank = payload.bank_name if payload.bank_name is not None else target.bank_name
@@ -1452,6 +1551,17 @@ async def update_my_payout_method(
         target.branch_name = None
         target.routing_number = None
 
+    next_destination = (
+        target.method,
+        (target.account_number or "").strip(),
+        target.bank_name,
+        target.branch_name,
+        target.routing_number,
+    )
+    if next_destination != prev_destination:
+        target.created_at = now
+        target.is_verified = cooldown_hours == 0
+
     if payload.is_default is True:
         others = list(
             (
@@ -1472,7 +1582,7 @@ async def update_my_payout_method(
 
     await db.commit()
     await db.refresh(target)
-    return _payout_method_to_read(target)
+    return _payout_method_to_read(target, cooldown_hours=cooldown_hours, now=now)
 
 
 async def set_default_payout_method(

@@ -827,11 +827,15 @@ async def _enforce_partner_phone_ownership(
         return
     canonical, variants = normalize_bd_phone_candidates(normalized_phone)
     phone_candidates = list(
-        dict.fromkeys([normalized_phone, *variants, *([canonical] if canonical else [])])
+        dict.fromkeys([normalized_phone.strip(), *variants, *([canonical] if canonical else [])])
     )
+    cleaned_order_phone = func.replace(func.replace(Order.phone, "-", ""), " ", "")
     has_order = await db.scalar(
         select(Order.id)
-        .where(Order.dropshipper_id == actor.id, Order.phone.in_(phone_candidates))
+        .where(
+            Order.dropshipper_id == actor.id,
+            (Order.phone.in_(phone_candidates)) | (cleaned_order_phone.in_(phone_candidates)),
+        )
         .limit(1)
     )
     has_incomplete = (

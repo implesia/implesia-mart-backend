@@ -461,6 +461,7 @@ async def assess_phone_risk_for_partner(
     *,
     refresh_courier: bool = False,
     actor: User | None = None,
+    allow_offline_draft: bool = False,
 ) -> PartnerOrderRiskRead:
     """Partner-safe risk view: enforces B-06 own-phone guard & shared daily refresh quota."""
     if actor is not None and phone_raw and phone_raw.strip():
@@ -468,7 +469,7 @@ async def assess_phone_risk_for_partner(
         from app.services import dropship_order_service
 
         canonical, _ = normalize_bd_phone_candidates(phone_raw)
-        if canonical:
+        if canonical and not allow_offline_draft:
             await dropship_order_service._enforce_partner_phone_ownership(db, actor, canonical)
         if refresh_courier:
             dropship_order_service._consume_fraud_refresh_quota(

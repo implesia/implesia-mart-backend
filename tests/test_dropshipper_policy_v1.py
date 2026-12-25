@@ -360,6 +360,19 @@ async def test_configurable_mfs_and_bank_payout_fees(
     assert bkash_m.status_code == 201, bkash_m.text
     assert bank_m.status_code == 201, bank_m.text
 
+    # Backdate created_at beyond 48h security cooldown so this test isolates fee math
+    from datetime import UTC, datetime, timedelta
+
+    from app.models.dropshipping import DropshipperPayoutMethod
+
+    old_ts = datetime.now(UTC) - timedelta(hours=49)
+    for mid in (bkash_m.json()["id"], bank_m.json()["id"]):
+        row = await db_session.get(DropshipperPayoutMethod, uuid.UUID(mid))
+        assert row is not None
+        row.created_at = old_ts
+        row.is_verified = True
+    await db_session.commit()
+
     # Wallet summary exposes fee config
     w_res = await client.get("/api/v1/dropshipper/wallet", headers=headers)
     assert w_res.status_code == 200
