@@ -1290,9 +1290,30 @@ class AdminReferralRewardRead(BaseModel):
     created_at: datetime
 
 
+class AdminReferralRelationshipRead(BaseModel):
+    referrer_id: uuid.UUID
+    referrer_profile_id: uuid.UUID | None = None
+    referrer_shop_name: str = ""
+    referee_id: uuid.UUID
+    referee_profile_id: uuid.UUID | None = None
+    referee_shop_name: str = ""
+    referee_status: str = ""
+    joined_at: datetime
+    settled_delivered_orders: int = 0
+    required_delivered_orders: int = 5
+    delivery_bonus_status: str = "in_progress"
+    delivery_bonus_amount: int = 0
+    plan_bonus_status: str = "pending"
+    plan_bonus_amount: int = 0
+    fraud_reason: str | None = None
+    overall_status: Literal["in_progress", "credited", "flagged"] = "in_progress"
+
+
 class AdminReferralOverviewResponse(BaseModel):
     config: ReferralConfigSummary
     total_credited_bdt: int = 0
     credited_count: int = 0
     blocked_fraud_count: int = 0
+    in_progress_count: int = 0
     items: list[AdminReferralRewardRead] = Field(default_factory=list)
+    relationships: list[AdminReferralRelationshipRead] = Field(default_factory=list)

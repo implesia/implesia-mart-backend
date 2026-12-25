@@ -1047,22 +1047,23 @@ async def get_partner_wallet_tab(
     profile_id: uuid.UUID,
     *,
     limit: int = 50,
+    entry_type: str | None = None,
 ) -> PartnerWalletTabResponse:
     profile = await _get_profile_or_404(db, profile_id)
 
+    tx_where = [DropshipperWalletTransaction.dropshipper_id == profile.user_id]
+    normalized_entry_type = (entry_type or "").strip().lower()
+    if normalized_entry_type and normalized_entry_type != "all":
+        tx_where.append(DropshipperWalletTransaction.entry_type == normalized_entry_type)
+
     ledger_total = int(
-        await db.scalar(
-            select(func.count(DropshipperWalletTransaction.id)).where(
-                DropshipperWalletTransaction.dropshipper_id == profile.user_id
-            )
-        )
-        or 0
+        await db.scalar(select(func.count(DropshipperWalletTransaction.id)).where(*tx_where)) or 0
     )
     txs = list(
         (
             await db.scalars(
                 select(DropshipperWalletTransaction)
-                .where(DropshipperWalletTransaction.dropshipper_id == profile.user_id)
+                .where(*tx_where)
                 .order_by(desc(DropshipperWalletTransaction.created_at))
                 .limit(limit)
             )
@@ -1272,7 +1273,10 @@ async def _collect_events(
     if dropshipper_id is not None:
         stmt = stmt.where(DropshipperAccountEvent.dropshipper_id == dropshipper_id)
     if event_type and event_type != "all":
-        stmt = stmt.where(DropshipperAccountEvent.event_type == event_type)
+        if event_type.endswith("*"):
+            stmt = stmt.where(DropshipperAccountEvent.event_type.like(f"{event_type[:-1]}%"))
+        else:
+            stmt = stmt.where(DropshipperAccountEvent.event_type == event_type)
     if date_from is not None:
         start_utc = datetime(
             date_from.year, date_from.month, date_from.day, tzinfo=DHAKA_TZ
@@ -1513,20 +1517,23 @@ async def list_wallet_adjustments(
     db: AsyncSession,
     *,
     q: str | None = None,
+    entry_type: str | None = None,
     page: int = 1,
     page_size: int = 25,
 ) -> AdminWalletAdjustmentListResponse:
+    stmt = select(DropshipperWalletTransaction)
+    normalized_type = (entry_type or "").strip().lower()
+    if normalized_type == "all":
+        pass
+    elif normalized_type:
+        stmt = stmt.where(DropshipperWalletTransaction.entry_type == normalized_type)
+    else:
+        stmt = stmt.where(
+            DropshipperWalletTransaction.entry_type == WalletEntryType.ADMIN_ADJUSTMENT.value
+        )
+
     txs = list(
-        (
-            await db.scalars(
-                select(DropshipperWalletTransaction)
-                .where(
-                    DropshipperWalletTransaction.entry_type
-                    == WalletEntryType.ADMIN_ADJUSTMENT.value
-                )
-                .order_by(desc(DropshipperWalletTransaction.created_at))
-            )
-        ).all()
+        (await db.scalars(stmt.order_by(desc(DropshipperWalletTransaction.created_at)))).all()
     )
     ds_ids = {t.dropshipper_id for t in txs}
     prof_map: dict[uuid.UUID, tuple[uuid.UUID | None, str]] = {}
@@ -1546,7 +1553,12 @@ async def list_wallet_adjustments(
     rows: list[AdminWalletAdjustmentRow] = []
     for t in txs:
         pid_opt, sname_val = prof_map.get(t.dropshipper_id, (None, ""))
-        if q_norm and q_norm not in sname_val.lower() and q_norm not in (t.note or "").lower():
+        if (
+            q_norm
+            and q_norm not in sname_val.lower()
+            and q_norm not in (t.note or "").lower()
+            and q_norm not in (t.entry_type or "").lower()
+        ):
             continue
         rows.append(
             AdminWalletAdjustmentRow(
@@ -1554,9 +1566,10 @@ async def list_wallet_adjustments(
                 dropshipper_id=t.dropshipper_id,
                 profile_id=pid_opt,
                 shop_name=sname_val,
+                entry_type=t.entry_type,
                 bucket=t.balance_bucket,
                 amount=int(t.amount or 0),
-                balance_after=None,
+                balance_after=int(t.running_balance) if t.running_balance is not None else None,
                 note=t.note,
                 created_at=t.created_at,
             )
@@ -1573,13 +1586,29 @@ async def list_wallet_adjustments(
     )
 
 
-async def export_wallet_adjustments_xlsx(db: AsyncSession, *, q: str | None = None) -> bytes:
-    res = await list_wallet_adjustments(db, q=q, page=1, page_size=_MAX_EXPORT_ROWS)
-    headers = ("Date (Dhaka)", "Shop", "Bucket", "Amount (BDT)", "Balance After (BDT)", "Note")
+async def export_wallet_adjustments_xlsx(
+    db: AsyncSession,
+    *,
+    q: str | None = None,
+    entry_type: str | None = None,
+) -> bytes:
+    res = await list_wallet_adjustments(
+        db, q=q, entry_type=entry_type, page=1, page_size=_MAX_EXPORT_ROWS
+    )
+    headers = (
+        "Date (Dhaka)",
+        "Shop",
+        "Entry Type",
+        "Bucket",
+        "Amount (BDT)",
+        "Balance After (BDT)",
+        "Note",
+    )
     data = [
-        (r.created_at, r.shop_name, r.bucket, r.amount, r.balance_after, r.note) for r in res.items
+        (r.created_at, r.shop_name, r.entry_type, r.bucket, r.amount, r.balance_after, r.note)
+        for r in res.items
     ]
-    return _build_xlsx("Wallet Adjustments", headers, data)
+    return _build_xlsx("Wallet Ledger", headers, data)
 
 
 async def _collect_partner_performance(

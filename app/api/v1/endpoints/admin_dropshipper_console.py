@@ -217,8 +217,11 @@ async def get_partner_wallet(
     _admin: DropshippingReader,
     db: DbSession,
     limit: int = Query(default=50, ge=1, le=200),
+    entry_type: str | None = Query(default=None),
 ) -> PartnerWalletTabResponse:
-    return await console_service.get_partner_wallet_tab(db, profile_id, limit=limit)
+    return await console_service.get_partner_wallet_tab(
+        db, profile_id, limit=limit, entry_type=entry_type
+    )
 
 
 @router.get(
@@ -315,10 +318,13 @@ async def list_wallet_adjustments(
     _admin: DropshippingReader,
     db: DbSession,
     q: str | None = Query(default=None, max_length=120),
+    entry_type: str | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
 ) -> AdminWalletAdjustmentListResponse:
-    return await console_service.list_wallet_adjustments(db, q=q, page=page, page_size=page_size)
+    return await console_service.list_wallet_adjustments(
+        db, q=q, entry_type=entry_type, page=page, page_size=page_size
+    )
 
 
 @router.get("/console/wallet-adjustments/export.xlsx")
@@ -326,8 +332,9 @@ async def export_wallet_adjustments(
     _admin: DropshippingReader,
     db: DbSession,
     q: str | None = Query(default=None, max_length=120),
+    entry_type: str | None = Query(default=None),
 ) -> Response:
-    data = await console_service.export_wallet_adjustments_xlsx(db, q=q)
+    data = await console_service.export_wallet_adjustments_xlsx(db, q=q, entry_type=entry_type)
     return _xlsx_response(data, "dropshipper-wallet-adjustments.xlsx")
 
 

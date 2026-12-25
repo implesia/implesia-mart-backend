@@ -86,10 +86,11 @@ async def get_admin_referrals(
     db: DbSession,
     _actor: RequireDropshippingRead,
     status_filter: str | None = Query(default=None, alias="status"),
+    profile_id: uuid.UUID | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=100),
 ) -> AdminReferralOverviewResponse:
     return await dropship_referral_service.get_admin_referral_overview(
-        db, status_filter=status_filter, limit=limit
+        db, status_filter=status_filter, profile_id=profile_id, limit=limit
     )
 
 

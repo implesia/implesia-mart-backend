@@ -22,7 +22,7 @@ import secrets
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,6 +42,7 @@ from app.models.order import Order, OrderStatus
 from app.models.user import User
 from app.schemas.dropshipping import (
     AdminReferralOverviewResponse,
+    AdminReferralRelationshipRead,
     AdminReferralRewardRead,
     PartnerReferralItemRead,
     PartnerReferralSummaryResponse,
@@ -751,52 +752,178 @@ async def get_admin_referral_overview(
     db: AsyncSession,
     *,
     status_filter: str | None = None,
+    profile_id: uuid.UUID | None = None,
     limit: int = 50,
 ) -> AdminReferralOverviewResponse:
     settings_row = await _get_settings(db)
     cfg = _config_summary(settings_row)
 
-    total_credited_bdt = int(
-        await db.scalar(
-            select(func.coalesce(func.sum(DropshipperReferralReward.amount_bdt), 0)).where(
-                DropshipperReferralReward.status == ReferralRewardStatus.CREDITED.value
-            )
+    scope_user_id: uuid.UUID | None = None
+    if profile_id is not None:
+        scoped_prof = await db.get(DropshipperProfile, profile_id)
+        if scoped_prof is not None:
+            scope_user_id = scoped_prof.user_id
+
+    reward_scope_clause = (
+        or_(
+            DropshipperReferralReward.referrer_id == scope_user_id,
+            DropshipperReferralReward.referee_id == scope_user_id,
         )
-        or 0
-    )
-    credited_count = int(
-        await db.scalar(
-            select(func.count(DropshipperReferralReward.id)).where(
-                DropshipperReferralReward.status == ReferralRewardStatus.CREDITED.value
-            )
-        )
-        or 0
-    )
-    blocked_fraud_count = int(
-        await db.scalar(
-            select(func.count(DropshipperReferralReward.id)).where(
-                DropshipperReferralReward.status == ReferralRewardStatus.BLOCKED_FRAUD.value
-            )
-        )
-        or 0
+        if scope_user_id is not None
+        else None
     )
 
+    total_credited_stmt = select(
+        func.coalesce(func.sum(DropshipperReferralReward.amount_bdt), 0)
+    ).where(DropshipperReferralReward.status == ReferralRewardStatus.CREDITED.value)
+    credited_count_stmt = select(func.count(DropshipperReferralReward.id)).where(
+        DropshipperReferralReward.status == ReferralRewardStatus.CREDITED.value
+    )
+    blocked_count_stmt = select(func.count(DropshipperReferralReward.id)).where(
+        DropshipperReferralReward.status == ReferralRewardStatus.BLOCKED_FRAUD.value
+    )
+    if reward_scope_clause is not None:
+        total_credited_stmt = total_credited_stmt.where(reward_scope_clause)
+        credited_count_stmt = credited_count_stmt.where(reward_scope_clause)
+        blocked_count_stmt = blocked_count_stmt.where(reward_scope_clause)
+
+    total_credited_bdt = int(await db.scalar(total_credited_stmt) or 0)
+    credited_count = int(await db.scalar(credited_count_stmt) or 0)
+    blocked_fraud_count = int(await db.scalar(blocked_count_stmt) or 0)
+
+    # 1. Reward / fraud event rows
+    capped_limit = max(1, min(limit, 100))
     stmt = select(DropshipperReferralReward).order_by(DropshipperReferralReward.created_at.desc())
+    if reward_scope_clause is not None:
+        stmt = stmt.where(reward_scope_clause)
     if status_filter in ("credited", "blocked_fraud", "skipped"):
         stmt = stmt.where(DropshipperReferralReward.status == status_filter)
-    rows = (await db.scalars(stmt.limit(max(1, min(limit, 100))))).all()
+    elif status_filter == "in_progress":
+        # In-progress filter focuses on referral relationships without credited/blocked reward rows
+        stmt = stmt.where(DropshipperReferralReward.id.is_(None))
+    rows = (await db.scalars(stmt.limit(capped_limit))).all()
 
-    user_ids = {r.referrer_id for r in rows} | {r.referee_id for r in rows}
+    # 2. All referral relationships (including in-progress 0/5 deliveries)
+    rel_stmt = (
+        select(DropshipperProfile)
+        .where(DropshipperProfile.referred_by_id.is_not(None))
+        .order_by(DropshipperProfile.created_at.desc())
+    )
+    if scope_user_id is not None:
+        rel_stmt = rel_stmt.where(
+            or_(
+                DropshipperProfile.referred_by_id == scope_user_id,
+                DropshipperProfile.user_id == scope_user_id,
+            )
+        )
+    referred_profiles = list((await db.scalars(rel_stmt.limit(capped_limit))).all())
+
+    user_ids = (
+        {r.referrer_id for r in rows}
+        | {r.referee_id for r in rows}
+        | {p.referred_by_id for p in referred_profiles if p.referred_by_id is not None}
+        | {p.user_id for p in referred_profiles}
+    )
     shop_map: dict[uuid.UUID, str] = {}
+    profile_id_map: dict[uuid.UUID, uuid.UUID] = {}
     if user_ids:
         prof_rows = (
             await db.execute(
-                select(DropshipperProfile.user_id, DropshipperProfile.shop_name).where(
-                    DropshipperProfile.user_id.in_(user_ids)
+                select(
+                    DropshipperProfile.id,
+                    DropshipperProfile.user_id,
+                    DropshipperProfile.shop_name,
+                ).where(DropshipperProfile.user_id.in_(user_ids))
+            )
+        ).all()
+        for pid, uid, sname in prof_rows:
+            shop_map[uid] = sname
+            profile_id_map[uid] = pid
+
+    # Load all reward rows for the referred profiles so relationship statuses are exact
+    rel_rewards_by_key: dict[tuple[uuid.UUID, uuid.UUID, str], DropshipperReferralReward] = {}
+    if referred_profiles:
+        referee_uids = [p.user_id for p in referred_profiles]
+        rel_rewards = (
+            await db.scalars(
+                select(DropshipperReferralReward).where(
+                    DropshipperReferralReward.referee_id.in_(referee_uids)
                 )
             )
         ).all()
-        shop_map = dict(prof_rows)
+        for rw in rel_rewards:
+            rel_rewards_by_key[(rw.referrer_id, rw.referee_id, rw.reward_type)] = rw
+
+    relationships_all: list[AdminReferralRelationshipRead] = []
+    in_progress_count = 0
+    for ref_prof in referred_profiles:
+        referrer_uid = ref_prof.referred_by_id
+        if referrer_uid is None:
+            continue
+        settled = await _count_settled_delivered_orders(db, ref_prof.user_id)
+        deliv_rew = rel_rewards_by_key.get(
+            (referrer_uid, ref_prof.user_id, ReferralRewardType.DELIVERY_MILESTONE_REFERRER.value)
+        )
+        plan_rew = rel_rewards_by_key.get(
+            (referrer_uid, ref_prof.user_id, ReferralRewardType.FIRST_PAID_PLAN_REFERRER.value)
+        )
+
+        deliv_status = deliv_rew.status if deliv_rew is not None else "in_progress"
+        deliv_amt = deliv_rew.amount_bdt if deliv_rew is not None else 0
+        plan_status = plan_rew.status if plan_rew is not None else "pending"
+        plan_amt = plan_rew.amount_bdt if plan_rew is not None else 0
+
+        overall: str
+        if deliv_status == ReferralRewardStatus.BLOCKED_FRAUD.value or (
+            plan_status == ReferralRewardStatus.BLOCKED_FRAUD.value
+        ):
+            overall = "flagged"
+        elif deliv_status == ReferralRewardStatus.CREDITED.value or (
+            plan_status == ReferralRewardStatus.CREDITED.value
+        ):
+            overall = "credited"
+        else:
+            overall = "in_progress"
+            in_progress_count += 1
+
+        relationships_all.append(
+            AdminReferralRelationshipRead(
+                referrer_id=referrer_uid,
+                referrer_profile_id=profile_id_map.get(referrer_uid),
+                referrer_shop_name=shop_map.get(referrer_uid, ""),
+                referee_id=ref_prof.user_id,
+                referee_profile_id=ref_prof.id,
+                referee_shop_name=ref_prof.shop_name,
+                referee_status=ref_prof.status,
+                joined_at=ref_prof.created_at,
+                settled_delivered_orders=settled,
+                required_delivered_orders=cfg.referral_min_delivered_orders,
+                delivery_bonus_status=deliv_status,
+                delivery_bonus_amount=deliv_amt,
+                plan_bonus_status=plan_status,
+                plan_bonus_amount=plan_amt,
+                fraud_reason=(
+                    (deliv_rew.fraud_reason if deliv_rew else None)
+                    or (plan_rew.fraud_reason if plan_rew else None)
+                ),
+                overall_status=(
+                    "flagged"
+                    if overall == "flagged"
+                    else "credited"
+                    if overall == "credited"
+                    else "in_progress"
+                ),
+            )
+        )
+
+    if status_filter == "in_progress":
+        relationships = [r for r in relationships_all if r.overall_status == "in_progress"]
+    elif status_filter == "credited":
+        relationships = [r for r in relationships_all if r.overall_status == "credited"]
+    elif status_filter == "blocked_fraud":
+        relationships = [r for r in relationships_all if r.overall_status == "flagged"]
+    else:
+        relationships = relationships_all
 
     items = [
         AdminReferralRewardRead(
@@ -821,5 +948,7 @@ async def get_admin_referral_overview(
         total_credited_bdt=total_credited_bdt,
         credited_count=credited_count,
         blocked_fraud_count=blocked_fraud_count,
+        in_progress_count=in_progress_count,
         items=items,
+        relationships=relationships,
     )
