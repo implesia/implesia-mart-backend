@@ -61,6 +61,9 @@ async def test_dropshipper_apply_publishes_admin_realtime_event(
     db_session: AsyncSession,
 ) -> None:
     _, headers = await _register_user(client, db_session, phone="01716000001")
+    from tests.helpers_kyc import upload_test_nid_tokens
+
+    nid_tokens = await upload_test_nid_tokens(client, headers)
 
     with patch(
         "app.services.dropship_notification_service.realtime_hub.publish",
@@ -74,6 +77,7 @@ async def test_dropshipper_apply_publishes_admin_realtime_event(
                 "shop_phone": "01716000001",
                 "shop_address": "Dhaka",
                 "nid_number": "1234567890",
+                **nid_tokens,
                 "payout_method": "bkash",
                 "payout_account_number": "01716000001",
                 "policy_accepted": True,

@@ -96,6 +96,15 @@ async def test_phase10d_apply_reject_resubmit_approve_flow(
         assert not bad_proto_res.json()["preview_url"].startswith("javascript:")
 
     # 2. First submit with passed NID OCR emits admin alert + badges broadcast
+    from tests.test_site_footer import JPEG
+
+    up_back_res = await client.post(
+        "/api/v1/dropshipper/profile/upload",
+        headers=cust_headers,
+        data={"field": "nid_back"},
+        files={"file": ("nid-back.jpg", JPEG, "image/jpeg")},
+    )
+    assert up_back_res.status_code == 200, up_back_res.text
     with patch(
         "app.services.dropship_notification_service.realtime_hub.publish",
         new_callable=AsyncMock,
@@ -110,6 +119,7 @@ async def test_phase10d_apply_reject_resubmit_approve_flow(
                 "business_url": "https://facebook.com/phase10d",
                 "nid_number": "1234567890",
                 "nid_front_token": up_body["upload_token"],
+                "nid_back_token": up_back_res.json()["upload_token"],
                 "nid_check_status": "passed",
                 "nid_check_details": {
                     "keyword_match": True,

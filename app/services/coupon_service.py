@@ -629,6 +629,7 @@ def _merged_shape(coupon: Coupon, payload: CouponUpdate) -> None:
             free_delivery=bool(free_delivery),
             starts_at=starts,
             ends_at=ends,
+            reject_past_ends_at=("ends_at" in sent and ends is not None),
         )
     except ValueError as exc:
         raise UnprocessableError(str(exc)) from exc
@@ -715,6 +716,28 @@ async def set_active(db: AsyncSession, coupon_id: uuid.UUID, active: bool) -> Co
     await db.commit()
     db.expire_all()
     return await get_coupon(db, coupon_id)
+
+
+async def delete_coupon(db: AsyncSession, coupon_id: uuid.UUID) -> None:
+    coupon = await _one(db, coupon_id)
+    redemption_count = int(
+        (
+            await db.scalar(
+                select(func.count())
+                .select_from(CouponRedemption)
+                .where(CouponRedemption.coupon_id == coupon.id)
+            )
+        )
+        or 0
+    )
+    if redemption_count > 0:
+        raise ConflictError(
+            "This coupon has already been redeemed and cannot be deleted. Deactivate it instead.",
+            code="coupon_has_redemptions",
+            message_bn="এই কুপনটি ইতিমধ্যে ব্যবহৃত হয়েছে তাই মুছে ফেলা যাবে না। এর বদলে এটি নিষ্ক্রিয় করুন।",
+        )
+    await db.delete(coupon)
+    await db.commit()
 
 
 async def list_redemptions(

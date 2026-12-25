@@ -166,6 +166,9 @@ async def test_passed_check_is_stored_and_admin_detail_includes_it(
     auth_headers: dict[str, str],
 ) -> None:
     headers = await _register(client, phone="01788000001", email="nid-pass@example.com")
+    from tests.helpers_kyc import upload_test_nid_tokens
+
+    nid_tokens = await upload_test_nid_tokens(client, headers)
     applied = await client.post(
         "/api/v1/dropshipper/apply",
         headers=headers,
@@ -174,6 +177,7 @@ async def test_passed_check_is_stored_and_admin_detail_includes_it(
             "1234 5678 90",
             nid_check_status="passed",
             nid_check_details=_details(_NID_10),
+            **nid_tokens,
         ),
     )
     assert applied.status_code == 201, applied.text
@@ -234,7 +238,10 @@ async def test_spoofed_passed_is_downgraded(
     phone = f"01788{uuid.uuid4().int % 1_000_000:06d}"
     email = f"nid-spoof-{phone}@example.com"
     headers = await _register(client, phone=phone, email=email)
-    extra: dict[str, Any] = {"nid_check_status": status}
+    from tests.helpers_kyc import upload_test_nid_tokens
+
+    nid_tokens = await upload_test_nid_tokens(client, headers)
+    extra: dict[str, Any] = {"nid_check_status": status, **nid_tokens}
     if details is not None:
         extra["nid_check_details"] = details
     applied = await client.post(
@@ -253,10 +260,13 @@ async def test_missing_check_data_stores_needs_review_and_old_rows_stay_null(
     auth_headers: dict[str, str],
 ) -> None:
     headers = await _register(client, phone="01788000020", email="nid-old-client@example.com")
+    from tests.helpers_kyc import upload_test_nid_tokens
+
+    nid_tokens = await upload_test_nid_tokens(client, headers)
     applied = await client.post(
         "/api/v1/dropshipper/apply",
         headers=headers,
-        json=_apply_body("01788000020", _NID_10),
+        json=_apply_body("01788000020", _NID_10, **nid_tokens),
     )
     assert applied.status_code == 201, applied.text
     row = await _profile_row(db_session, applied.json()["id"])
@@ -300,10 +310,13 @@ async def test_missing_check_data_stores_needs_review_and_old_rows_stay_null(
 async def test_valid_nid_lengths_are_accepted(client: AsyncClient, nid: str) -> None:
     phone = f"01789{uuid.uuid4().int % 1_000_000:06d}"
     headers = await _register(client, phone=phone, email=f"nid-ok-{phone}@example.com")
+    from tests.helpers_kyc import upload_test_nid_tokens
+
+    nid_tokens = await upload_test_nid_tokens(client, headers)
     applied = await client.post(
         "/api/v1/dropshipper/apply",
         headers=headers,
-        json=_apply_body(phone, nid),
+        json=_apply_body(phone, nid, **nid_tokens),
     )
     assert applied.status_code == 201, applied.text
 
@@ -333,10 +346,13 @@ async def test_invalid_nid_does_not_create_profile(
     db_session: AsyncSession,
 ) -> None:
     headers = await _register(client, phone="01788000031", email="nid-no-row@example.com")
+    from tests.helpers_kyc import upload_test_nid_tokens
+
+    nid_tokens = await upload_test_nid_tokens(client, headers)
     bad = await client.post(
         "/api/v1/dropshipper/apply",
         headers=headers,
-        json=_apply_body("01788000031", "12345"),
+        json=_apply_body("01788000031", "12345", **nid_tokens),
     )
     assert bad.status_code == 422
     user_id = await db_session.scalar(select(User.id).where(User.email == "nid-no-row@example.com"))
@@ -349,7 +365,7 @@ async def test_invalid_nid_does_not_create_profile(
     ok = await client.post(
         "/api/v1/dropshipper/apply",
         headers=headers,
-        json=_apply_body("01788000031", _NID_17),
+        json=_apply_body("01788000031", _NID_17, **nid_tokens),
     )
     assert ok.status_code == 201, ok.text
 

@@ -1708,6 +1708,15 @@ async def _movement_reads(db: AsyncSession, rows: Sequence[StockMovement]) -> li
         found = (await db.scalars(select(Product).where(Product.id.in_(set(product_ids))))).all()
         products = {item.id: item for item in found}
     skus = await _skus(db, [row.variant_id for row in rows if row.variant_id is not None])
+    actor_ids = [row.actor_id for row in rows if row.actor_id is not None]
+    actor_names: dict[uuid.UUID, str] = {}
+    if actor_ids:
+        actors = (await db.scalars(select(User).where(User.id.in_(set(actor_ids))))).all()
+        actor_names = {
+            actor.id: (actor.full_name.strip() if actor.full_name else "")
+            or (actor.email or "")
+            for actor in actors
+        }
     reads: list[MovementRead] = []
     for row in rows:
         product = products.get(row.product_id) if row.product_id else None
@@ -1725,6 +1734,7 @@ async def _movement_reads(db: AsyncSession, rows: Sequence[StockMovement]) -> li
                 purchase_id=row.purchase_id,
                 import_batch_id=row.import_batch_id,
                 actor_id=row.actor_id,
+                actor_name=actor_names.get(row.actor_id) if row.actor_id else None,
                 note=row.note,
                 created_at=row.created_at,
             )

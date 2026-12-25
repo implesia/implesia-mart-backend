@@ -482,6 +482,9 @@ async def test_dynamic_admin_settings_and_apply_referral_code_handling(
         json={"identifier": "01730000402", "password": "RefPass123!"},
     )
     bad_headers = {"Authorization": f"Bearer {login_bad.json()['access_token']}"}
+    from tests.helpers_kyc import upload_test_nid_tokens
+
+    bad_nid = await upload_test_nid_tokens(client, bad_headers)
     apply_bad = await client.post(
         "/api/v1/dropshipper/apply",
         headers=bad_headers,
@@ -489,6 +492,7 @@ async def test_dynamic_admin_settings_and_apply_referral_code_handling(
             "shop_name": "Invalid Code Shop",
             "shop_phone": "01730000402",
             "nid_number": "4000000002",
+            **bad_nid,
             "payout_method": "bkash",
             "payout_account_number": "01730000402",
             "policy_accepted": True,
@@ -514,6 +518,7 @@ async def test_dynamic_admin_settings_and_apply_referral_code_handling(
         json={"identifier": "01730000403", "password": "RefPass123!"},
     )
     good_headers = {"Authorization": f"Bearer {login_good.json()['access_token']}"}
+    good_nid = await upload_test_nid_tokens(client, good_headers)
     apply_good = await client.post(
         "/api/v1/dropshipper/apply",
         headers=good_headers,
@@ -521,6 +526,7 @@ async def test_dynamic_admin_settings_and_apply_referral_code_handling(
             "shop_name": "Valid Code Shop",
             "shop_phone": "01730000403",
             "nid_number": "4000000003",
+            **good_nid,
             "payout_method": "bkash",
             "payout_account_number": "01730000403",
             "policy_accepted": True,

@@ -189,15 +189,55 @@ async def create_order_status_notification(
         },
     )
 
-    courier_text = order.courier_name or ("নির্ধারিত হয়নি" if lang == "bn" else "TBD")
-    tracking_text = order.tracking_number or ("প্রযোজ্য নয়" if lang == "bn" else "N/A")
+    courier_clean = (order.courier_name or "").strip()
+    tracking_clean = (order.tracking_number or "").strip()
 
     title = tmpl["title"].format(number=order.number)
-    message = tmpl["message"].format(
-        number=order.number,
-        courier=courier_text,
-        tracking=tracking_text,
-    )
+    if status_key == "shipped":
+        if lang == "bn":
+            if courier_clean and tracking_clean:
+                message = (
+                    f"আপনার অর্ডার #{order.number} {courier_clean}-এর মাধ্যমে ডেলিভারির পথে রয়েছে "
+                    f"(ট্র্যাকিং: {tracking_clean})।"
+                )
+            elif courier_clean:
+                message = (
+                    f"আপনার অর্ডার #{order.number} {courier_clean}-এর মাধ্যমে ডেলিভারির পথে রয়েছে।"
+                )
+            elif tracking_clean:
+                message = (
+                    f"আপনার অর্ডার #{order.number} কুরিয়ারে হস্তান্তর করা হয়েছে "
+                    f"(ট্র্যাকিং: {tracking_clean})।"
+                )
+            else:
+                message = (
+                    f"আপনার অর্ডার #{order.number} কুরিয়ারে হস্তান্তর করা হয়েছে "
+                    "এবং শীঘ্রই ডেলিভারি করা হবে।"
+                )
+        else:
+            if courier_clean and tracking_clean:
+                message = (
+                    f"Your order #{order.number} is on the way via {courier_clean} "
+                    f"(Tracking: {tracking_clean})."
+                )
+            elif courier_clean:
+                message = f"Your order #{order.number} is on the way via {courier_clean}."
+            elif tracking_clean:
+                message = (
+                    f"Your order #{order.number} has been handed over to the courier "
+                    f"(Tracking: {tracking_clean})."
+                )
+            else:
+                message = (
+                    f"Your order #{order.number} has been handed over to the courier "
+                    "and is on its way."
+                )
+    else:
+        message = tmpl["message"].format(
+            number=order.number,
+            courier=courier_clean,
+            tracking=tracking_clean,
+        )
 
     action_url = clip_action_url(f"/dashboard/orders?order={order.number}")
     notification = CustomerNotification(

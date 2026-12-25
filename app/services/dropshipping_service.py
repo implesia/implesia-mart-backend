@@ -183,6 +183,7 @@ def _profile_read(
     profile: DropshipperProfile,
     *,
     duplicate_nid_warning: bool = False,
+    referred_by_code: str | None = None,
 ) -> DropshipperProfileRead:
     has_front = bool(profile.nid_front_key)
     has_back = bool(profile.nid_back_key)
@@ -230,8 +231,21 @@ def _profile_read(
         last_warning_at=getattr(profile, "last_warning_at", None),
         referral_code=getattr(profile, "referral_code", None),
         referred_by_id=getattr(profile, "referred_by_id", None),
+        referred_by_code=referred_by_code,
         created_at=profile.created_at,
         updated_at=profile.updated_at,
+    )
+
+
+async def _resolve_referred_by_code(
+    db: AsyncSession, profile: DropshipperProfile | None
+) -> str | None:
+    if profile is None or profile.referred_by_id is None:
+        return None
+    return await db.scalar(
+        select(DropshipperProfile.referral_code).where(
+            DropshipperProfile.user_id == profile.referred_by_id
+        )
     )
 
 
@@ -634,8 +648,13 @@ async def get_me(db: AsyncSession, user: User) -> DropshipperMeResponse:
     profile = await db.scalar(
         select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
     )
+    referred_by_code = await _resolve_referred_by_code(db, profile)
     return DropshipperMeResponse(
-        profile=_profile_read(profile) if profile is not None else None,
+        profile=(
+            _profile_read(profile, referred_by_code=referred_by_code)
+            if profile is not None
+            else None
+        ),
         settings=_settings_summary(settings_row),
     )
 
@@ -693,6 +712,12 @@ async def apply_dropshipper(
             code="invalid_nid_number",
             message_bn=NID_INVALID_MESSAGE_BN,
         ) from None
+    if not nid_norm:
+        raise UnprocessableError(
+            "NID number is required (10, 13, or 17 digits).",
+            code="nid_number_required",
+            message_bn="এনআইডি নম্বর আবশ্যক (১০, ১৩ বা ১৭ সংখ্যার)।",
+        )
     nid_check_status, nid_check_details = _resolve_nid_check(payload)
 
     existing = await db.scalar(
@@ -733,6 +758,12 @@ async def apply_dropshipper(
             if payload.nid_back_token
             else existing.nid_back_key
         )
+        if not nid_front_key or not nid_back_key:
+            raise UnprocessableError(
+                "Both front and back NID photos are required.",
+                code="nid_photos_required",
+                message_bn="এনআইডি-র সামনের ও পেছনের উভয় ছবি আপলোড করা আবশ্যক।",
+            )
         slug = await _unique_shop_slug(
             db,
             payload.shop_slug or payload.shop_name,
@@ -793,7 +824,8 @@ async def apply_dropshipper(
         await db.commit()
         await db.refresh(existing)
         await _notify_application_submitted(db, existing, is_reapply=True)
-        return _profile_read(existing)
+        referred_by_code = await _resolve_referred_by_code(db, existing)
+        return _profile_read(existing, referred_by_code=referred_by_code)
 
     nid_front_key = (
         private_kyc_storage.verify_upload_token(
@@ -813,6 +845,12 @@ async def apply_dropshipper(
         if payload.nid_back_token
         else None
     )
+    if not nid_front_key or not nid_back_key:
+        raise UnprocessableError(
+            "Both front and back NID photos are required.",
+            code="nid_photos_required",
+            message_bn="এনআইডি-র সামনের ও পেছনের উভয় ছবি আপলোড করা আবশ্যক।",
+        )
 
     referred_by_id: uuid.UUID | None = None
     if payload.referral_code:
@@ -863,7 +901,8 @@ async def apply_dropshipper(
     await db.commit()
     await db.refresh(profile)
     await _notify_application_submitted(db, profile, is_reapply=False)
-    return _profile_read(profile)
+    referred_by_code = await _resolve_referred_by_code(db, profile)
+    return _profile_read(profile, referred_by_code=referred_by_code)
 
 
 async def _notify_application_submitted(

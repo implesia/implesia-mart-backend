@@ -70,6 +70,12 @@ async def deactivate_coupon(
     return await coupon_service.set_active(db, coupon_id, False)
 
 
+@router.delete("/{coupon_id}", status_code=204)
+async def delete_coupon(db: DbSession, actor: _CouponsWrite, coupon_id: uuid.UUID) -> None:
+    del actor
+    await coupon_service.delete_coupon(db, coupon_id)
+
+
 @router.get("/{coupon_id}/redemptions", response_model=CouponRedemptionList)
 async def list_redemptions(
     db: DbSession,
