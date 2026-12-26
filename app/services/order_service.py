@@ -225,6 +225,7 @@ def _read(
         coupon_discount=order.coupon_discount,
         manual_discount=order.manual_discount,
         paid_amount=paid,
+        wallet_amount_used=int(getattr(order, "wallet_amount_used", 0) or 0),
         courier_name=order.courier_name,
         tracking_number=order.tracking_number,
         printed_at=order.printed_at,
@@ -437,8 +438,22 @@ async def quote(db: AsyncSession, shopper: Shopper, payload: OrderQuoteRequest) 
             totals.extra_weight_shipping = 0
             totals.extra_weight_steps = 0
         totals.total = totals.subtotal - totals.coupon.discount + totals.shipping
-    if totals.total > 0 and await payment_service.bangla_qr_src(db) is not None:
-        totals.bangla_qr_options = payment_service.advance_options(totals.total)
+    wallet_available = 0
+    wallet_used = 0
+    if shopper.user is not None:
+        from app.services import customer_wallet_service
+
+        wallet_available = await customer_wallet_service.get_balance(db, shopper.user.id)
+        if payload.use_wallet and wallet_available > 0 and totals.total > 0:
+            cap = min(wallet_available, totals.total)
+            wallet_used = (
+                min(payload.wallet_amount, cap) if payload.wallet_amount is not None else cap
+            )
+    totals.wallet_balance_available = wallet_available
+    totals.wallet_amount_used = wallet_used
+    totals.payable_total = max(totals.total - wallet_used, 0)
+    if totals.payable_total > 0 and await payment_service.bangla_qr_src(db) is not None:
+        totals.bangla_qr_options = payment_service.advance_options(totals.payable_total)
     return totals
 
 
@@ -715,15 +730,28 @@ async def create_order(
             shipping = 0
     taken = coupon_discount or 0
     total = max(subtotal - taken + shipping, 0)
-    # The advance and the amount due are computed here from the server total, never taken
-    # from the request. Bangla QR is refused while no QR image is set.
+
+    wallet_used = 0
+    if payload.use_wallet and shopper.user is not None and total > 0:
+        from app.services import customer_wallet_service
+
+        available_wallet = await customer_wallet_service.get_balance(db, shopper.user.id)
+        if available_wallet > 0:
+            cap = min(available_wallet, total)
+            wallet_used = (
+                min(payload.wallet_amount, cap) if payload.wallet_amount is not None else cap
+            )
+
+    remaining_total = max(total - wallet_used, 0)
+
+    # The advance and the amount due are computed here from the remaining total after wallet credit.
     advance_percent: int | None = None
-    advance, due, reference = 0, total, ""
-    if payload.payment_method == "bangla_qr":
+    advance, due, reference = 0, remaining_total, ""
+    if payload.payment_method == "bangla_qr" and remaining_total > 0:
         if await payment_service.bangla_qr_src(db) is None:
             raise UnprocessableError("Bangla QR পেমেন্ট এখন চালু নেই। ক্যাশ অন ডেলিভারি বেছে নিন।")
         advance_percent = payload.advance_percent
-        advance, due = payment_service.advance_split(total, advance_percent or 0)
+        advance, due = payment_service.advance_split(remaining_total, advance_percent or 0)
         reference = payload.payment_reference
 
     user_id = shopper.user.id if shopper.user is not None else None
@@ -751,6 +779,8 @@ async def create_order(
         advance_percent=advance_percent,
         advance_amount=advance,
         due_amount=due,
+        paid_amount=wallet_used,
+        wallet_amount_used=wallet_used,
         payment_reference=reference,
         customer_name=payload.customer_name,
         phone=payload.phone,
@@ -791,6 +821,20 @@ async def create_order(
         )
     db.add(order)
     await db.flush()
+    if wallet_used > 0 and shopper.user is not None:
+        from app.models.customer_wishlist_wallet import CustomerWalletEntryType
+        from app.services import customer_wallet_service
+
+        await customer_wallet_service.apply_delta(
+            db,
+            user_id=shopper.user.id,
+            delta=-wallet_used,
+            entry_type=CustomerWalletEntryType.ORDER_PAYMENT,
+            order_id=order.id,
+            order_number=order.number,
+            note=f"Wallet payment for order {order.number}",
+            commit=False,
+        )
     log_activity(
         db,
         order.id,
@@ -1623,6 +1667,18 @@ async def change_status(
         raise ConflictError("This order was changed by someone else. Reload and try again.")
     if target in _RESTOCK:
         await _restore(db, order, stock_reason=target, actor_id=actor_id)
+        wallet_paid = int(getattr(order, "wallet_amount_used", 0) or 0)
+        if order.user_id is not None and wallet_paid > 0:
+            from app.services import customer_wallet_service
+
+            await customer_wallet_service.refund_order_wallet_if_applicable(
+                db,
+                user_id=order.user_id,
+                order_id=order.id,
+                order_number=order.number,
+                wallet_amount_used=wallet_paid,
+                reason=f"Wallet refund for {target} order {order.number}",
+            )
     if target == OrderStatus.CANCELLED.value:
         # The use comes back. A return leaves the redemption counted.
         await coupon_service.cancel_for_order(db, order.id)
