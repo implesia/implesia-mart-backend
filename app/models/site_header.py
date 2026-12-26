@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import JSON, String
+from sqlalchemy import JSON, Boolean, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -29,6 +29,24 @@ class SiteHeader(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     logo_alt: Mapped[str] = mapped_column(
         String(120), nullable=False, default="", server_default=""
+    )
+    announcement_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    announcement_text: Mapped[str] = mapped_column(
+        String(240), nullable=False, default="", server_default=""
+    )
+    announcement_text_bn: Mapped[str] = mapped_column(
+        String(240), nullable=False, default="", server_default=""
+    )
+    announcement_href: Mapped[str] = mapped_column(
+        String(255), nullable=False, default="", server_default=""
+    )
+    announcement_bg: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="#0b5e56", server_default="#0b5e56"
+    )
+    announcement_text_color: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="#ffffff", server_default="#ffffff"
     )
 
     def __repr__(self) -> str:
