@@ -5,6 +5,7 @@ from app.api.v1.endpoints import (
     admin_audit,
     admin_badges,
     admin_cart,
+    admin_cms_builder,
     admin_communication,
     admin_coupons,
     admin_courier,
@@ -866,5 +867,16 @@ api_router.include_router(
     privacy_support.admin_router,
     prefix="/admin/pages/privacy/support",
     tags=["admin:pages:privacy"],
+    dependencies=_AUDITED,
+)
+api_router.include_router(
+    admin_cms_builder.public_router,
+    prefix="/cms",
+    tags=["cms"],
+)
+api_router.include_router(
+    admin_cms_builder.admin_router,
+    prefix="/admin/cms",
+    tags=["admin:cms"],
     dependencies=_AUDITED,
 )

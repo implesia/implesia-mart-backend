@@ -29,6 +29,7 @@ from app.models.blogs.posts import BlogPost, BlogPostBlock
 from app.models.blogs.related import BlogRelated
 from app.models.cart import Cart, CartItem
 from app.models.category import Category
+from app.models.cms_builder import CmsCustomPage, CmsRevision, HomeLayoutConfig
 from app.models.communication import (
     Conversation,
     ConversationReadState,
@@ -234,6 +235,9 @@ __all__ = [
     "BlogCategories",
     "BlogCategoryItem",
     "Category",
+    "CmsCustomPage",
+    "CmsRevision",
+    "HomeLayoutConfig",
     "BlogCta",
     "BlogHero",
     "BlogListing",

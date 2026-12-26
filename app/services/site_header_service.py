@@ -46,6 +46,14 @@ async def admin_view(db: AsyncSession) -> HeaderAdmin:
         items=items,
         logo_src=logo,
         logo_alt=row.logo_alt if logo else "",
+        announcement_enabled=bool(getattr(row, "announcement_enabled", False)),
+        announcement_text=str(getattr(row, "announcement_text", "") or ""),
+        announcement_text_bn=str(getattr(row, "announcement_text_bn", "") or ""),
+        announcement_href=str(getattr(row, "announcement_href", "") or ""),
+        announcement_bg=str(getattr(row, "announcement_bg", "#0b5e56") or "#0b5e56"),
+        announcement_text_color=str(
+            getattr(row, "announcement_text_color", "#ffffff") or "#ffffff"
+        ),
         is_default=False,
         logo_needs_upload=bool(row.logo_src) and not logo,
     )
@@ -57,6 +65,12 @@ async def public_view(db: AsyncSession) -> HeaderPublic:
         items=[item for item in admin.items if item.enabled],
         logo_src=admin.logo_src,
         logo_alt=admin.logo_alt,
+        announcement_enabled=admin.announcement_enabled,
+        announcement_text=admin.announcement_text,
+        announcement_text_bn=admin.announcement_text_bn,
+        announcement_href=admin.announcement_href,
+        announcement_bg=admin.announcement_bg,
+        announcement_text_color=admin.announcement_text_color,
     )
 
 
@@ -75,6 +89,12 @@ async def update(db: AsyncSession, payload: HeaderWrite) -> HeaderAdmin:
     row.items = payload.model_dump(mode="json")["items"]
     row.logo_src = payload.logo_src
     row.logo_alt = payload.logo_alt
+    row.announcement_enabled = payload.announcement_enabled
+    row.announcement_text = payload.announcement_text
+    row.announcement_text_bn = payload.announcement_text_bn
+    row.announcement_href = payload.announcement_href
+    row.announcement_bg = payload.announcement_bg
+    row.announcement_text_color = payload.announcement_text_color
     await db.commit()
     if previous != payload.logo_src and _owned(previous):
         delete_owned_media({previous}, folder=_FOLDER)  # the replaced logo is no longer used
