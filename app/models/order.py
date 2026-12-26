@@ -240,6 +240,9 @@ class Order(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Taka already collected. 0 when it was never recorded (older COD orders).
     # A Bangla QR order with paid_amount 0 is read as advance_amount.
     paid_amount: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    wallet_amount_used: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     courier_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     tracking_number: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     # First time the status became delivered or returned. Kept forever; a later move does not

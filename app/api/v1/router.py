@@ -29,6 +29,7 @@ from app.api.v1.endpoints import (
     customer_auth,
     customer_communication,
     customer_orders,
+    customer_wishlist_wallet,
     dashboard,
     delivery,
     dropshipper,
@@ -136,6 +137,11 @@ api_router.include_router(push.customer_router, prefix="/customer", tags=["push:
 api_router.include_router(ws.router, tags=["realtime"])
 api_router.include_router(customer_auth.router, prefix="/customer", tags=["customer:auth"])
 api_router.include_router(customer_orders.router, prefix="/customer", tags=["customer:orders"])
+api_router.include_router(
+    customer_wishlist_wallet.router,
+    prefix="/customer",
+    tags=["customer:wishlist-wallet"],
+)
 api_router.include_router(
     customer_communication.router,
     prefix="/customer",

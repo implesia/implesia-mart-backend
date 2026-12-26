@@ -92,6 +92,8 @@ class OrderQuoteRequest(BaseModel):
     items: list[OrderLineInput] = Field(default_factory=list, max_length=12)
     coupon_code: str | None = Field(default=None, max_length=40)
     phone: str | None = Field(default=None, max_length=20)
+    use_wallet: bool = False
+    wallet_amount: int | None = Field(default=None, ge=0, le=_MONEY_CAP)
 
     @field_validator("coupon_code", "phone")
     @classmethod
@@ -222,6 +224,9 @@ class QuoteRead(BaseModel):
     bangla_qr_options: list[AdvanceOption] = Field(default_factory=list)
     # Null when the shopper did not send a code. Invalid codes stay on this object.
     coupon: CouponQuoteRead | None = None
+    wallet_balance_available: int = 0
+    wallet_amount_used: int = 0
+    payable_total: int = 0
 
 
 class OrderItemRead(BaseModel):
@@ -444,6 +449,7 @@ class OrderRead(BaseModel):
     # Staff discount, whole taka. 0 on checkout orders. Already taken off `total`.
     manual_discount: int = 0
     paid_amount: int = 0
+    wallet_amount_used: int = 0
     courier_name: str
     tracking_number: str
     printed_at: datetime | None = None

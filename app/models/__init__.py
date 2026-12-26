@@ -46,6 +46,12 @@ from app.models.coupon import Coupon, CouponCategory, CouponProduct, CouponRedem
 from app.models.courier import CourierLocation, CourierShipment, CourierWebhookEvent
 from app.models.courier_check import CourierCheckResult
 from app.models.customer_address import CustomerAddress
+from app.models.customer_wishlist_wallet import (
+    CustomerWallet,
+    CustomerWalletEntryType,
+    CustomerWalletTransaction,
+    CustomerWishlistItem,
+)
 from app.models.delivery import DeliverySettings
 from app.models.dropshipper_funnel import DropshipperFunnel, StorefrontNewsletterSubscriber
 from app.models.dropshipper_hybrid import (
@@ -250,6 +256,10 @@ __all__ = [
     "ContactDetails",
     "CourierCheckResult",
     "CustomerAddress",
+    "CustomerWallet",
+    "CustomerWalletEntryType",
+    "CustomerWalletTransaction",
+    "CustomerWishlistItem",
     "Coupon",
     "CouponCategory",
     "CouponProduct",
