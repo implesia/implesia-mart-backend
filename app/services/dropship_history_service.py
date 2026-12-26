@@ -171,7 +171,11 @@ async def get_partner_history(
             await db.scalars(
                 select(DropshipperSubscriptionPeriod)
                 .where(DropshipperSubscriptionPeriod.dropshipper_id == dropshipper_id)
-                .order_by(DropshipperSubscriptionPeriod.created_at.desc())
+                .order_by(
+                    DropshipperSubscriptionPeriod.period_start.desc(),
+                    DropshipperSubscriptionPeriod.created_at.desc(),
+                    DropshipperSubscriptionPeriod.id.desc(),
+                )
                 .limit(max(1, min(limit_periods, 500)))
             )
         ).all()
