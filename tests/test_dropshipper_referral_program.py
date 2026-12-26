@@ -286,7 +286,7 @@ async def test_first_paid_plan_bonus_monthly_and_yearly_and_no_double_credit(
         referred_by_id=referrer_user.id,
     )
 
-    # Monthly 20% of ৳999 -> floor(199.8) = ৳199
+    # Monthly 20% of ৳999 -> ROUND_HALF_UP(199.8) = ৳200
     ok_m = await dropship_referral_service.maybe_credit_first_paid_plan(
         db_session,
         referee_user_id=referee_m.id,
@@ -297,7 +297,7 @@ async def test_first_paid_plan_bonus_monthly_and_yearly_and_no_double_credit(
     await db_session.commit()
     assert ok_m is True
     await db_session.refresh(referrer_prof)
-    assert referrer_prof.available_balance == 199
+    assert referrer_prof.available_balance == 200
 
     # Renewal for same referee -> zero double-credit
     ok_m2 = await dropship_referral_service.maybe_credit_first_paid_plan(
@@ -310,7 +310,7 @@ async def test_first_paid_plan_bonus_monthly_and_yearly_and_no_double_credit(
     await db_session.commit()
     assert ok_m2 is False
     await db_session.refresh(referrer_prof)
-    assert referrer_prof.available_balance == 199
+    assert referrer_prof.available_balance == 200
 
     # Yearly 10% of ৳9990 -> ৳999
     ok_y = await dropship_referral_service.maybe_credit_first_paid_plan(
@@ -323,7 +323,7 @@ async def test_first_paid_plan_bonus_monthly_and_yearly_and_no_double_credit(
     await db_session.commit()
     assert ok_y is True
     await db_session.refresh(referrer_prof)
-    assert referrer_prof.available_balance == 199 + 999
+    assert referrer_prof.available_balance == 200 + 999
 
 
 @pytest.mark.asyncio

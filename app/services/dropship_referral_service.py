@@ -16,7 +16,6 @@ Features:
 
 from __future__ import annotations
 
-import math
 import re
 import secrets
 import uuid
@@ -523,7 +522,14 @@ async def maybe_credit_first_paid_plan(
                 if cycle_norm == "yearly"
                 else cfg.referral_plan_bonus_monthly_pct
             )
-            bonus_bdt = math.floor(paid_amount * pct / 100)
+            from decimal import ROUND_HALF_UP, Decimal
+
+            # Explicit HALF_UP rounding to nearest whole BDT (e.g. 499 * 20% = 99.80 -> 100)
+            bonus_bdt = int(
+                (Decimal(paid_amount) * Decimal(pct) / Decimal(100)).quantize(
+                    Decimal("1"), rounding=ROUND_HALF_UP
+                )
+            )
             ref_label = trigger_ref or f"plan:{cycle_norm}:{paid_amount}"
 
             if fraud_reason:

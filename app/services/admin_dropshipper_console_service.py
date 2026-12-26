@@ -1312,8 +1312,52 @@ async def _collect_events(
     out: list[PartnerAccountEventRead] = []
     for r in rows:
         shop_val = shops.get(r.dropshipper_id)
+        summary_text = (r.reason or "").strip()
+        if not summary_text:
+            meta = dict(r.event_metadata or {})
+            amt_txt = f"৳{int(r.amount):,}" if r.amount is not None else ""
+            method_txt = (r.method or "").strip()
+            plan_txt = str(meta.get("plan_name") or meta.get("plan_slug") or "").strip()
+            cycle_txt = str(meta.get("billing_cycle") or "").strip()
+            et = r.event_type or ""
+            if et in (
+                "plan_purchased",
+                "plan_activated",
+                "plan_changed",
+                "plan_renewed",
+                "plan_auto_renewed",
+            ):
+                verb = (
+                    "Upgraded to"
+                    if et == "plan_changed"
+                    else ("Renewed" if et in ("plan_renewed", "plan_auto_renewed") else "Purchased")
+                )
+                parts = [f"{verb} {plan_txt or 'plan'}".strip()]
+                if cycle_txt:
+                    parts[-1] = f"{parts[-1]} ({cycle_txt})"
+                if amt_txt:
+                    parts.append(amt_txt)
+                if method_txt:
+                    parts.append(f"via {method_txt}")
+                summary_text = " · ".join(parts)
+            elif et.startswith("topup_"):
+                action = et.replace("topup_", "").replace("_", " ").title()
+                parts = [f"Wallet Top-Up {action}"]
+                if amt_txt:
+                    parts.append(amt_txt)
+                if method_txt:
+                    parts.append(f"via {method_txt}")
+                summary_text = " · ".join(parts)
+            elif et.startswith("payout_"):
+                action = et.replace("payout_", "").replace("_", " ").title()
+                parts = [f"Payout {action}"]
+                if amt_txt:
+                    parts.append(amt_txt)
+                if method_txt:
+                    parts.append(f"via {method_txt}")
+                summary_text = " · ".join(parts)
         if q_norm and (
-            q_norm not in (r.reason or "").lower()
+            q_norm not in summary_text.lower()
             and q_norm not in (r.event_type or "").lower()
             and q_norm not in (shop_val or "").lower()
         ):
@@ -1325,7 +1369,7 @@ async def _collect_events(
                 shop_name=shop_val,
                 event_type=r.event_type,
                 actor_name=actors.get(r.actor_user_id) if r.actor_user_id else None,
-                summary=r.reason or "",
+                summary=summary_text,
                 details=dict(r.event_metadata or {}),
                 created_at=r.occurred_at,
             )
@@ -1654,11 +1698,7 @@ async def _collect_partner_performance(
         deliv = sum(1 for o in ords if o.status == OrderStatus.DELIVERED.value)
         canc = sum(1 for o in ords if o.status == OrderStatus.CANCELLED.value)
         ret = sum(1 for o in ords if o.status == OrderStatus.RETURNED.value)
-        rev = sum(
-            int(o.total or 0)
-            for o in ords
-            if o.status not in (OrderStatus.CANCELLED.value, OrderStatus.RETURNED.value)
-        )
+        rev = sum(int(o.total or 0) for o in ords if o.status == OrderStatus.DELIVERED.value)
         rows.append(
             PartnerPerformanceRow(
                 profile_id=p.id,

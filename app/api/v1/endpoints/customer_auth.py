@@ -22,6 +22,10 @@ from app.schemas.cart import CartRead
 from app.schemas.common import Message
 from app.schemas.customer import (
     CartMergeRequest,
+    CustomerAddressCreate,
+    CustomerAddressList,
+    CustomerAddressRead,
+    CustomerAddressUpdate,
     CustomerLoginRequest,
     CustomerPasswordChangeRequest,
     CustomerProfileRead,
@@ -41,6 +45,7 @@ from app.schemas.customer import (
 from app.services import (
     auth_token_service,
     cart_service,
+    customer_address_service,
     customer_auth_service,
     delivery_service,
     image_storage,
@@ -375,3 +380,48 @@ async def mark_all_notifications_read(
 ) -> Message:
     count = await notification_service.mark_all_read(db, user.id)
     return Message(message=f"{count} notifications marked as read")
+
+
+@router.get("/addresses", response_model=CustomerAddressList)
+async def list_customer_addresses(
+    db: DbSession,
+    user: CurrentUser,
+) -> CustomerAddressList:
+    return await customer_address_service.list_addresses(db, user)
+
+
+@router.post("/addresses", response_model=CustomerAddressRead, status_code=status.HTTP_201_CREATED)
+async def create_customer_address(
+    db: DbSession,
+    user: CurrentUser,
+    payload: CustomerAddressCreate,
+) -> CustomerAddressRead:
+    return await customer_address_service.create_address(db, user, payload)
+
+
+@router.patch("/addresses/{address_id}", response_model=CustomerAddressRead)
+async def update_customer_address(
+    db: DbSession,
+    user: CurrentUser,
+    address_id: uuid.UUID,
+    payload: CustomerAddressUpdate,
+) -> CustomerAddressRead:
+    return await customer_address_service.update_address(db, user, address_id, payload)
+
+
+@router.post("/addresses/{address_id}/default", response_model=CustomerAddressRead)
+async def set_default_customer_address(
+    db: DbSession,
+    user: CurrentUser,
+    address_id: uuid.UUID,
+) -> CustomerAddressRead:
+    return await customer_address_service.set_default_address(db, user, address_id)
+
+
+@router.delete("/addresses/{address_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_customer_address(
+    db: DbSession,
+    user: CurrentUser,
+    address_id: uuid.UUID,
+) -> None:
+    await customer_address_service.delete_address(db, user, address_id)
