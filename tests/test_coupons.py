@@ -1,7 +1,7 @@
 """Coupon quote, checkout, admin, reports, and the Bangla error codes."""
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
 from zoneinfo import ZoneInfo
@@ -247,7 +247,9 @@ async def test_invalid_coupon_keeps_the_quote_and_rejects_the_order(
 
 
 async def test_min_amount_window_and_inactive_messages(
-    client: AsyncClient, auth_headers: dict[str, str]
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
 ) -> None:
     product = await _create(client, auth_headers, price=1000, quantity=3, title="Window")
     now = datetime.now(DHAKA)
@@ -269,13 +271,17 @@ async def test_min_amount_window_and_inactive_messages(
     assert later["coupon"]["error_code"] == "coupon_not_started"
     assert "এখনো চালু হয়নি" in later["coupon"]["message"]
 
-    await _coupon(
+    old_created = await _coupon(
         client,
         auth_headers,
         code="OLD",
         starts_at=(now - timedelta(days=3)).isoformat(),
-        ends_at=(now - timedelta(hours=1)).isoformat(),
+        ends_at=(now + timedelta(hours=1)).isoformat(),
     )
+    row = await db_session.get(Coupon, uuid.UUID(old_created["id"]))
+    assert row is not None
+    row.ends_at = (now - timedelta(hours=1)).astimezone(UTC)
+    await db_session.commit()
     old = await _quote(client, product["id"], coupon_code="OLD")
     assert old["coupon"]["error_code"] == "coupon_expired"
     assert "মেয়াদ শেষ" in old["coupon"]["message"]

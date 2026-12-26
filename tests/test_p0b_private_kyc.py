@@ -329,6 +329,7 @@ async def test_owner_only_access_and_cross_user_token_isolation(
         json={
             "shop_name": "Hijack Shop",
             "shop_phone": "01744000011",
+            "nid_number": "1234567890",
             "nid_front_token": token_a,
             "payout_method": "bkash",
             "payout_account_number": "01744000011",
@@ -339,13 +340,22 @@ async def test_owner_only_access_and_cross_user_token_isolation(
     assert hijack.json()["error"]["code"] == "invalid_kyc_token"
 
     # User A applies cleanly
+    up_back_a = await client.post(
+        "/api/v1/dropshipper/profile/upload",
+        headers=user_a,
+        files={"file": ("back.png", io.BytesIO(_MINIMAL_PNG), "image/png")},
+        data={"field": "nid_back"},
+    )
+    assert up_back_a.status_code == 200
     ap_a = await client.post(
         "/api/v1/dropshipper/apply",
         headers=user_a,
         json={
             "shop_name": "Owner A Shop",
             "shop_phone": "01744000010",
+            "nid_number": "1234567890",
             "nid_front_token": token_a,
+            "nid_back_token": up_back_a.json()["upload_token"],
             "payout_method": "bkash",
             "payout_account_number": "01744000010",
             "policy_accepted": True,
@@ -437,12 +447,17 @@ async def test_upload_guards_status_type_size_and_production_refusal(
     monkeypatch.setattr(settings, "environment", "test")
 
     # Apply -> while PENDING, further NID uploads are blocked (403)
+    from tests.helpers_kyc import upload_test_nid_tokens
+
+    guard_nid = await upload_test_nid_tokens(client, headers)
     ap = await client.post(
         "/api/v1/dropshipper/apply",
         headers=headers,
         json={
             "shop_name": "Guard Shop",
             "shop_phone": "01744000020",
+            "nid_number": "1234567890",
+            **guard_nid,
             "payout_method": "bkash",
             "payout_account_number": "01744000020",
             "policy_accepted": True,
@@ -482,6 +497,7 @@ async def test_upload_guards_status_type_size_and_production_refusal(
         json={
             "shop_name": "Guard Shop",
             "shop_phone": "01744000020",
+            "nid_number": "1234567890",
             "nid_front_token": reapply_up.json()["upload_token"],
             "payout_method": "bkash",
             "payout_account_number": "01744000020",
@@ -542,12 +558,17 @@ async def test_migration_script_dry_run_and_apply_preserves_public_originals(
 ) -> None:
     media_dir, private_dir = _configure_tmp_storage(monkeypatch, tmp_path)
     headers = await _register_user(client, phone="01744000030", email="kyc-legacy@example.com")
+    from tests.helpers_kyc import upload_test_nid_tokens
+
+    legacy_nid = await upload_test_nid_tokens(client, headers)
     ap = await client.post(
         "/api/v1/dropshipper/apply",
         headers=headers,
         json={
             "shop_name": "Legacy Partner",
             "shop_phone": "01744000030",
+            "nid_number": "1234567890",
+            **legacy_nid,
             "payout_method": "bkash",
             "payout_account_number": "01744000030",
             "policy_accepted": True,
@@ -561,6 +582,11 @@ async def test_migration_script_dry_run_and_apply_preserves_public_originals(
     legacy_back_url = image_storage.store_image(_MINIMAL_PNG, folder="dropshippers")
     profile = await db_session.get(DropshipperProfile, profile_id)
     assert profile is not None
+    profile.nid_front_key = None
+    profile.nid_back_key = None
+    for f in list(private_dir.rglob("*")):
+        if f.is_file():
+            f.unlink()
     profile.nid_front_url = legacy_front_url
     profile.nid_back_url = legacy_back_url
     await db_session.commit()

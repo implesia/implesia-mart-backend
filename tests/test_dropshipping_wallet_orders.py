@@ -51,6 +51,9 @@ async def _create_approved_dropshipper(
     prof = await client.get("/api/v1/customer/profile", headers=headers)
     user_id = prof.json()["id"]
 
+    from tests.helpers_kyc import upload_test_nid_tokens
+
+    nid_tokens = await upload_test_nid_tokens(client, headers)
     apply_res = await client.post(
         "/api/v1/dropshipper/apply",
         headers=headers,
@@ -58,6 +61,8 @@ async def _create_approved_dropshipper(
             "shop_name": shop_name,
             "shop_phone": phone,
             "shop_address": "Mirpur, Dhaka",
+            "nid_number": "1234567890",
+            **nid_tokens,
             "payout_method": "bkash",
             "payout_account_number": phone,
             "policy_accepted": True,

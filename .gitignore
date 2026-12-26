@@ -27,3 +27,6 @@ media/*
 .DS_Store
 .idea/
 .vscode/
+
+# Local private KYC test/dev uploads
+private_media/

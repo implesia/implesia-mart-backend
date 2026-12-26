@@ -454,6 +454,7 @@ class DropshipperProfileRead(BaseModel):
     last_warning_at: datetime | None = None
     referral_code: str | None = None
     referred_by_id: uuid.UUID | None = None
+    referred_by_code: str | None = None
     created_at: datetime
     updated_at: datetime
 

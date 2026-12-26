@@ -230,6 +230,9 @@ async def test_admin_alerts_chat_fallback_and_sidebar_badges(
     )
     assert reg.status_code == 201
     partner_headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    from tests.helpers_kyc import upload_test_nid_tokens
+
+    nid_tokens = await upload_test_nid_tokens(client, partner_headers)
 
     apply_res = await client.post(
         "/api/v1/dropshipper/apply",
@@ -237,6 +240,8 @@ async def test_admin_alerts_chat_fallback_and_sidebar_badges(
         json={
             "shop_name": f"Notify Shop {uuid.uuid4().hex[:5]}",
             "shop_phone": phone,
+            "nid_number": "1234567890",
+            **nid_tokens,
             "payout_method": "bkash",
             "payout_account_number": phone,
             "policy_accepted": True,

@@ -1,3 +1,4 @@
+import re
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
@@ -11,9 +12,23 @@ from app.schemas.product import MAX_QUANTITY, CostPrice
 
 ExportKind = Literal["products", "purchases", "movements"]
 
+_SUPPLIER_PHONE_ALLOWED_RE = re.compile(r"^[+\d\s\-()]+$")
+
 
 def _clean(value: str) -> str:
     return value.strip()
+
+
+def _validate_supplier_phone(value: str) -> str:
+    cleaned = _clean(value)
+    if not cleaned:
+        return ""
+    if not _SUPPLIER_PHONE_ALLOWED_RE.match(cleaned):
+        raise ValueError("Enter a valid phone number (digits, +, spaces, or hyphens only).")
+    digits = re.sub(r"\D", "", cleaned)
+    if len(digits) < 7 or len(digits) > 15:
+        raise ValueError("Enter a valid phone number with 7 to 15 digits.")
+    return cleaned
 
 
 class SupplierCreate(WriteModel):
@@ -22,10 +37,23 @@ class SupplierCreate(WriteModel):
     address: str = Field(default="", max_length=500)
     note: str = Field(default="", max_length=500)
 
-    @field_validator("name", "phone", "address", "note")
+    @field_validator("name", "address", "note")
     @classmethod
     def _strip(cls, value: str) -> str:
         return _clean(value)
+
+    @field_validator("name")
+    @classmethod
+    def _require_name(cls, value: str) -> str:
+        cleaned = _clean(value)
+        if not cleaned:
+            raise ValueError("Supplier name is required.")
+        return cleaned
+
+    @field_validator("phone")
+    @classmethod
+    def _check_phone(cls, value: str) -> str:
+        return _validate_supplier_phone(value)
 
 
 class SupplierUpdate(WriteModel):
@@ -34,12 +62,29 @@ class SupplierUpdate(WriteModel):
     address: str | None = Field(default=None, max_length=500)
     note: str | None = Field(default=None, max_length=500)
 
-    @field_validator("name", "phone", "address", "note")
+    @field_validator("address", "note")
     @classmethod
     def _strip_optional(cls, value: str | None) -> str | None:
         if value is None:
             return None
         return _clean(value)
+
+    @field_validator("name")
+    @classmethod
+    def _check_optional_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = _clean(value)
+        if not cleaned:
+            raise ValueError("Supplier name is required.")
+        return cleaned
+
+    @field_validator("phone")
+    @classmethod
+    def _check_optional_phone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_supplier_phone(value)
 
 
 class SupplierRead(WriteModel):
@@ -145,6 +190,7 @@ class MovementRead(WriteModel):
     purchase_id: uuid.UUID | None
     import_batch_id: uuid.UUID | None
     actor_id: uuid.UUID | None
+    actor_name: str | None = None
     note: str
     created_at: datetime
 

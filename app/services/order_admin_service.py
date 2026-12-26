@@ -673,9 +673,26 @@ def invoice_id_for(number: str) -> str:
     return f"INV-{body}"
 
 
+_SYNTHETIC_ZONE_DISTRICTS = frozenset({"inside dhaka", "dhaka suburban", "outside dhaka"})
+
+
 def full_address_of(order: Order) -> str:
-    parts = [order.address.strip(), order.area.strip(), order.district.strip()]
-    return ", ".join(part for part in parts if part)
+    address = (order.address or "").strip()
+    area = (order.area or "").strip()
+    district = (order.district or "").strip()
+    parts: list[str] = []
+    if address:
+        parts.append(address)
+    address_lower = address.lower()
+    if area and area.lower() not in address_lower:
+        parts.append(area)
+    if district and district.lower() not in _SYNTHETIC_ZONE_DISTRICTS:
+        existing_lower = ", ".join(parts).lower()
+        if district.lower() not in existing_lower:
+            parts.append(district)
+    if not parts and district:
+        parts.append(district)
+    return ", ".join(parts)
 
 
 def estimated_delivery_date(order: Order) -> date:
@@ -1070,12 +1087,35 @@ async def overview(db: AsyncSession) -> OrderOverview:
         .scalars()
         .all()
     )
+    ready_to_pack_count = int(
+        (
+            await db.scalar(
+                select(func.count())
+                .select_from(Order)
+                .where(
+                    Order.status == OrderStatus.CONFIRMED.value,
+                    (Order.dropshipper_id.is_(None))
+                    | (
+                        (
+                            Order.partner_fulfillment_status.is_(None)
+                            | (Order.partner_fulfillment_status == "sent_to_implesia")
+                        )
+                        & (
+                            Order.fulfillment_owner.is_(None)
+                            | (Order.fulfillment_owner == "implesia")
+                        )
+                    ),
+                )
+            )
+        )
+        or 0
+    )
     return OrderOverview(
         today=await _period(db, today, tomorrow, dialect),
         week=await _period(db, week, tomorrow, dialect),
         month=await _period(db, month, tomorrow, dialect),
         pending_confirm=counts[OrderStatus.NEW.value],
-        ready_to_pack=counts[OrderStatus.CONFIRMED.value],
+        ready_to_pack=ready_to_pack_count,
         shipped=counts[OrderStatus.SHIPPED.value],
         return_rate_percent=_percent(returned, delivered + returned),
         cancel_rate_percent=_percent(cancelled, total),

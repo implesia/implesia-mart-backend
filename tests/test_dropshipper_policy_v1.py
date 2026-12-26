@@ -124,10 +124,13 @@ async def test_apply_requires_policy_acceptance_and_stores_metadata(
     assert res_false.json()["error"]["code"] == "policy_not_accepted"
 
     # Accepted True -> succeeds & stores version + UTC timestamp
+    from tests.helpers_kyc import upload_test_nid_tokens
+
+    nid_tokens = await upload_test_nid_tokens(client, headers)
     res_ok = await client.post(
         "/api/v1/dropshipper/apply",
         headers=headers,
-        json={**base_payload, "policy_accepted": True, "policy_version": "v1.0"},
+        json={**base_payload, **nid_tokens, "policy_accepted": True, "policy_version": "v1.0"},
     )
     assert res_ok.status_code == 201, res_ok.text
     body = res_ok.json()

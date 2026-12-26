@@ -60,9 +60,9 @@ def as_dhaka(value: datetime | None) -> datetime | None:
 class CouponWrite(WriteModel):
     code: str = Field(min_length=1, max_length=40)
     discount_type: DiscountType
-    value: Decimal = Field(ge=0, le=10_000_000)
+    value: Decimal = Field(le=10_000_000)
     max_discount: int | None = Field(default=None, ge=1, le=10_000_000)
-    min_order_amount: int | None = Field(default=None, ge=1, le=10_000_000)
+    min_order_amount: int | None = Field(default=None, ge=0, le=10_000_000)
     starts_at: datetime | None = None
     ends_at: datetime | None = None
     usage_limit_total: int | None = Field(default=None, ge=1, le=1_000_000)
@@ -77,6 +77,11 @@ class CouponWrite(WriteModel):
     @classmethod
     def _code(cls, value: str) -> str:
         return normalize_coupon_code(value)
+
+    @field_validator("min_order_amount")
+    @classmethod
+    def _min_order_zero_as_none(cls, value: int | None) -> int | None:
+        return None if value == 0 else value
 
     @field_validator("starts_at", "ends_at")
     @classmethod
@@ -97,6 +102,7 @@ class CouponWrite(WriteModel):
             free_delivery=self.free_delivery,
             starts_at=self.starts_at,
             ends_at=self.ends_at,
+            reject_past_ends_at=True,
         )
         return self
 
@@ -106,9 +112,9 @@ class CouponUpdate(WriteModel):
 
     code: str | None = Field(default=None, min_length=1, max_length=40)
     discount_type: DiscountType | None = None
-    value: Decimal | None = Field(default=None, ge=0, le=10_000_000)
+    value: Decimal | None = Field(default=None, le=10_000_000)
     max_discount: int | None = Field(default=None, ge=1, le=10_000_000)
-    min_order_amount: int | None = Field(default=None, ge=1, le=10_000_000)
+    min_order_amount: int | None = Field(default=None, ge=0, le=10_000_000)
     starts_at: datetime | None = None
     ends_at: datetime | None = None
     usage_limit_total: int | None = Field(default=None, ge=1, le=1_000_000)
@@ -125,6 +131,11 @@ class CouponUpdate(WriteModel):
         if value is None:
             return None
         return normalize_coupon_code(value)
+
+    @field_validator("min_order_amount")
+    @classmethod
+    def _min_order_zero_as_none(cls, value: int | None) -> int | None:
+        return None if value == 0 else value
 
     @field_validator("starts_at", "ends_at")
     @classmethod
@@ -147,23 +158,28 @@ def check_coupon_shape(
     free_delivery: bool,
     starts_at: datetime | None,
     ends_at: datetime | None,
+    reject_past_ends_at: bool = False,
 ) -> None:
+    if value < 0:
+        raise ValueError("Discount value cannot be negative.")
     exponent = value.as_tuple().exponent
     places = exponent if isinstance(exponent, int) else 0
     if discount_type == "percent":
         if value > 100:
-            raise ValueError("শতাংশ ছাড় ০ থেকে ১০০-এর মধ্যে দিন।")
+            raise ValueError("Percentage discount must be between 0 and 100.")
         if places < -2:
-            raise ValueError("শতাংশ ছাড় সর্বোচ্চ দুই দশমিক পর্যন্ত।")
+            raise ValueError("Percentage discount can have at most two decimal places.")
     else:
         if max_discount is not None:
-            raise ValueError("সর্বোচ্চ ছাড় শুধু শতাংশ কুপনে দেওয়া যায়।")
+            raise ValueError("Maximum discount is only allowed for percentage coupons.")
         if places < 0:
-            raise ValueError("নির্দিষ্ট ছাড় পূর্ণ টাকায় দিন, দশমিক ছাড়া।")
+            raise ValueError("Fixed discount must be a whole taka amount without decimals.")
     if value <= 0 and not free_delivery:
-        raise ValueError("ছাড়ের পরিমাণ দিন, অথবা ফ্রি ডেলিভারি চালু করুন।")
+        raise ValueError("Enter a discount value greater than 0, or enable free delivery.")
     if starts_at is not None and ends_at is not None and ends_at < starts_at:
-        raise ValueError("মেয়াদ শেষের সময় শুরুর সময়ের আগে হতে পারে না।")
+        raise ValueError("Expiry date cannot be before the start date.")
+    if reject_past_ends_at and ends_at is not None and ends_at <= datetime.now(UTC):
+        raise ValueError("Expiry date must be in the future.")
 
 
 class CouponRead(BaseModel):

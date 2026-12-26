@@ -515,11 +515,14 @@ async def test_email_verification_and_dropshipper_email_requirement(
     assert apply_fail.json()["error"]["code"] == "email_required_for_dropshipper"
 
     # Supplying email in dropshipper apply succeeds and persists user.email
+    from tests.helpers_kyc import upload_test_nid_tokens
+
+    nid_tokens = await upload_test_nid_tokens(client, headers)
     partner_email = f"partner-{uuid.uuid4().hex[:8]}@example.com"
     apply_ok = await client.post(
         "/api/v1/dropshipper/apply",
         headers=headers,
-        json={**apply_base, "email": partner_email},
+        json={**apply_base, "nid_number": "1234567890", **nid_tokens, "email": partner_email},
     )
     assert apply_ok.status_code == 201, apply_ok.text
 

@@ -127,6 +127,9 @@ async def test_kyc_apply_reject_reapply_approve_suspend_reactivate_and_staff_saf
     assert logo_url.startswith("/media/dropshippers/")
 
     # Submit KYC application
+    from tests.helpers_kyc import upload_test_nid_tokens
+
+    cust_nid = await upload_test_nid_tokens(client, cust_headers)
     apply_payload = {
         "shop_name": "Dhaka Fashion Hub",
         "shop_phone": "01711223344",
@@ -134,6 +137,7 @@ async def test_kyc_apply_reject_reapply_approve_suspend_reactivate_and_staff_saf
         "shop_address": "Mirpur 10, Dhaka",
         "business_url": "https://fb.com/dhakafashionhub",
         "nid_number": "1234567890",
+        **cust_nid,
         "payout_method": "bkash",
         "payout_account_number": "01711223344",
         "policy_accepted": True,
@@ -230,10 +234,11 @@ async def test_kyc_apply_reject_reapply_approve_suspend_reactivate_and_staff_saf
     assert react_cat.status_code == 200
 
     # Staff user applying and getting approved MUST NOT have their staff role downgraded
+    staff_nid = await upload_test_nid_tokens(client, auth_headers)
     staff_apply = await client.post(
         "/api/v1/dropshipper/apply",
         headers=auth_headers,
-        json={**apply_payload, "shop_name": "Staff Test Shop"},
+        json={**apply_payload, **staff_nid, "shop_name": "Staff Test Shop"},
     )
     assert staff_apply.status_code == 201, staff_apply.text
     staff_pid = staff_apply.json()["id"]
@@ -321,12 +326,17 @@ async def test_catalog_never_leaks_cost_price_or_supplier_and_admin_settings_wor
     cust_headers, _ = await _register_customer(
         client, phone="01811223344", email="catalog.drop@example.com"
     )
+    from tests.helpers_kyc import upload_test_nid_tokens
+
+    reseller_nid = await upload_test_nid_tokens(client, cust_headers)
     applied = await client.post(
         "/api/v1/dropshipper/apply",
         headers=cust_headers,
         json={
             "shop_name": "Catalog Reseller",
             "shop_phone": "01811223344",
+            "nid_number": "1234567890",
+            **reseller_nid,
             "payout_method": "nagad",
             "payout_account_number": "01811223344",
             "policy_accepted": True,

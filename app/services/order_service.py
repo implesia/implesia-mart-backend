@@ -727,6 +727,7 @@ async def create_order(
         reference = payload.payment_reference
 
     user_id = shopper.user.id if shopper.user is not None else None
+    matched_user: User | None = shopper.user
     if user_id is None and payload.phone:
         from app.services.customer_auth_service import normalize_bd_phone
 
@@ -735,6 +736,10 @@ async def create_order(
             matched_user = await db.scalar(select(User).where(User.phone == norm_phone))
             if matched_user:
                 user_id = matched_user.id
+
+    resolved_email = (payload.email or "").strip()
+    if not resolved_email and matched_user is not None and matched_user.email:
+        resolved_email = matched_user.email.strip()
 
     order = Order(
         number=await _number(db),
@@ -749,7 +754,7 @@ async def create_order(
         payment_reference=reference,
         customer_name=payload.customer_name,
         phone=payload.phone,
-        email=payload.email,
+        email=resolved_email,
         district=payload.district.strip() or delivery_service.default_district_for_zone(zone),
         area=payload.area.strip(),
         address=payload.address,
@@ -1742,6 +1747,14 @@ async def update_order(
             if payload.paid_amount == 0 and order.payment_method == "bangla_qr":
                 order.advance_amount = 0
             payment_changed = True
+    elif (
+        payload.status == OrderStatus.DELIVERED.value
+        and order.payment_method == "cod"
+        and before_paid < order.total
+    ):
+        order.paid_amount = order.total
+        order.due_amount = 0
+        payment_changed = True
     if payload.payment_reference is not None and payload.payment_reference != before_ref:
         order.payment_reference = payload.payment_reference
         payment_changed = True
