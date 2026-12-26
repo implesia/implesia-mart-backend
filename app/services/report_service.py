@@ -812,11 +812,13 @@ def _product_groups(scope: ReportScope, dialect: str) -> Any:
                 func.sum(case((and_(delivered, known), OrderItem.quantity), else_=0)), 0
             ).label("known_units"),
             (
-                func.coalesce(func.sum(case((delivered, OrderItem.line_total), else_=0)), 0)
+                func.coalesce(
+                    func.sum(case((delivered, _effective_line_total_expr(dialect)), else_=0)), 0
+                )
                 - func.coalesce(func.sum(share), 0)
             ).label("revenue"),
             (
-                func.sum(case((and_(delivered, known), OrderItem.line_total)))
+                func.sum(case((and_(delivered, known), _effective_line_total_expr(dialect))))
                 - func.coalesce(func.sum(known_share), 0)
             ).label("known_revenue"),
             func.sum(
@@ -865,7 +867,7 @@ def _product_groups(scope: ReportScope, dialect: str) -> Any:
 def _product_row(row: Any) -> ProductReportRow:
     known_revenue = row.known_revenue
     cost = _money(row.cost)
-    revenue = _whole(row.revenue)
+    revenue = max(0, _whole(row.revenue))
     units_sold = int(row.units_sold)
     known_units = int(row.known_units)
     avg_selling_price: Decimal | None = None
@@ -880,7 +882,7 @@ def _product_row(row: Any) -> ProductReportRow:
     if cost is None:
         profit, margin = None, None
     else:
-        known = 0 if known_revenue is None else _whole(known_revenue)
+        known = 0 if known_revenue is None else max(0, _whole(known_revenue))
         profit = (Decimal(known) - cost).quantize(_TWOPLACES, rounding=ROUND_HALF_UP)
         margin = (
             None
@@ -1044,6 +1046,7 @@ async def _group_breakdown(
         bucket.collected = int(collected)
         bucket.due = int(due)
 
+    effective_line = _effective_line_total_expr(dialect)
     line_rows = (
         await db.execute(
             _line_statement(
@@ -1051,8 +1054,8 @@ async def _group_breakdown(
                 [
                     group_col,
                     func.coalesce(func.sum(OrderItem.quantity), 0),
-                    func.coalesce(func.sum(OrderItem.line_total), 0),
-                    func.coalesce(func.sum(case((known, OrderItem.line_total), else_=0)), 0),
+                    func.coalesce(func.sum(effective_line), 0),
+                    func.coalesce(func.sum(case((known, effective_line), else_=0)), 0),
                     func.sum(case((known, OrderItem.quantity * OrderItem.unit_cost))),
                     func.coalesce(func.sum(case((unknown, OrderItem.quantity), else_=0)), 0),
                 ],
@@ -1610,16 +1613,61 @@ async def movement_report(
     if scope.supplier_id is not None:
         stmt = stmt.where(Product.supplier_id == scope.supplier_id)
     row = (await db.execute(stmt)).one()
+
+    # Reconcile untracked base stock for live tracked products that have no explicit
+    # 'opening' StockMovement row yet (e.g. products created/edited directly in Admin).
+    # Products that already have an 'opening' movement are governed strictly by their ledger.
+    has_opening_subq = (
+        select(StockMovement.product_id)
+        .where(
+            StockMovement.movement_type == "opening",
+            StockMovement.product_id.is_not(None),
+        )
+        .distinct()
+    )
+    untracked_products_stmt = select(Product.id, Product.quantity).where(
+        Product.quantity.is_not(None),
+        Product.id.notin_(has_opening_subq),
+    )
+    if scope.product_id is not None:
+        untracked_products_stmt = untracked_products_stmt.where(Product.id == scope.product_id)
+    if scope.category_ids is not None:
+        untracked_products_stmt = untracked_products_stmt.where(
+            Product.category_id.in_(scope.category_ids)
+        )
+    if scope.supplier_id is not None:
+        untracked_products_stmt = untracked_products_stmt.where(
+            Product.supplier_id == scope.supplier_id
+        )
+    untracked_rows = (await db.execute(untracked_products_stmt)).all()
+    untracked_base = 0
+    if untracked_rows:
+        untracked_ids = [pid for pid, _ in untracked_rows]
+        live_sum = sum(int(qty or 0) for _, qty in untracked_rows)
+        ledger_sum = int(
+            (
+                await db.scalar(
+                    select(func.coalesce(func.sum(StockMovement.quantity), 0)).where(
+                        StockMovement.product_id.in_(untracked_ids)
+                    )
+                )
+            )
+            or 0
+        )
+        untracked_base = live_sum - ledger_sum
+
+    opening_balance = int(row[0]) + untracked_base
+    closing = int(row[7]) + untracked_base
     return MovementReport(
         filters=scope.filters(channel_applies=False),
-        opening_balance=int(row[0]),
+        opening_balance=opening_balance,
         opening=int(row[1]),
         purchase=int(row[2]),
         sale=int(row[3]),
         return_total=int(row[4]),
         cancel=int(row[5]),
         adjustment=int(row[6]),
-        closing=int(row[7]),
+        closing=closing,
     )
 
 

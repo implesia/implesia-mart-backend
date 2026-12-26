@@ -31,6 +31,7 @@ from app.schemas.dropshipper_subscription import (
     PlanPaymentRequestListResponse,
     PlanPaymentRequestRead,
     SubscribeWalletRequest,
+    UpgradeQuoteResponse,
 )
 from app.schemas.dropshipping import (
     PublicCatalogPreviewResponse,
@@ -102,6 +103,18 @@ async def partner_list_plans(
     _user: RequireApprovedDropshipper,
 ) -> DropshipperPlanListResponse:
     return await dropship_subscription_service.list_public_plans(db)
+
+
+@partner_router.get("/upgrade-quote", response_model=UpgradeQuoteResponse)
+async def partner_upgrade_quote(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+    plan_id: uuid.UUID = Query(...),
+    billing_cycle: str = Query(default="monthly", pattern="^(monthly|yearly)$"),
+) -> UpgradeQuoteResponse:
+    return await dropship_subscription_service.get_upgrade_quote(
+        db, user, plan_id=plan_id, billing_cycle=billing_cycle
+    )
 
 
 @partner_router.get("/subscription", response_model=EffectivePlanResponse)

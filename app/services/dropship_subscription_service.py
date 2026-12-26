@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import math
 import uuid
 from datetime import UTC, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -59,6 +61,7 @@ from app.schemas.dropshipper_subscription import (
     PlanPaymentRequestRead,
     PublicStorePlanFeatures,
     SubscribeWalletRequest,
+    UpgradeQuoteResponse,
 )
 from app.services import audit_service, dropship_history_service, notification_service, public_cache
 
@@ -1200,11 +1203,158 @@ async def _activate_subscription(
             actor_user_id=actor_user_id,
             reason="Subscription renewed or payment approved",
         )
+    prior_period_status = (
+        SubscriptionPeriodStatus.SUPERSEDED.value
+        if event_type == AccountEventType.PLAN_CHANGED
+        else SubscriptionPeriodStatus.COMPLETED.value
+    )
+    await db.execute(
+        update(DropshipperSubscriptionPeriod)
+        .where(
+            DropshipperSubscriptionPeriod.dropshipper_id == dropshipper_id,
+            DropshipperSubscriptionPeriod.status == SubscriptionPeriodStatus.ACTIVE.value,
+        )
+        .values(status=prior_period_status)
+    )
     await db.flush()
     from app.services import storefront_revalidation
 
     storefront_revalidation.mark_plan_changed(db, dropshipper_id=dropshipper_id)
     return sub, event_type, period_start, period_end
+
+
+def compute_upgrade_proration(
+    *,
+    current_sub: DropshipperSubscription | None,
+    current_plan: DropshipperPlan | None,
+    target_plan: DropshipperPlan,
+    target_cycle: str,
+    now: datetime | None = None,
+) -> tuple[int, int, int, int, int, bool]:
+    """Compute mid-cycle upgrade proration credit and net price.
+
+    Returns (full_price, credit_amount, prorated_price, remaining_days, total_days, is_upgrade).
+    Applies a fair remaining-days credit when upgrading mid-cycle from an active
+    lower-priced paid plan to a higher-priced plan (e.g. Growth -> Business).
+    """
+    full_price = _plan_price(target_plan, target_cycle)
+    if (
+        current_sub is None
+        or current_plan is None
+        or current_sub.status != SubscriptionStatus.ACTIVE.value
+        or current_sub.current_period_end is None
+        or current_plan.id == target_plan.id
+    ):
+        return full_price, 0, full_price, 0, 0, False
+
+    ref_now = now or datetime.now(UTC)
+    period_end = current_sub.current_period_end
+    if period_end.tzinfo is None:
+        period_end = period_end.replace(tzinfo=UTC)
+    if period_end <= ref_now:
+        return full_price, 0, full_price, 0, 0, False
+
+    current_cycle = current_sub.billing_cycle or BillingCycle.MONTHLY.value
+    current_price = _plan_price(current_plan, current_cycle)
+    if current_price <= 0 or full_price <= current_price:
+        return full_price, 0, full_price, 0, 0, False
+
+    period_start = current_sub.current_period_start
+    if period_start is not None:
+        if period_start.tzinfo is None:
+            period_start = period_start.replace(tzinfo=UTC)
+        total_days = max(1, (period_end - period_start).days)
+    else:
+        total_days = 365 if current_cycle == BillingCycle.YEARLY.value else 30
+
+    remaining_seconds = max(0.0, (period_end - ref_now).total_seconds())
+    remaining_days = min(total_days, max(0, math.ceil(remaining_seconds / 86400.0)))
+    raw_credit = (Decimal(current_price) * Decimal(remaining_days) / Decimal(total_days)).quantize(
+        Decimal("1"), rounding=ROUND_HALF_UP
+    )
+    credit_amount = min(full_price, max(0, int(raw_credit)))
+    prorated_price = max(0, full_price - credit_amount)
+    return full_price, credit_amount, prorated_price, remaining_days, total_days, True
+
+
+async def _load_upgrade_proration(
+    db: AsyncSession,
+    dropshipper_id: uuid.UUID,
+    target_plan: DropshipperPlan,
+    target_cycle: str,
+) -> tuple[int, int, int, int, int, bool, DropshipperPlan | None]:
+    sub = (
+        await db.execute(
+            select(DropshipperSubscription)
+            .options(selectinload(DropshipperSubscription.plan))
+            .where(DropshipperSubscription.dropshipper_id == dropshipper_id)
+        )
+    ).scalar_one_or_none()
+    current_plan = sub.plan if sub is not None else None
+    full_price, credit_amount, prorated_price, remaining_days, total_days, is_upgrade = (
+        compute_upgrade_proration(
+            current_sub=sub,
+            current_plan=current_plan,
+            target_plan=target_plan,
+            target_cycle=target_cycle,
+        )
+    )
+    return (
+        full_price,
+        credit_amount,
+        prorated_price,
+        remaining_days,
+        total_days,
+        is_upgrade,
+        current_plan,
+    )
+
+
+async def get_upgrade_quote(
+    db: AsyncSession,
+    user: User,
+    *,
+    plan_id: uuid.UUID,
+    billing_cycle: str,
+) -> UpgradeQuoteResponse:
+    await ensure_default_plans(db)
+    plan = await db.get(DropshipperPlan, plan_id)
+    if plan is None or not plan.is_active:
+        raise NotFoundError("Selected subscription plan not found")
+    if _is_price_tbd(plan, billing_cycle):
+        raise UnprocessableError(
+            "Pricing for this plan is coming soon and cannot be purchased yet",
+            code="plan_price_tbd",
+        )
+    profile = await db.scalar(
+        select(DropshipperProfile).where(DropshipperProfile.user_id == user.id)
+    )
+    (
+        full_price,
+        credit_amount,
+        prorated_price,
+        remaining_days,
+        total_days,
+        is_upgrade,
+        current_plan,
+    ) = await _load_upgrade_proration(db, user.id, plan, billing_cycle)
+    cycle_lit: Literal["monthly", "yearly"] = (
+        "yearly" if billing_cycle == BillingCycle.YEARLY.value else "monthly"
+    )
+    return UpgradeQuoteResponse(
+        plan_id=plan.id,
+        plan_slug=plan.slug,
+        plan_name=plan.name,
+        billing_cycle=cycle_lit,
+        full_price=full_price,
+        credit_amount=credit_amount,
+        prorated_price=prorated_price,
+        remaining_days=remaining_days,
+        total_days=total_days,
+        is_upgrade=is_upgrade,
+        current_plan_name=current_plan.name if current_plan is not None else None,
+        available_balance=int(profile.available_balance) if profile is not None else 0,
+    )
 
 
 async def subscribe_with_wallet(
@@ -1225,10 +1375,19 @@ async def subscribe_with_wallet(
             code="plan_price_tbd",
         )
 
-    amount = _plan_price(plan, payload.billing_cycle)
     profile = await _lock_profile(db, user.id)
     if profile is None:
         raise PermissionDeniedError("Approved dropshipper profile required")
+
+    (
+        full_price,
+        credit_amount,
+        amount,
+        remaining_days,
+        total_days,
+        is_upgrade,
+        _current_plan,
+    ) = await _load_upgrade_proration(db, user.id, plan, payload.billing_cycle)
 
     client_key = (idempotency_key or "").strip()[:80] or None
     idem: str | None = None
@@ -1285,6 +1444,12 @@ async def subscribe_with_wallet(
             )
         assert idem is not None
         profile.available_balance -= amount
+        wallet_note = (
+            f"Upgraded to {plan.name} ({payload.billing_cycle}) — ৳{amount} "
+            f"(৳{credit_amount} proration credit, {remaining_days}/{total_days} days)"
+            if is_upgrade and credit_amount > 0
+            else f"Subscribed to {plan.name} ({payload.billing_cycle}) plan"
+        )
         db.add(
             DropshipperWalletTransaction(
                 dropshipper_id=user.id,
@@ -1293,7 +1458,7 @@ async def subscribe_with_wallet(
                 balance_bucket=WalletBucket.AVAILABLE.value,
                 running_balance=profile.available_balance,
                 idempotency_key=idem,
-                note=f"Subscribed to {plan.name} ({payload.billing_cycle}) plan",
+                note=wallet_note,
                 created_by=user.id,
             )
         )
@@ -1304,6 +1469,12 @@ async def subscribe_with_wallet(
         plan=plan,
         billing_cycle=payload.billing_cycle,
         auto_renew=payload.auto_renew,
+    )
+    event_reason = (
+        f"Upgraded to {plan.name} ({payload.billing_cycle}) via wallet — ৳{amount}"
+        + (f" (৳{credit_amount} proration credit)" if credit_amount > 0 else "")
+        if is_upgrade
+        else f"Purchased {plan.name} ({payload.billing_cycle}) via wallet — ৳{amount}"
     )
     await dropship_history_service.record_subscription_period(
         db,
@@ -1316,6 +1487,7 @@ async def subscribe_with_wallet(
         payment_method=SubscriptionPeriodMethod.WALLET,
         payment_reference=idem,
         status=SubscriptionPeriodStatus.ACTIVE,
+        reason=event_reason,
     )
     await dropship_history_service.record_account_event(
         db,
@@ -1328,7 +1500,15 @@ async def subscribe_with_wallet(
         method=SubscriptionPeriodMethod.WALLET.value,
         reference=idem,
         status=SubscriptionStatus.ACTIVE.value,
-        metadata={"billing_cycle": payload.billing_cycle, "plan_slug": plan.slug},
+        reason=event_reason,
+        metadata={
+            "billing_cycle": payload.billing_cycle,
+            "plan_slug": plan.slug,
+            "plan_name": plan.name,
+            "full_price": full_price,
+            "credit_amount": credit_amount,
+            "prorated_price": amount,
+        },
     )
     await notification_service.create_dropshipper_notification(
         db,
@@ -1371,13 +1551,21 @@ async def create_manual_payment_request(
             "Pricing for this plan is coming soon and cannot be purchased yet",
             code="plan_price_tbd",
         )
-    amount = _plan_price(plan, payload.billing_cycle)
-    if amount <= 0:
-        raise UnprocessableError("Starter plan is free; no payment is required")
-
     # Serialize concurrent submits for the same partner before checking Idempotency-Key,
     # so a same-key double submit replays instead of racing into the TrxID check (409).
     await _lock_profile(db, user_id)
+
+    (
+        _full_price,
+        _credit_amount,
+        amount,
+        _rem_days,
+        _tot_days,
+        _is_up,
+        _cur,
+    ) = await _load_upgrade_proration(db, user_id, plan, payload.billing_cycle)
+    if amount <= 0:
+        raise UnprocessableError("Starter plan is free; no payment is required")
 
     client_key = (idempotency_key or "").strip()[:160] or None
     if client_key is not None:

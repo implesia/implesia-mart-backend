@@ -668,11 +668,23 @@ async def record_opening_stock(
                 if await _opening_exists(db, product.id, variant.id):
                     already += 1
                     continue
+                prior_net = int(
+                    (
+                        await db.scalar(
+                            select(func.coalesce(func.sum(StockMovement.quantity), 0)).where(
+                                StockMovement.product_id == product.id,
+                                StockMovement.variant_id == variant.id,
+                            )
+                        )
+                    )
+                    or 0
+                )
+                opening_qty = (variant.quantity or 0) - prior_net
                 add_movement(
                     db,
                     product_id=product.id,
                     variant_id=variant.id,
-                    quantity=variant.quantity or 0,
+                    quantity=opening_qty,
                     movement_type=MovementType.OPENING.value,
                     unit_cost=variant_service.effective_unit_cost(product, variant),
                     actor_id=actor_id,
@@ -686,11 +698,23 @@ async def record_opening_stock(
         if await _opening_exists(db, product.id, None):
             already += 1
             continue
+        prior_net = int(
+            (
+                await db.scalar(
+                    select(func.coalesce(func.sum(StockMovement.quantity), 0)).where(
+                        StockMovement.product_id == product.id,
+                        StockMovement.variant_id.is_(None),
+                    )
+                )
+            )
+            or 0
+        )
+        opening_qty = product.quantity - prior_net
         add_movement(
             db,
             product_id=product.id,
             variant_id=None,
-            quantity=product.quantity,
+            quantity=opening_qty,
             movement_type=MovementType.OPENING.value,
             unit_cost=product.cost_price,
             actor_id=actor_id,
@@ -1713,8 +1737,7 @@ async def _movement_reads(db: AsyncSession, rows: Sequence[StockMovement]) -> li
     if actor_ids:
         actors = (await db.scalars(select(User).where(User.id.in_(set(actor_ids))))).all()
         actor_names = {
-            actor.id: (actor.full_name.strip() if actor.full_name else "")
-            or (actor.email or "")
+            actor.id: (actor.full_name.strip() if actor.full_name else "") or (actor.email or "")
             for actor in actors
         }
     reads: list[MovementRead] = []

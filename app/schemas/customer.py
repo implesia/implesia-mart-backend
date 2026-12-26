@@ -281,3 +281,52 @@ class OrderTrackingDetail(BaseModel):
 
 class CartMergeRequest(BaseModel):
     guest_token: str
+
+
+class CustomerAddressCreate(BaseModel):
+    label: str = Field(default="Home", min_length=1, max_length=40)
+    recipient_name: str = Field(default="", max_length=160)
+    phone: str = Field(default="", max_length=32)
+    district: str = Field(min_length=1, max_length=80)
+    area: str = Field(default="", max_length=120)
+    address: str = Field(min_length=3, max_length=500)
+    is_default: bool = False
+
+    @field_validator("label", "recipient_name", "phone", "district", "area", "address")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        return value.strip()
+
+
+class CustomerAddressUpdate(BaseModel):
+    label: str | None = Field(default=None, min_length=1, max_length=40)
+    recipient_name: str | None = Field(default=None, max_length=160)
+    phone: str | None = Field(default=None, max_length=32)
+    district: str | None = Field(default=None, min_length=1, max_length=80)
+    area: str | None = Field(default=None, max_length=120)
+    address: str | None = Field(default=None, min_length=3, max_length=500)
+    is_default: bool | None = None
+
+    @field_validator("label", "recipient_name", "phone", "district", "area", "address")
+    @classmethod
+    def _strip_optional(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
+
+
+class CustomerAddressRead(BaseModel):
+    id: uuid.UUID
+    label: str
+    recipient_name: str
+    phone: str
+    district: str
+    area: str
+    address: str
+    is_default: bool
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CustomerAddressList(BaseModel):
+    items: list[CustomerAddressRead]

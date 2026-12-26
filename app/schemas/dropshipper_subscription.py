@@ -248,3 +248,18 @@ class AdminGrantSubscriptionRequest(BaseModel):
         if len(cleaned) < 3:
             raise ValueError("Reason must be at least 3 characters")
         return cleaned
+
+
+class UpgradeQuoteResponse(BaseModel):
+    plan_id: uuid.UUID
+    plan_slug: str
+    plan_name: str
+    billing_cycle: Literal["monthly", "yearly"]
+    full_price: int
+    credit_amount: int
+    prorated_price: int
+    remaining_days: int
+    total_days: int
+    is_upgrade: bool
+    current_plan_name: str | None = None
+    available_balance: int = 0

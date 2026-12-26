@@ -44,6 +44,7 @@ from app.models.contact.support import ContactSupport, ContactSupportHour, Conta
 from app.models.coupon import Coupon, CouponCategory, CouponProduct, CouponRedemption
 from app.models.courier import CourierLocation, CourierShipment, CourierWebhookEvent
 from app.models.courier_check import CourierCheckResult
+from app.models.customer_address import CustomerAddress
 from app.models.delivery import DeliverySettings
 from app.models.dropshipper_hybrid import (
     AdSpendPlatform,
@@ -243,6 +244,7 @@ __all__ = [
     "ContactDetailChannel",
     "ContactDetails",
     "CourierCheckResult",
+    "CustomerAddress",
     "Coupon",
     "CouponCategory",
     "CouponProduct",
