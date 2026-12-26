@@ -531,6 +531,8 @@ async def test_b02_b03_b04_apply_email_immutable_nid_validation_and_audit(
     db_session.add_all([u1, u2, editor, viewer])
     await db_session.commit()
 
+    from tests.helpers_kyc import mint_service_nid_tokens
+
     # B-02: apply with different email keeps user.email immutable and stores contact_email
     prof1 = await dropshipping_service.apply_dropshipper(
         db_session,
@@ -542,13 +544,15 @@ async def test_b02_b03_b04_apply_email_immutable_nid_validation_and_audit(
             nid_number="1234 5678 90",
             payout_method=PayoutMethod.BKASH,
             payout_account_number="01700000106",
+            policy_accepted=True,
+            **mint_service_nid_tokens(u1.id),
         ),
     )
     await db_session.refresh(u1)
     assert u1.email == "original-login@example.com"
     assert prof1.contact_email == "different-business@example.com"
 
-    # B-03: duplicate normalized NID triggers duplicate_nid_warning + missing images warning
+    # B-03: duplicate normalized NID triggers duplicate_nid_warning
     prof2 = await dropshipping_service.apply_dropshipper(
         db_session,
         u2,
@@ -559,11 +563,13 @@ async def test_b02_b03_b04_apply_email_immutable_nid_validation_and_audit(
             nid_number="1234567890",
             payout_method=PayoutMethod.BKASH,
             payout_account_number="01700000107",
+            policy_accepted=True,
+            **mint_service_nid_tokens(u2.id),
         ),
     )
     admin_view = await dropshipping_service.admin_get_partner(db_session, prof2.id)
     assert admin_view.duplicate_nid_warning is True
-    assert admin_view.nid_images_missing_warning is True
+    assert admin_view.nid_images_missing_warning is False
 
     # B-04: viewer gets 403 on NID signed URLs; superadmin/write succeeds & writes audit row
     v_login = await client.post(
@@ -753,6 +759,8 @@ async def test_b02_phone_only_user_sets_login_email_on_apply(db_session: AsyncSe
     db_session.add(phone_only)
     await db_session.commit()
 
+    from tests.helpers_kyc import mint_service_nid_tokens
+
     prof = await dropshipping_service.apply_dropshipper(
         db_session,
         phone_only,
@@ -760,8 +768,11 @@ async def test_b02_phone_only_user_sets_login_email_on_apply(db_session: AsyncSe
             shop_name="Phone Only Shop",
             shop_phone="01700000188",
             email="phone-only-new@example.com",
+            nid_number="9876543210",
             payout_method=PayoutMethod.BKASH,
             payout_account_number="01700000188",
+            policy_accepted=True,
+            **mint_service_nid_tokens(phone_only.id),
         ),
     )
     await db_session.refresh(phone_only)

@@ -699,7 +699,9 @@ async def list_orders(
         )
     ).all()
 
-    pending_partner_ids = [o.id for o in orders if o.status == "pending_partner"]
+    pending_partner_ids = [
+        o.id for o in orders if o.partner_fulfillment_status == "pending_partner"
+    ]
     held_ids = (
         await dropship_routing_service.get_orders_held_for_admin_review(db, pending_partner_ids)
         if pending_partner_ids
@@ -769,7 +771,7 @@ async def get_order(db: AsyncSession, user: User, order_number: str) -> Dropship
 
     held = (
         await dropship_routing_service.is_order_held_for_admin_review(db, order.id)
-        if order.status == "pending_partner"
+        if order.partner_fulfillment_status == "pending_partner"
         else False
     )
     detail = _order_to_detail(order, needs_admin_review=held)

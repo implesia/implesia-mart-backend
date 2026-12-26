@@ -63,6 +63,8 @@ async def test_apply_and_reapply_publish_distinct_event_ids_to_admin_channel(
     async def fake_publish(channel: str, event: str, data: dict[str, Any]) -> None:
         published.append((channel, event, data))
 
+    from tests.helpers_kyc import mint_service_nid_tokens
+
     payload = DropshipperApplyRequest(
         shop_name="Alpha Gadgets",
         shop_phone="01712340001",
@@ -71,6 +73,8 @@ async def test_apply_and_reapply_publish_distinct_event_ids_to_admin_channel(
         payout_method=PayoutMethod.BKASH,
         payout_account_number="01712340001",
         payout_account_name="Alpha Owner",
+        policy_accepted=True,
+        **mint_service_nid_tokens(partner_user.id),
     )
 
     with patch(

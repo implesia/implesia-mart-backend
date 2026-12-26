@@ -70,5 +70,13 @@ async def test_0082_creates_the_table_serves_defaults_and_rolls_back(
         await _run(db, "upgrade")
         await _run(db, "upgrade", MIGRATION_0100, "migration_0100")
         assert await _exists(db)
+        # Restore the current full site_header table (including post-0100 columns such as
+        # 0170 announcement fields) before invoking the live ORM-backed service.
+        await _run(db, "downgrade")
+        from app.db.base import Base
+
+        conn = await db.connection()
+        await conn.run_sync(lambda sync_conn: Base.metadata.tables["site_header"].create(sync_conn))
+        await db.commit()
         live = await site_header_service.public_view(db)  # empty table: the previous menu
         assert [item.href for item in live.items] == [i["href"] for i in DEFAULT_ITEMS]

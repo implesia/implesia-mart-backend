@@ -36,7 +36,7 @@ class CmsRevision(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     note: Mapped[str] = mapped_column(String(240), nullable=False, default="", server_default="")
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        Uuid, ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
     )
 
 
