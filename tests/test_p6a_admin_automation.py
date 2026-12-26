@@ -244,8 +244,8 @@ async def test_eligibility_indicator_auto_suspend_and_call_confirm_flag(
         payout_method=PayoutMethod.BKASH.value,
         payout_account_number="01710000002",
         payout_account_name="Risky",
-        delivered_count=5,
-        returned_count=6,  # 54.5% RTO >= 45% across 11 orders >= 10
+        delivered_count=7,
+        returned_count=9,  # 56.25% RTO >= 45% across 16 orders >= 15 (default min_orders)
         auto_forward_orders=True,
     )
     db_session.add_all([good_prof, risky_prof])

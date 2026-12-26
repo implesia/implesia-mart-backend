@@ -220,7 +220,7 @@ async def test_print_data_adds_invoice_customer_and_item_fields(
     assert printed["customer_name"] == "Karim Uddin"
     assert printed["phone"] == "01800000071"
     assert printed["email"] == "karim@example.com"
-    assert printed["full_address"] == "House 4, Road 12, Gulshan, Gulshan, Dhaka"
+    assert printed["full_address"] == "House 4, Road 12, Gulshan, Dhaka"
     assert printed["courier_name"] == "Pathao"
     assert printed["tracking_number"] == "TRK-71"
     line = printed["items"][0]

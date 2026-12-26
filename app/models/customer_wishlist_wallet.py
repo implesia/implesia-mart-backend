@@ -59,7 +59,7 @@ class CustomerWishlistItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Uuid, ForeignKey("products.id", ondelete="CASCADE"), index=True, nullable=False
     )
     variant_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid, ForeignKey("product_variants.id", ondelete="CASCADE"), nullable=True
+        Uuid, ForeignKey("product_variants.id", ondelete="CASCADE"), index=True, nullable=True
     )
 
 
@@ -119,7 +119,7 @@ class CustomerWalletTransaction(UUIDPrimaryKeyMixin, Base):
         String(40), nullable=False, default="", server_default=""
     )
     actor_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        Uuid, ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
     )
     actor_name: Mapped[str] = mapped_column(
         String(160), nullable=False, default="", server_default=""

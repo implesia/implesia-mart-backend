@@ -421,10 +421,14 @@ async def test_public_dropshipping_settings_reflects_live_values_without_interna
     assert "registration_fee" in data
     assert "enabled" in data
     assert "payout_methods" in data
+    # negative_wallet_limit is intentionally exposed for the public /dropshipper/policy page
+    # so applicants can read the live negative-balance threshold before accepting the policy.
+    assert "negative_wallet_limit" in data
     # Never expose internal risk/fee settings publicly
-    assert "negative_wallet_limit" not in data
     assert "rto_fixed_fee" not in data
     assert "platform_fee_percent" not in data
+    assert "auto_suspend_max_rto_percent" not in data
+    assert "auto_suspend_min_orders" not in data
 
     patch = await client.patch(
         "/api/v1/admin/dropshipping/settings",
