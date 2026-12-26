@@ -13,7 +13,7 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from openpyxl import Workbook
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import desc, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError, UnprocessableError
@@ -24,6 +24,7 @@ from app.models.dropshipper_subscription import (
     DropshipperSubscription,
     DropshipperSubscriptionPeriod,
     PlanPaymentStatus,
+    SubscriptionPeriodStatus,
     SubscriptionStatus,
 )
 from app.models.dropshipping import (
@@ -859,7 +860,11 @@ async def get_partner_subscription_tab(
             await db.scalars(
                 select(DropshipperSubscriptionPeriod)
                 .where(DropshipperSubscriptionPeriod.dropshipper_id == profile.user_id)
-                .order_by(desc(DropshipperSubscriptionPeriod.period_start))
+                .order_by(
+                    desc(DropshipperSubscriptionPeriod.period_start),
+                    desc(DropshipperSubscriptionPeriod.created_at),
+                    desc(DropshipperSubscriptionPeriod.id),
+                )
             )
         ).all()
     )
@@ -995,6 +1000,14 @@ async def grant_partner_plan(
         sub.grace_ends_at = grace_ends_at
         sub.order_hold_active = False
 
+    await db.execute(
+        update(DropshipperSubscriptionPeriod)
+        .where(
+            DropshipperSubscriptionPeriod.dropshipper_id == profile.user_id,
+            DropshipperSubscriptionPeriod.status == SubscriptionPeriodStatus.ACTIVE.value,
+        )
+        .values(status=SubscriptionPeriodStatus.SUPERSEDED.value)
+    )
     db.add(
         DropshipperSubscriptionPeriod(
             dropshipper_id=profile.user_id,
@@ -1005,7 +1018,7 @@ async def grant_partner_plan(
             payment_reference=None,
             period_start=now_dt,
             period_end=ends_at,
-            status="active",
+            status=SubscriptionPeriodStatus.ACTIVE.value,
             approved_by=actor.id,
             reason=payload.reason.strip(),
         )
@@ -1316,7 +1329,16 @@ async def _collect_events(
         if not summary_text:
             meta = dict(r.event_metadata or {})
             amt_txt = f"৳{int(r.amount):,}" if r.amount is not None else ""
-            method_txt = (r.method or "").strip()
+            raw_method = (r.method or "").strip()
+            method_labels = {
+                "bkash": "bKash",
+                "nagad": "Nagad",
+                "rocket": "Rocket",
+                "bank": "Bank",
+                "wallet": "Wallet",
+                "admin_grant": "Admin Grant",
+            }
+            method_txt = method_labels.get(raw_method.lower(), raw_method)
             plan_txt = str(meta.get("plan_name") or meta.get("plan_slug") or "").strip()
             cycle_txt = str(meta.get("billing_cycle") or "").strip()
             et = r.event_type or ""
