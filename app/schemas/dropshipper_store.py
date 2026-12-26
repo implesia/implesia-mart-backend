@@ -175,7 +175,7 @@ def _check_json_size(data: dict[str, Any], field_name: str) -> None:
         raise ValueError(f"{field_name} exceeds maximum allowed size of 64 KB")
 
 
-class StoreNavLinkConfig(BaseModel):
+class StoreNavChildLinkConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     label: str = Field(min_length=1, max_length=60)
@@ -208,6 +208,10 @@ class StoreNavLinkConfig(BaseModel):
         return cleaned
 
 
+class StoreNavLinkConfig(StoreNavChildLinkConfig):
+    children: list[StoreNavChildLinkConfig] = Field(default_factory=list, max_length=8)
+
+
 class StoreNavbarConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -236,7 +240,7 @@ class StorePagesConfig(BaseModel):
     privacy_policy: str = Field(default="", max_length=5000)
 
 
-def _sanitize_nav_link_item(item: dict[str, Any]) -> dict[str, str] | None:
+def _sanitize_nav_leaf(item: dict[str, Any]) -> dict[str, Any] | None:
     href = str(item.get("href") or "").strip()
     label = clean_line(str(item.get("label") or ""), 60)
     label_bn = clean_line(str(item.get("label_bn") or ""), 60)
@@ -244,11 +248,28 @@ def _sanitize_nav_link_item(item: dict[str, Any]) -> dict[str, str] | None:
     effective_label = label or label_en or label_bn
     if not effective_label or not is_safe_store_href(href):
         return None
-    out: dict[str, str] = {"label": effective_label, "href": href[:200]}
+    out: dict[str, Any] = {"label": effective_label, "href": href[:200]}
     if label_bn:
         out["label_bn"] = label_bn
     if label_en:
         out["label_en"] = label_en
+    return out
+
+
+def _sanitize_nav_link_item(item: dict[str, Any]) -> dict[str, Any] | None:
+    out = _sanitize_nav_leaf(item)
+    if out is None:
+        return None
+    raw_children = item.get("children")
+    if isinstance(raw_children, list) and raw_children:
+        clean_children: list[dict[str, Any]] = []
+        for child in raw_children[:8]:
+            if isinstance(child, dict):
+                cleaned = _sanitize_nav_leaf(child)
+                if cleaned is not None:
+                    clean_children.append(cleaned)
+        if clean_children:
+            out["children"] = clean_children
     return out
 
 

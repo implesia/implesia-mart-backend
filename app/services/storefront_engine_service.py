@@ -205,9 +205,7 @@ def can_use_template(ent: StorefrontEntitlements, template: StoreTemplate) -> bo
     if template.tier == StoreTemplateTier.BUSINESS.value or template.is_multi_page:
         return ent.plan_slug == "business" or ent.allow_multi_page_templates
     if template.tier == StoreTemplateTier.FREE.value:
-        return not (
-            ent.max_templates is not None and template.sort_order >= ent.max_templates
-        )
+        return not (ent.max_templates is not None and template.sort_order >= ent.max_templates)
     return False
 
 
@@ -480,6 +478,39 @@ def map_legacy_store_to_v1_spec(store: DropshipperStore) -> dict[str, Any]:
                 },
             ],
         },
+        {
+            "page_key": "faqs",
+            "page_type": StorePageType.POLICY.value,
+            "path": "/faqs",
+            "title": "সাধারণ প্রশ্নোত্তর",
+            "enabled": True,
+            "sort_order": 5,
+            "seo_config": {},
+            "sections": [
+                {
+                    "id": "faqs_main",
+                    "type": "faq",
+                    "variant": "default",
+                    "enabled": True,
+                    "settings": {"title": "সাধারণ প্রশ্নোত্তর (FAQ)"},
+                    "blocks": [
+                        {
+                            "id": "faq-b1",
+                            "question": "ডেলিভারি কত দিনে পাওয়া যাবে?",
+                            "answer": (
+                                "ঢাকার ভিতরে ১-২ দিন এবং ঢাকার বাইরে ২-৪ কর্মদিবসের মধ্যে "
+                                "ক্যাশ অন ডেলিভারি করা হয়।"
+                            ),
+                        },
+                        {
+                            "id": "faq-b2",
+                            "question": "অগ্রিম টাকা দিতে হবে কি?",
+                            "answer": "না, পণ্য হাতে পেয়ে চেক করে টাকা পরিশোধ করতে পারবেন।",
+                        },
+                    ],
+                }
+            ],
+        },
     ]
 
     return {
@@ -674,6 +705,54 @@ async def _clone_version_as_draft(
     return draft
 
 
+async def _ensure_faqs_page(db: AsyncSession, version: StoreVersion) -> None:
+    existing = await db.scalar(
+        select(StorePage.id).where(
+            StorePage.version_id == version.id,
+            StorePage.page_key == "faqs",
+        )
+    )
+    if existing is not None:
+        return
+    db.add(
+        StorePage(
+            version_id=version.id,
+            page_key="faqs",
+            page_type=StorePageType.POLICY.value,
+            path="/faqs",
+            title="সাধারণ প্রশ্নোত্তর",
+            enabled=True,
+            sort_order=5,
+            seo_config={},
+            sections=[
+                {
+                    "id": "faqs_main",
+                    "type": "faq",
+                    "variant": "default",
+                    "enabled": True,
+                    "settings": {"title": "সাধারণ প্রশ্নোত্তর (FAQ)"},
+                    "blocks": [
+                        {
+                            "id": "faq-b1",
+                            "question": "ডেলিভারি কত দিনে পাওয়া যাবে?",
+                            "answer": (
+                                "ঢাকার ভিতরে ১-২ দিন এবং ঢাকার বাইরে ২-৪ কর্মদিবসের মধ্যে "
+                                "ক্যাশ অন ডেলিভারি করা হয়।"
+                            ),
+                        },
+                        {
+                            "id": "faq-b2",
+                            "question": "অগ্রিম টাকা দিতে হবে কি?",
+                            "answer": "না, পণ্য হাতে পেয়ে চেক করে টাকা পরিশোধ করতে পারবেন।",
+                        },
+                    ],
+                }
+            ],
+        )
+    )
+    await db.flush()
+
+
 async def _get_or_create_draft(
     db: AsyncSession,
     store: DropshipperStore,
@@ -682,6 +761,7 @@ async def _get_or_create_draft(
     if store.draft_version_id is not None:
         draft = await db.get(StoreVersion, store.draft_version_id)
         if draft is not None and draft.status == StoreVersionStatus.DRAFT.value:
+            await _ensure_faqs_page(db, draft)
             return draft
 
     draft = await db.scalar(
@@ -693,15 +773,19 @@ async def _get_or_create_draft(
     if draft is not None:
         store.draft_version_id = draft.id
         await db.flush()
+        await _ensure_faqs_page(db, draft)
         return draft
 
     base = await ensure_store_has_version(db, store, actor_id=actor_id)
     if base.status == StoreVersionStatus.DRAFT.value:
         store.draft_version_id = base.id
         await db.flush()
+        await _ensure_faqs_page(db, base)
         return base
 
-    return await _clone_version_as_draft(db, store, base, actor_id=actor_id)
+    cloned = await _clone_version_as_draft(db, store, base, actor_id=actor_id)
+    await _ensure_faqs_page(db, cloned)
+    return cloned
 
 
 async def _ensure_default_templates_seeded(db: AsyncSession) -> list[StoreTemplate]:
