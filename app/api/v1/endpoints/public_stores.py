@@ -8,6 +8,11 @@ from fastapi.responses import JSONResponse
 from app.api.deps import DbSession, PublicDbSession
 from app.core.config import settings
 from app.rate_limit import limiter, store_ip_key
+from app.schemas.dropshipper_funnel import (
+    PublicFunnelRead,
+    StorefrontNewsletterSubscribeRequest,
+    StorefrontNewsletterSubscribeResponse,
+)
 from app.schemas.dropshipper_hybrid import (
     PublicIncompleteCheckoutRequest,
     PublicIncompleteCheckoutResponse,
@@ -26,6 +31,7 @@ from app.schemas.dropshipper_store import (
 from app.services import (
     dropship_marketing_kit_service,
     dropship_tracking_service,
+    dropshipper_funnel_service,
     dropshipper_hybrid_service,
     dropshipper_store_service,
     meta_capi,
@@ -470,3 +476,37 @@ async def record_public_marketing_visit(
         user_agent=request.headers.get("user-agent") or "",
     )
     return {"recorded": recorded}
+
+
+@router.get("/{slug}/funnels/{funnel_slug}", response_model=PublicFunnelRead)
+@limiter.limit("120/minute")
+async def get_public_store_funnel(
+    slug: str,
+    funnel_slug: str,
+    request: Request,
+    db: DbSession,
+) -> PublicFunnelRead:
+    del request
+    return await dropshipper_funnel_service.public_get_funnel(
+        db, store_slug=slug, funnel_slug=funnel_slug
+    )
+
+
+@router.post(
+    "/{slug}/newsletter",
+    response_model=StorefrontNewsletterSubscribeResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+@limiter.limit("20/minute")
+async def subscribe_public_store_newsletter(
+    slug: str,
+    request: Request,
+    response: Response,
+    payload: StorefrontNewsletterSubscribeRequest,
+    db: DbSession,
+) -> StorefrontNewsletterSubscribeResponse:
+    del request
+    response.headers["Cache-Control"] = "no-store"
+    return await dropshipper_funnel_service.public_subscribe_newsletter(
+        db, store_slug=slug, payload=payload
+    )

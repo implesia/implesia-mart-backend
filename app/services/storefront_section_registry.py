@@ -79,6 +79,18 @@ class SectionLink(BaseModel):
     label: str = Field(default="", max_length=120)
 
 
+class SectionStyleConfig(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    padding_y: Literal["none", "sm", "md", "lg", "xl"] = "md"
+    bg_color: str = Field(default="", max_length=24)
+    bg_image_url: str = Field(default="", max_length=500)
+    text_color: str = Field(default="", max_length=24)
+    heading_size: Literal["sm", "md", "lg", "xl"] = "md"
+    heading_weight: Literal["semibold", "bold", "extrabold"] = "bold"
+    text_align: Literal["left", "center", "right"] = "left"
+
+
 class SectionInstance(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -88,6 +100,7 @@ class SectionInstance(BaseModel):
     enabled: bool = True
     settings: dict[str, Any] = Field(default_factory=dict)
     blocks: list[dict[str, Any]] = Field(default_factory=list)
+    style: SectionStyleConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -324,6 +337,29 @@ SECTION_REGISTRY: dict[str, SectionSpec] = {
             FieldSpec("subtitle", "text", 240, default=""),
             FieldSpec("cta_text", "text", 60, default="হোয়াটসঅ্যাপে মেসেজ দিন"),
             FieldSpec("cta_link", "link", default={"kind": "whatsapp", "value": ""}),
+        ),
+    ),
+    "newsletter_capture": SectionSpec(
+        type="newsletter_capture",
+        label_bn="নিউজলেটার / লিড ক্যাপচার",
+        label_en="Newsletter / Lead Capture",
+        variants=("card", "inline", "banner"),
+        allowed_pages=ALL_CONTENT_PAGES,
+        max_blocks=0,
+        fields=(
+            FieldSpec("title", "text", 160, default="বিশেষ অফার ও ডিসকাউন্ট পান"),
+            FieldSpec(
+                "subtitle",
+                "textarea",
+                300,
+                default="নতুন পণ্য ও এক্সক্লুসিভ ডিসকাউন্টের খবর সবার আগে পেতে সাবস্ক্রাইব করুন।",
+            ),
+            FieldSpec("button_text", "text", 60, default="সাবস্ক্রাইব করুন"),
+            FieldSpec("placeholder_email", "text", 120, default="আপনার ইমেইল লিখুন"),
+            FieldSpec("placeholder_phone", "text", 120, default="মোবাইল নম্বর (ঐচ্ছিক)"),
+            FieldSpec("collect_name", "boolean", default=False),
+            FieldSpec("collect_phone", "boolean", default=True),
+            FieldSpec("success_message", "text", 200, default="ধন্যবাদ! আপনি সফলভাবে সাবস্ক্রাইব করেছেন।"),
         ),
     ),
     "footer": SectionSpec(
@@ -686,16 +722,29 @@ def validate_page_sections(
                 b_clean["id"] = str(blk.get("id") or f"{inst.id}-b{idx + 1}")[:64]
                 clean_blocks.append(b_clean)
 
-        validated.append(
-            {
-                "id": inst.id,
-                "type": inst.type,
-                "variant": variant,
-                "enabled": bool(inst.enabled),
-                "settings": clean_settings,
-                "blocks": clean_blocks,
-            }
-        )
+        entry: dict[str, Any] = {
+            "id": inst.id,
+            "type": inst.type,
+            "variant": variant,
+            "enabled": bool(inst.enabled),
+            "settings": clean_settings,
+            "blocks": clean_blocks,
+        }
+        if inst.style is not None:
+            style_dump = inst.style.model_dump(mode="json")
+            for color_key in ("bg_color", "text_color"):
+                cval = str(style_dump.get(color_key) or "").strip()
+                if cval and not _HEX_COLOR_RE.match(cval):
+                    raise UnprocessableError(f"Invalid hex color for style.{color_key}: {cval}")
+                style_dump[color_key] = cval
+            bg_img = str(style_dump.get("bg_image_url") or "").strip()
+            if bg_img and not (bg_img.startswith("/") or bg_img.startswith("https://")):
+                raise UnprocessableError(
+                    "Section style.bg_image_url must be a relative path or https:// URL."
+                )
+            style_dump["bg_image_url"] = bg_img[:500]
+            entry["style"] = style_dump
+        validated.append(entry)
     return validated
 
 

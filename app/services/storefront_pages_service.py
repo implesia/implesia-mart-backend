@@ -177,7 +177,7 @@ async def create_custom_page(
                     "enabled": True,
                     "settings": {
                         "title": payload.title.strip()[:120],
-                        "body_html": f"<p>{payload.title.strip()}</p>",
+                        "html": f"<p>{payload.title.strip()}</p>",
                     },
                     "blocks": [],
                 }

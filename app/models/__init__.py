@@ -46,6 +46,7 @@ from app.models.courier import CourierLocation, CourierShipment, CourierWebhookE
 from app.models.courier_check import CourierCheckResult
 from app.models.customer_address import CustomerAddress
 from app.models.delivery import DeliverySettings
+from app.models.dropshipper_funnel import DropshipperFunnel, StorefrontNewsletterSubscriber
 from app.models.dropshipper_hybrid import (
     AdSpendPlatform,
     DropshipperAdSpend,
@@ -412,6 +413,8 @@ __all__ = [
     "Role",
     "CustomDomainSslStatus",
     "CustomDomainStatus",
+    "DropshipperFunnel",
+    "StorefrontNewsletterSubscriber",
     "StorefrontCustomDomain",
     "RolePermission",
     "User",

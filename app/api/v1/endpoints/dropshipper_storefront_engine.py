@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, status
 
 from app.api.deps import (
     DbSession,
@@ -16,6 +16,14 @@ from app.api.deps import (
 )
 from app.core.config import settings
 from app.rate_limit import limiter
+from app.schemas.dropshipper_funnel import (
+    FunnelCreateRequest,
+    FunnelListResponse,
+    FunnelRead,
+    FunnelUpdateRequest,
+    StorefrontNewsletterSubscriberListResponse,
+)
+from app.services import dropshipper_funnel_service as funnel_svc
 from app.services import storefront_domain_service as domain_svc
 from app.services import storefront_engine_service as svc
 from app.services import storefront_grace_service as grace_svc
@@ -204,6 +212,62 @@ async def get_partner_builder_grace_status(
     user: RequireApprovedDropshipper,
 ) -> grace_svc.PartnerGraceStatusRead:
     return await grace_svc.get_partner_grace_status(db, user)
+
+
+@router.get("/store/funnels", response_model=FunnelListResponse)
+async def list_partner_funnels(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> FunnelListResponse:
+    return await funnel_svc.list_funnels(db, user.id)
+
+
+@router.post("/store/funnels", response_model=FunnelRead, status_code=status.HTTP_201_CREATED)
+async def create_partner_funnel(
+    payload: FunnelCreateRequest,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> FunnelRead:
+    return await funnel_svc.create_funnel(db, user.id, payload)
+
+
+@router.get("/store/funnels/{funnel_id}", response_model=FunnelRead)
+async def get_partner_funnel(
+    funnel_id: uuid.UUID,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> FunnelRead:
+    return await funnel_svc.get_funnel(db, user.id, funnel_id)
+
+
+@router.patch("/store/funnels/{funnel_id}", response_model=FunnelRead)
+async def update_partner_funnel(
+    funnel_id: uuid.UUID,
+    payload: FunnelUpdateRequest,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> FunnelRead:
+    return await funnel_svc.update_funnel(db, user.id, funnel_id, payload)
+
+
+@router.delete("/store/funnels/{funnel_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_partner_funnel(
+    funnel_id: uuid.UUID,
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> None:
+    await funnel_svc.delete_funnel(db, user.id, funnel_id)
+
+
+@router.get(
+    "/store/newsletter-subscribers",
+    response_model=StorefrontNewsletterSubscriberListResponse,
+)
+async def list_partner_newsletter_subscribers(
+    db: DbSession,
+    user: RequireApprovedDropshipper,
+) -> StorefrontNewsletterSubscriberListResponse:
+    return await funnel_svc.list_newsletter_subscribers(db, user.id)
 
 
 @router.get(
